@@ -81,5 +81,16 @@
 			<string>com.samuelhe.myanimelist.library-entries</string>
 		</dict>
 	</array>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.samuelhe.MyAnimeList</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>anishelf</string>
+			</array>
+		</dict>
+	</array>
 </dict>
 </plist>

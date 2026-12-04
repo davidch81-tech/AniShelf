@@ -34,6 +34,7 @@ import TMDb
         @AppStorage(.airingTimelineHistoryDays) private var historyDays = 0
 
         private let reminders = AiringReminderCoordinator.shared
+        private let store: LibraryStore
 
         @State private var model: AiringTimelineModel
         @State private var selectedItem: AiringTimelineItem?
@@ -44,6 +45,7 @@ import TMDb
         @State private var calendarScrollRequest = 0
 
         init(store: LibraryStore) {
+            self.store = store
             _model = State(initialValue: AiringTimelineModel(store: store))
         }
 
@@ -160,7 +162,13 @@ import TMDb
             .background(Color(.systemGroupedBackground))
             .task {
                 await reminders.reloadState()
-                model.refresh(historyDays: historyDays)
+                if let cached = AiringTimelineCache.shared.freshItems(),
+                    let refreshedAt = AiringTimelineCache.shared.refreshedAt
+                {
+                    model.adoptCached(items: cached, refreshedAt: refreshedAt)
+                } else {
+                    model.refresh(historyDays: historyDays)
+                }
             }
             .onChange(of: historyDays) { _, newValue in
                 didInitialScroll = false
@@ -171,6 +179,19 @@ import TMDb
                 guard newPhase == .loaded, !didInitialScroll else { return }
                 didInitialScroll = true
                 selectedDayID = initialDayID
+            }
+            .onChange(of: model.lastRefreshedAt, initial: true) { _, _ in
+                guard model.phase == .loaded else { return }
+                if let refreshedAt = model.lastRefreshedAt {
+                    AiringTimelineCache.shared.store(model.items, refreshedAt: refreshedAt)
+                }
+                AiringWidgetSnapshotPublisher.publish(
+                    items: model.items,
+                    entries: store.library,
+                    folders: store.categories.map {
+                        AiringWidgetFolder(id: $0.id, name: $0.name)
+                    }
+                )
             }
             .onDisappear {
                 model.cancel()
@@ -468,7 +489,8 @@ import TMDb
                         .frame(width: 9)
                         .frame(maxHeight: .infinity)
 
-                    TimelinePosterView(image: item.entry.posterImage(.posterThumbnail), width: 38, height: 54, cornerRadius: 7)
+                    TimelinePosterView(
+                        image: item.entry.posterImage(.posterThumbnail), width: 38, height: 54, cornerRadius: 7)
 
                     VStack(alignment: .leading, spacing: 2) {
                         HStack(spacing: 5) {
@@ -538,7 +560,6 @@ import TMDb
             if minutes < 0 { return String(localized: "\(-minutes) min before") }
             return String(localized: "\(minutes) min after")
         }
-
 
 
         private func scrollListToCurrentDay(_ proxy: ScrollViewProxy, id: String) {
@@ -948,7 +969,10 @@ import TMDb
                 )
                 testNotificationMessage =
                     scheduled
-                    ? String(localized: "Test notification scheduled. Background the app, then long-press the notification to open the episode details.")
+                    ? String(
+                        localized:
+                            "Test notification scheduled. Background the app, then long-press the notification to open the episode details."
+                    )
                     : String(localized: "Notifications are disabled. Allow notifications in Settings to test this.")
             #endif
         }
@@ -965,13 +989,14 @@ import TMDb
                     seasonNumber: item.seasonNumber
                 )
                 if result == .denied {
-                    reminderError = String(localized: "Notifications are disabled. Enable them in Settings to receive reminders.")
+                    reminderError = String(
+                        localized: "Notifications are disabled. Enable them in Settings to receive reminders.")
                 }
             }
         }
     }
 
-    private struct TimelinePosterView: View {
+    fileprivate struct TimelinePosterView: View {
         let image: TMDbImage?
         let width: CGFloat
         let height: CGFloat
@@ -995,7 +1020,7 @@ import TMDb
         }
     }
 
-    private struct AiringTimelineCard: View {
+    fileprivate struct AiringTimelineCard: View {
         let item: AiringTimelineItem
         let subscription: AiringReminderSubscription?
         let isRefreshing: Bool
@@ -1050,7 +1075,7 @@ import TMDb
         private static func genericEpisodeNumber(in title: String) -> Int? {
             let patterns = [
                 #"^Episode\s+(\d+)$"#,
-                #"^第\s*(\d+)\s*[集話话]$"#,
+                #"^第\s*(\d+)\s*[集話话]$"#
             ]
             for pattern in patterns {
                 guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else {
@@ -1147,7 +1172,8 @@ import TMDb
         }
 
         private var heroStill: some View {
-            let image = content?.stillPath.flatMap { TMDbImage(path: $0, variant: .still) }
+            let image =
+                content?.stillPath.flatMap { TMDbImage(path: $0, variant: .still) }
                 ?? item.entry.posterImage(.posterThumbnail)
             return Color.clear
                 .aspectRatio(16.0 / 9.0, contentMode: .fit)
