@@ -20,6 +20,7 @@ import SwiftUI
         @Environment(LibraryBrowseScope.self) var scope
         @Environment(\.platformHorizontalSizeClass) private var horizontalSizeClass
         @Environment(\.windowSceneIdentifier) private var windowSceneIdentifier
+        @Environment(\.scenePhase) private var scenePhase
         @Environment(AppReviewPromptController.self) var appReview
         private let airingReminders = AiringReminderCoordinator.shared
 
@@ -108,8 +109,46 @@ import SwiftUI
             .onChange(of: airingReminders.pendingEpisodeDetailRoute, initial: true) {
                 handlePendingEpisodeDetailRoute()
             }
+            .task(id: store.libraryRevision) {
+                AiringWidgetSnapshotPublisher.publishLibraryOnly(
+                    entries: store.library,
+                    folders: store.categories.map {
+                        AiringWidgetFolder(id: $0.id, name: $0.name)
+                    }
+                )
+                await AiringTimelineRefreshService.shared.refreshIfNeeded(store: store)
+            }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .background else { return }
+                Task {
+                    await AiringTimelineRefreshService.shared.refreshIfNeeded(store: store)
+                }
+            }
             .onChange(of: windowSceneIdentifier) {
                 handlePendingEpisodeDetailRoute()
+            }
+            .onOpenURL { url in
+                guard url.scheme == "anishelf" else { return }
+                if url.host == "airing" {
+                    showProfileSettings = false
+                    isShowingAiringTimeline = true
+                    return
+                }
+                if url.host == "airing-episode" {
+                    presentEpisodeWidgetRoute(url)
+                    return
+                }
+                guard
+                    url.host == "entry",
+                    let id = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+                        .queryItems?
+                        .first(where: { $0.name == "id" })?
+                        .value,
+                    let identity = LibraryEntryIdentity(rawID: id),
+                    let entry = store.repository.existingEntry(identity: identity)
+                else { return }
+                showProfileSettings = false
+                openDetails(entry)
             }
         }
 
@@ -153,6 +192,39 @@ import SwiftUI
                         languageCode: store.language.rawValue
                     )
                 }
+
+                if let originalCode = entry.originalLanguageCode,
+                    let originalLanguage = Language(rawValue: originalCode),
+                    originalLanguage != store.language,
+                    content?.title?.isEmpty != false || content?.overview?.isEmpty != false,
+                    let originalEpisodes = try? await store.infoFetcher.airingTimelineEpisodes(
+                        parentSeriesID: seriesID,
+                        seasonNumber: seasonNumber,
+                        language: originalLanguage
+                    ),
+                    let original = originalEpisodes.first(where: {
+                        $0.episodeNumber == route.episodeNumber
+                    })
+                {
+                    let localized = content
+                    content = AiringTimelineContent(
+                        title: localized?.title?.isEmpty == false ? localized?.title : original.title,
+                        overview: localized?.overview?.isEmpty == false
+                            ? localized?.overview
+                            : original.overview,
+                        stillPath: localized?.stillPath ?? original.stillPath,
+                        languageCode: localized?.title?.isEmpty == false
+                            || localized?.overview?.isEmpty == false
+                            ? localized?.languageCode
+                            : originalLanguage.rawValue,
+                        titleLanguageCode: localized?.title?.isEmpty == false
+                            ? localized?.titleLanguageCode
+                            : originalLanguage.rawValue,
+                        overviewLanguageCode: localized?.overview?.isEmpty == false
+                            ? localized?.overviewLanguageCode
+                            : originalLanguage.rawValue
+                    )
+                }
             }
 
             return AiringTimelineItem(
@@ -168,6 +240,68 @@ import SwiftUI
                 show: nil,
                 isHistory: false
             )
+        }
+
+        private func presentEpisodeWidgetRoute(_ url: URL) {
+            guard
+                let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+                let query = components.queryItems,
+                let entryID = query.first(where: { $0.name == "entry" })?.value,
+                let identity = LibraryEntryIdentity(rawID: entryID),
+                let entry = store.repository.existingEntry(identity: identity)
+            else {
+                showProfileSettings = false
+                isShowingAiringTimeline = true
+                return
+            }
+
+            func intValue(_ name: String) -> Int? {
+                query.first(where: { $0.name == name })?.value.flatMap(Int.init)
+            }
+            let dateValue = query.first(where: { $0.name == "date" })?.value.flatMap(Double.init)
+            let route = AiringEpisodeNotificationRoute(
+                entryIdentityRawID: entryID,
+                seasonNumber: intValue("season"),
+                episodeNumber: intValue("episode"),
+                airDate: dateValue.map(Date.init(timeIntervalSince1970:)) ?? .now,
+                content: nil
+            )
+            showProfileSettings = false
+            isShowingAiringTimeline = false
+            if let cachedItem = AiringTimelineCache.shared.freshItems()?.first(where: {
+                matchesWidgetEpisodeRoute($0, route: route)
+            }) {
+                notificationEpisodeDetail = cachedItem
+                return
+            }
+            Task { @MainActor in
+                let item = await makeWidgetEpisodeItem(route: route, entry: entry)
+                notificationEpisodeDetail = item
+            }
+        }
+
+        private func matchesWidgetEpisodeRoute(
+            _ item: AiringTimelineItem,
+            route: AiringEpisodeNotificationRoute
+        ) -> Bool {
+            item.identity.rawID == route.entryIdentityRawID
+                && (route.seasonNumber == nil || item.seasonNumber == route.seasonNumber)
+                && (route.episodeNumber == nil || item.episodeNumber == route.episodeNumber)
+        }
+
+        private func makeWidgetEpisodeItem(
+            route: AiringEpisodeNotificationRoute,
+            entry: AnimeEntry
+        ) async -> AiringTimelineItem {
+            let model = AiringTimelineModel(store: store)
+            await model.refreshAndWait(historyDays: 0)
+            if model.phase == .loaded, let refreshedAt = model.lastRefreshedAt {
+                AiringTimelineCache.shared.store(model.items, refreshedAt: refreshedAt)
+                if let item = model.items.first(where: { matchesWidgetEpisodeRoute($0, route: route) }) {
+                    return item
+                }
+            }
+            return await makeNotificationEpisodeItem(route: route, entry: entry)
         }
 
         private func notificationSeriesID(for entry: AnimeEntry) -> Int? {

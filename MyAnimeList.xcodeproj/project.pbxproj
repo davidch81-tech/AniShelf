@@ -9,7 +9,7 @@
 /* Begin PBXBuildFile section */
 		6838719030C01EC200ED9813 /* UserNotifications.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6838718F30C01EC200ED9813 /* UserNotifications.framework */; };
 		6838719230C01EC200ED9813 /* UserNotificationsUI.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 6838719130C01EC200ED9813 /* UserNotificationsUI.framework */; };
-		6838719C30C01EC200ED9813 /* AiringNotificationContent.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6838718E30C01EC200ED9813 /* AiringNotificationContent.appex */; platformFilters = (ios, ); settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		6838719C30C01EC200ED9813 /* AiringNotificationContent.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 6838718E30C01EC200ED9813 /* AiringNotificationContent.appex */; platformFilter = ios; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		9F11BF702FF91280009372EF /* SwiftDraw in Frameworks */ = {isa = PBXBuildFile; productRef = 9F11BF6F2FF91280009372EF /* SwiftDraw */; };
 		9F1BC6CA2E7F024E00221B77 /* AlertToast in Frameworks */ = {isa = PBXBuildFile; productRef = 9F1BC6C92E7F024E00221B77 /* AlertToast */; };
 		9F1BC6CD2E7F028100221B77 /* AlertToast in Frameworks */ = {isa = PBXBuildFile; productRef = 9F1BC6CC2E7F028100221B77 /* AlertToast */; };
@@ -25,6 +25,8 @@
 		9FC4E0422F00000000000003 /* ScreenSaverKit in Frameworks */ = {isa = PBXBuildFile; productRef = 9FC4E0422F00000000000004 /* ScreenSaverKit */; };
 		9FC4E0422F00000000000005 /* AniShelf.saver in Embed Screen Saver */ = {isa = PBXBuildFile; fileRef = 9FC4E0422F00000000000006 /* AniShelf.saver */; platformFilters = (macos, ); settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		9FFCB76E2EC896520088FF36 /* Collections in Frameworks */ = {isa = PBXBuildFile; productRef = 9FFCB76D2EC896520088FF36 /* Collections */; };
+		A2000000000000000000000B /* AiringWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* AiringWidgets.appex */; platformFilter = ios; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		A2000000000000000000000E /* MyAnimeList/Sources/Widgets/AiringWidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000F /* MyAnimeList/Sources/Widgets/AiringWidgetShared.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -56,6 +58,13 @@
 			remoteGlobalIDString = 9FC4E0422F00000000000008;
 			remoteInfo = AniShelfScreenSaver;
 		};
+		A2000000000000000000000C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9F8D66282D055FEF00CF355D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A20000000000000000000001;
+			remoteInfo = AiringWidgets;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -66,6 +75,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				6838719C30C01EC200ED9813 /* AiringNotificationContent.appex in Embed Foundation Extensions */,
+				A2000000000000000000000B /* AiringWidgets.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -94,6 +104,8 @@
 		9F93FC0D2DE1FD520071FB56 /* DataProvider */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = DataProvider; sourceTree = "<group>"; };
 		9FC4E0422F00000000000006 /* AniShelf.saver */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AniShelf.saver; sourceTree = BUILT_PRODUCTS_DIR; };
 		9FC4E0422F0000000000000A /* ScreenSaverKit */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = ScreenSaverKit; sourceTree = "<group>"; };
+		A20000000000000000000002 /* AiringWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = AiringWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		A2000000000000000000000F /* MyAnimeList/Sources/Widgets/AiringWidgetShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyAnimeList/Sources/Widgets/AiringWidgetShared.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -263,6 +275,13 @@
 			);
 			target = 9F8D66492D055FF000CF355D /* MyAnimeListUITests */;
 		};
+		A2000000000000000000000A /* Exceptions for "AiringWidgets" folder in "AiringWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+			);
+			target = A20000000000000000000001 /* AiringWidgets */;
+		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -287,6 +306,14 @@
 		9FC4E0422F0000000000000B /* ScreenSaver */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = ScreenSaver;
+			sourceTree = "<group>";
+		};
+		A20000000000000000000009 /* AiringWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				A2000000000000000000000A /* Exceptions for "AiringWidgets" folder in "AiringWidgets" target */,
+			);
+			path = AiringWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -343,9 +370,24 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A20000000000000000000007 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		682D950630C3013100BE022C /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				A2000000000000000000000F /* MyAnimeList/Sources/Widgets/AiringWidgetShared.swift */,
+			);
+			name = "Recovered References";
+			sourceTree = "<group>";
+		};
 		9F8D66272D055FEF00CF355D = {
 			isa = PBXGroup;
 			children = (
@@ -354,8 +396,10 @@
 				9FC4E0422F0000000000000B /* ScreenSaver */,
 				9F8D66322D055FEF00CF355D /* MyAnimeList */,
 				6838719330C01EC200ED9813 /* AiringNotificationContent */,
+				A20000000000000000000009 /* AiringWidgets */,
 				9F93FC202DE202D80071FB56 /* Frameworks */,
 				9F8D66312D055FEF00CF355D /* Products */,
+				682D950630C3013100BE022C /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -367,6 +411,7 @@
 				9F8D66402D055FF000CF355D /* MyAnimeListTests.xctest */,
 				9F8D664A2D055FF000CF355D /* MyAnimeListUITests.xctest */,
 				6838718E30C01EC200ED9813 /* AiringNotificationContent.appex */,
+				A20000000000000000000002 /* AiringWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -421,6 +466,7 @@
 			dependencies = (
 				9FC4E0422F0000000000000D /* PBXTargetDependency */,
 				6838719B30C01EC200ED9813 /* PBXTargetDependency */,
+				A2000000000000000000000D /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				9F8D66322D055FEF00CF355D /* MyAnimeList */,
@@ -508,6 +554,28 @@
 			productReference = 9FC4E0422F00000000000006 /* AniShelf.saver */;
 			productType = "com.apple.product-type.bundle";
 		};
+		A20000000000000000000001 /* AiringWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A20000000000000000000003 /* Build configuration list for PBXNativeTarget "AiringWidgets" */;
+			buildPhases = (
+				A20000000000000000000006 /* Sources */,
+				A20000000000000000000007 /* Frameworks */,
+				A20000000000000000000008 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				A20000000000000000000009 /* AiringWidgets */,
+			);
+			name = AiringWidgets;
+			packageProductDependencies = (
+			);
+			productName = AiringWidgets;
+			productReference = A20000000000000000000002 /* AiringWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -564,6 +632,7 @@
 				9F8D663F2D055FF000CF355D /* MyAnimeListTests */,
 				9F8D66492D055FF000CF355D /* MyAnimeListUITests */,
 				6838718D30C01EC200ED9813 /* AiringNotificationContent */,
+				A20000000000000000000001 /* AiringWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -598,6 +667,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		9FC4E0422F00000000000010 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A20000000000000000000008 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -665,14 +741,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		A20000000000000000000006 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A2000000000000000000000E /* MyAnimeList/Sources/Widgets/AiringWidgetShared.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
 		6838719B30C01EC200ED9813 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			platformFilters = (
-				ios,
-			);
+			platformFilter = ios;
 			target = 6838718D30C01EC200ED9813 /* AiringNotificationContent */;
 			targetProxy = 6838719A30C01EC200ED9813 /* PBXContainerItemProxy */;
 		};
@@ -693,6 +775,12 @@
 			);
 			target = 9FC4E0422F00000000000008 /* AniShelfScreenSaver */;
 			targetProxy = 9FC4E0422F00000000000007 /* PBXContainerItemProxy */;
+		};
+		A2000000000000000000000D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			platformFilter = ios;
+			target = A20000000000000000000001 /* AiringWidgets */;
+			targetProxy = A2000000000000000000000C /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -1114,6 +1202,66 @@
 			};
 			name = Release;
 		};
+		A20000000000000000000004 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = AiringWidgets/AiringWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 768QBKMWKW;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AiringWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "AniShelf Widgets";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.107.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.samuelhe.MyAnimeList.AiringWidgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A20000000000000000000005 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = AiringWidgets/AiringWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = 768QBKMWKW;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = AiringWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "AniShelf Widgets";
+				INFOPLIST_KEY_NSHumanReadableCopyright = "";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.107.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.samuelhe.MyAnimeList.AiringWidgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SKIP_INSTALL = YES;
+				STRING_CATALOG_GENERATE_SYMBOLS = YES;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -1167,6 +1315,15 @@
 			buildConfigurations = (
 				9FC4E0422F00000000000012 /* Debug */,
 				9FC4E0422F00000000000013 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A20000000000000000000003 /* Build configuration list for PBXNativeTarget "AiringWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A20000000000000000000004 /* Debug */,
+				A20000000000000000000005 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

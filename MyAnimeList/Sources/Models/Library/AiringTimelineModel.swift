@@ -81,6 +81,52 @@ final class AiringTimelineModel {
         loadTask = nil
     }
 
+    /// Loads the timeline without starting a detached refresh task, for widget and
+    /// background prefetching. The panel can adopt the result and skip a second request.
+    func refreshAndWait(historyDays: Int, now: Date = .now) async {
+        loadTask?.cancel()
+        loadTask = nil
+        let historyDays = max(0, min(7, historyDays))
+        phase = .loading
+
+        #if DEBUG || LIBRARY_FIXTURES
+            if LibraryFixture.active != nil {
+                items = AiringTimelineDemo.items(
+                    entries: store.library,
+                    historyDays: historyDays,
+                    now: now,
+                    calendar: calendar
+                )
+                phase = .loaded
+                lastRefreshedAt = now
+                return
+            }
+        #endif
+
+        do {
+            let loaded = try await loadLiveTimeline(historyDays: historyDays, now: now)
+            try Task.checkCancellation()
+            items = loaded
+            phase = .loaded
+            lastRefreshedAt = .now
+        } catch is CancellationError {
+            return
+        } catch {
+            items = []
+            phase = .failed(error.localizedDescription)
+            lastRefreshedAt = .now
+        }
+    }
+
+    /// Adopts a prefetched timeline so presenting the panel does not repeat the request.
+    func adoptCached(items: [AiringTimelineItem], refreshedAt: Date) {
+        loadTask?.cancel()
+        loadTask = nil
+        self.items = items
+        self.lastRefreshedAt = refreshedAt
+        self.phase = .loaded
+    }
+
     // MARK: - Live loading
 
     private func loadLiveTimeline(historyDays: Int, now: Date) async throws -> [AiringTimelineItem] {
@@ -231,11 +277,12 @@ final class AiringTimelineModel {
         seasonNumber: Int?
     ) async -> [AiringTimelineEpisode] {
         guard let seasonNumber else { return [] }
-        return (try? await store.infoFetcher.airingTimelineEpisodes(
-            parentSeriesID: seriesID,
-            seasonNumber: seasonNumber,
-            language: store.language
-        )) ?? []
+        return
+            (try? await store.infoFetcher.airingTimelineEpisodes(
+                parentSeriesID: seriesID,
+                seasonNumber: seasonNumber,
+                language: store.language
+            )) ?? []
     }
 
     private func upcomingContent(
@@ -269,59 +316,48 @@ final class AiringTimelineModel {
     ) async -> EpisodeContentSelection? {
         guard let selection, let seasonNumber else { return selection }
         let localized = selection.content
-        let titleNeedsFallback =
-            localized.title?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
-            || AiringTimelineContent.isGenericEpisodeTitle(localized.title)
-        let overviewNeedsFallback =
-            localized.overview?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
-        guard titleNeedsFallback || overviewNeedsFallback else { return selection }
-
+        let hasLocalizedTitle =
+            localized.title?.isEmpty == false
+            && !AiringTimelineContent.isGenericEpisodeTitle(localized.title)
+        let hasLocalizedOverview = localized.overview?.isEmpty == false
+        guard !hasLocalizedTitle || !hasLocalizedOverview else {
+            return selection
+        }
         guard
-            let fallbackLanguage = fallbackLanguage(for: entry),
+            let originalCode = entry.originalLanguageCode,
+            let originalLanguage = Language(rawValue: originalCode),
+            originalLanguage != store.language,
             let originalEpisodes = try? await store.infoFetcher.airingTimelineEpisodes(
                 parentSeriesID: seriesID,
                 seasonNumber: seasonNumber,
-                language: fallbackLanguage
+                language: originalLanguage
             ),
             let original = originalEpisodes.first(where: {
                 $0.episodeNumber == selection.episodeNumber
             })
         else { return selection }
 
-        let originalContent = content(from: original, language: fallbackLanguage.rawValue)
-        let useOriginalTitle =
-            titleNeedsFallback
-            && originalContent.title?.isEmpty == false
-            && !AiringTimelineContent.isGenericEpisodeTitle(originalContent.title)
-        let useOriginalOverview = overviewNeedsFallback && originalContent.overview?.isEmpty == false
-        let title = useOriginalTitle ? originalContent.title : localized.title
-        let overview = useOriginalOverview ? originalContent.overview : localized.overview
-        let titleLanguageCode =
-            useOriginalTitle ? originalContent.titleLanguageCode : localized.titleLanguageCode
-        let overviewLanguageCode =
-            useOriginalOverview ? originalContent.overviewLanguageCode : localized.overviewLanguageCode
+        let originalContent = content(from: original, language: originalLanguage.rawValue)
         return EpisodeContentSelection(
             episodeNumber: selection.episodeNumber,
             content: AiringTimelineContent(
-                title: title,
-                overview: overview,
+                title: hasLocalizedTitle ? localized.title : originalContent.title,
+                overview: hasLocalizedOverview ? localized.overview : originalContent.overview,
                 stillPath: localized.stillPath ?? originalContent.stillPath,
-                languageCode: titleLanguageCode ?? overviewLanguageCode ?? localized.languageCode,
-                titleLanguageCode: titleLanguageCode,
-                overviewLanguageCode: overviewLanguageCode
+                languageCode:
+                    hasLocalizedTitle || hasLocalizedOverview
+                    ? localized.languageCode
+                    : originalContent.languageCode,
+                titleLanguageCode:
+                    hasLocalizedTitle
+                    ? localized.titleLanguageCode
+                    : originalContent.titleLanguageCode,
+                overviewLanguageCode:
+                    hasLocalizedOverview
+                    ? localized.overviewLanguageCode
+                    : originalContent.overviewLanguageCode
             )
         )
-    }
-
-    /// Prefer the entry's original language, then English, never repeating the
-    /// already-requested display language.
-    private func fallbackLanguage(for entry: AnimeEntry) -> Language? {
-        var candidates: [Language] = []
-        if let code = entry.originalLanguageCode, let language = Language(rawValue: code) {
-            candidates.append(language)
-        }
-        candidates.append(.english)
-        return candidates.first { $0 != store.language }
     }
 
     private func content(
@@ -384,4 +420,3 @@ final class AiringTimelineModel {
         let content: AiringTimelineContent
     }
 }
-
