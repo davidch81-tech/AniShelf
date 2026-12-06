@@ -2,7 +2,7 @@
 > **Unofficial fork.** This repository is a personal fork of
 > [AniShelf](https://github.com/samuelhe52/AniShelf) by [@samuelhe52](https://github.com/samuelhe52),
 > kept for personal study and for testing changes that may be submitted upstream as pull requests.
-> It is **not** an official build and carries no endorsement.
+> It is **not** an official build.
 >
 > Use the official release: [GitHub](https://github.com/samuelhe52/AniShelf) ·
 > [App Store](https://apps.apple.com/app/id6759359144) ·
