@@ -1,3 +1,15 @@
+> [!NOTE]
+> **Unofficial fork.** This repository is a personal fork of
+> [AniShelf](https://github.com/samuelhe52/AniShelf) by [@samuelhe52](https://github.com/samuelhe52),
+> kept for personal study and for testing changes that may be submitted upstream as pull requests.
+> It is **not** an official build and carries no endorsement.
+>
+> Use the official release: [GitHub](https://github.com/samuelhe52/AniShelf) ·
+> [App Store](https://apps.apple.com/app/id6759359144) ·
+> [TestFlight](https://testflight.apple.com/join/ns3sS38X).
+>
+> Report official-build issues to the upstream tracker, not here.
+> Official community group: QQ **1091018757** (mainly Chinese).
 <div align="center">
   <img src="docs/images/anishelf-icon.webp" alt="AniShelf app icon" width="160" />
 
@@ -140,3 +152,6 @@ This project is licensed under the Apache License 2.0 — see the [LICENSE](LICE
 ---
 
 **Made with ❤️ using Swift and SwiftUI**
+Based on [AniShelf](https://github.com/samuelhe52/AniShelf) © [@samuelhe52](https://github.com/samuelhe52),
+licensed under Apache 2.0. This fork keeps the license and copyright notices and contains unmerged modifications.
+
