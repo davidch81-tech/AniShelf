@@ -24,14 +24,46 @@
     <a href="https://apps.apple.com/app/id6759359144"><img src="https://img.shields.io/badge/App%20Store-Download%20now-007AFF?logo=apple&logoColor=white" alt="Download AniShelf on the App Store" /></a>
   </p>
 
-  <p><a href="README.zh-CN.md">中文</a> · <a href="https://anishelf.konakona.dev">Website</a> · <a href="docs/anishelf_overview.en.md">User Guide</a> · <a href="docs/screenshots.md">Screenshots</a> · <a href="https://testflight.apple.com/join/ns3sR38X">TestFlight Beta</a></p>
+  <p><a href="README.zh-CN.md">中文</a> · <a href="https://anishelf.konakona.dev">Website</a> · <a href="docs/anishelf_overview.en.md">User Guide</a> · <a href="#android-preview">Android preview</a> · <a href="docs/screenshots.md">Apple screenshots</a> · <a href="https://testflight.apple.com/join/ns3sR38X">TestFlight Beta</a></p>
 
   <p>QQ group: 1091018757 (discussion is mainly in Chinese)</p>
 </div>
 
-## Android port and contributors
+## Android preview
 
-This personal fork includes an unofficial [Android app](android/README.md) built with Kotlin and Jetpack Compose. See the [source](android/app/src/main/java/dev/davidhua/anishelf) and [build instructions](android/README.md#构建与测试).
+This fork includes an unofficial Android port built with Kotlin and Jetpack Compose. [Browse the source](android/app/src/main/java/dev/davidhua/anishelf) · [Build and test](android/README.md#构建与测试)
+
+### Three ways to browse your library
+
+Tap the view switcher in the lower left to choose **Grid**, **List**, or **CoverFlow**, shown from left to right. Scan posters in the grid, or switch to the list to compare summaries, progress, and ratings. In portrait CoverFlow, swipe through the posters and tap the center one to open its details.
+
+<p align="center">
+  <a href=".marketing/screenshots/Android/Phone/01_Poster_Grid.png"><img width="32%" src=".marketing/screenshots/Android/Phone/01_Poster_Grid.png" alt="Poster grid with titles and watch status or episode progress below each cover" /></a>
+  <a href=".marketing/screenshots/Android/Phone/04_Detailed_List.png"><img width="32%" src=".marketing/screenshots/Android/Phone/04_Detailed_List.png" alt="Library list showing summaries, favorites, and personal ratings alongside posters" /></a>
+  <a href=".marketing/screenshots/Android/Phone/02_CoverFlow.png"><img width="32%" src=".marketing/screenshots/Android/Phone/02_CoverFlow.png" alt="Portrait CoverFlow with Family Guy centered above its release year and episode progress" /></a>
+</p>
+
+### CoverFlow in landscape
+
+Rotate your phone for a full-screen CoverFlow view. The selected poster fills the center, with neighboring covers fanned out on either side. Tap a side poster to bring it to the center.
+
+<p align="center">
+  <a href=".marketing/screenshots/Android/Phone/07_Landscape_CoverFlow.jpg"><img width="100%" src=".marketing/screenshots/Android/Phone/07_Landscape_CoverFlow.jpg" alt="Landscape CoverFlow with Musashi no Ken in the center and angled posters reflected below" /></a>
+</p>
+
+### From airtimes to watch history
+
+- **Schedule (left).** Select a date to see episode numbers and local airtimes. December 27 has four episodes on the schedule.
+- **Series details (center).** Check the airing status, TMDb rating, and episode runtime. Open the episode list just below the synopsis.
+- **My record (right).** Set your watch status, add start and finish dates, and adjust episode progress with the slider or plus and minus buttons. You can also rate the series and write notes.
+
+<p align="center">
+  <a href=".marketing/screenshots/Android/Phone/03_Airing_Schedule.png"><img width="32%" src=".marketing/screenshots/Android/Phone/03_Airing_Schedule.png" alt="December 27 selected in the weekly schedule, with four episodes and their airtimes" /></a>
+  <a href=".marketing/screenshots/Android/Phone/05_Anime_Details.png"><img width="32%" src=".marketing/screenshots/Android/Phone/05_Anime_Details.png" alt="Series artwork above a TMDb rating of 7.2, 12 episodes, a 24-minute runtime, and a link to the episode list" /></a>
+  <a href=".marketing/screenshots/Android/Phone/06_Watch_Log.png"><img width="32%" src=".marketing/screenshots/Android/Phone/06_Watch_Log.png" alt="Completed status selected, with viewing dates, an episode slider, and a notes button" /></a>
+</p>
+
+### Android contributors
 
 | Contributor | Role in this fork |
 | --- | --- |

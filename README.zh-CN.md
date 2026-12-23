@@ -11,14 +11,46 @@
     <a href="https://apps.apple.com/app/id6759359144"><img src="https://img.shields.io/badge/App%20Store-%E7%AB%8B%E5%8D%B3%E4%B8%8B%E8%BD%BD-007AFF?logo=apple&logoColor=white" alt="从 App Store 下载 AniShelf" /></a>
   </p>
 
-  <p><a href="README.md">English</a> · <a href="https://anishelf.konakona.dev/zh/">官方网站</a> · <a href="docs/anishelf_overview.md">使用教程</a> · <a href="docs/screenshots.zh-CN.md">截图</a> · <a href="https://testflight.apple.com/join/ns3sR38X">TestFlight 测试版</a></p>
+  <p><a href="README.md">English</a> · <a href="https://anishelf.konakona.dev/zh/">官方网站</a> · <a href="docs/anishelf_overview.md">使用教程</a> · <a href="#android-版演示">Android 版演示</a> · <a href="docs/screenshots.zh-CN.md">Apple 平台截图</a> · <a href="https://testflight.apple.com/join/ns3sR38X">TestFlight 测试版</a></p>
 
   <p>QQ 交流群：1091018757，欢迎交流使用心得、反馈问题。</p>
 </div>
 
-## Android 移植版与贡献者
+## Android 版演示
 
-这个个人分支包含用 Kotlin 和 Jetpack Compose 开发的非官方 Android 移植版。可查看 [Android 源码](android/app/src/main/java/dev/davidhua/anishelf)和[构建与测试说明](android/README.md#构建与测试)。
+本分支的非官方 Android 移植版使用 Kotlin 和 Jetpack Compose，资料库通过 Room 保存在本机。[查看源码](android/app/src/main/java/dev/davidhua/anishelf) · [构建与测试](android/README.md#构建与测试)
+
+### 资料库的三种视图
+
+点左下角的「展示格式」切换视图。下图从左到右依次是**平铺**、**列表**和 **CoverFlow**。平铺适合按海报找片，列表把简介、观看进度和个人评分放在一起。切到 CoverFlow 后，左右滑动浏览海报，点中央海报进入详情。
+
+<p align="center">
+  <a href=".marketing/screenshots/Android/Phone/01_Poster_Grid.png"><img width="32%" src=".marketing/screenshots/Android/Phone/01_Poster_Grid.png" alt="平铺视图中，每张海报下方显示片名和观看状态或集数进度" /></a>
+  <a href=".marketing/screenshots/Android/Phone/04_Detailed_List.png"><img width="32%" src=".marketing/screenshots/Android/Phone/04_Detailed_List.png" alt="列表视图中，每部作品旁显示简介、收藏状态和个人评分" /></a>
+  <a href=".marketing/screenshots/Android/Phone/02_CoverFlow.png"><img width="32%" src=".marketing/screenshots/Android/Phone/02_CoverFlow.png" alt="竖屏 CoverFlow 居中显示《恶搞之家》的海报，下方显示年份与观看进度" /></a>
+</p>
+
+### 横屏 CoverFlow
+
+在 CoverFlow 中横置手机，即可全屏浏览。当前海报居中放大，相邻海报向两侧展开。点两侧的海报可将它移到中央。
+
+<p align="center">
+  <a href=".marketing/screenshots/Android/Phone/07_Landscape_CoverFlow.jpg"><img width="100%" src=".marketing/screenshots/Android/Phone/07_Landscape_CoverFlow.jpg" alt="横屏 CoverFlow 中，《六三四之剑》居中，两侧的海报向后倾斜，下方带有倒影" /></a>
+</p>
+
+### 从播出时间表到观看记录
+
+- **时间表**（左）　点选日期，查看当天的播出时间和集数。图中选中的 12 月 27 日有四集更新。
+- **剧集详情**（中）　先看播出状态、TMDb 评分和每集时长，再点简介下方的「查看详细剧集」打开分集列表。
+- **我的记录**（右）　选择观看状态，记录开始和完成日期。用加减按钮或滑块调整集数，也可以打分、写下感想。
+
+<p align="center">
+  <a href=".marketing/screenshots/Android/Phone/03_Airing_Schedule.png"><img width="32%" src=".marketing/screenshots/Android/Phone/03_Airing_Schedule.png" alt="最近播出页面选中 12 月 27 日，列出四集动画及各自的播出时间" /></a>
+  <a href=".marketing/screenshots/Android/Phone/05_Anime_Details.png"><img width="32%" src=".marketing/screenshots/Android/Phone/05_Anime_Details.png" alt="剧集头图显示 TMDb 评分 7.2、全 12 集、每集 24 分钟，简介下方有分集入口" /></a>
+  <a href=".marketing/screenshots/Android/Phone/06_Watch_Log.png"><img width="32%" src=".marketing/screenshots/Android/Phone/06_Watch_Log.png" alt="追踪区域选中「看过」，下方显示观看日期、集数滑块和感想笔记按钮" /></a>
+</p>
+
+### Android 版贡献者
 
 | 贡献者 | 在本分支中的工作 |
 | --- | --- |
@@ -26,18 +58,13 @@
 | [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 作为 AI 开发工具，协助实现早期 Android 版本。 |
 | [OpenAI Codex](https://openai.com/codex/) | 协助用 Material 3 Expressive 改写设置、剧集和单集详情页，完善构建与测试。 |
 
-[AniShelf 原项目](https://github.com/samuelhe52/AniShelf)由 [@samuelhe52](https://github.com/samuelhe52) 开发。
-# AniShelf for Android
+[AniShelf 原项目](https://github.com/samuelhe52/AniShelf)由 [@samuelhe52](https://github.com/samuelhe52) 开发。详见 [Android 版权声明](android/NOTICE)和 [Apache License 2.0](LICENSE)。
 
-这是个人分支中的非官方 Android 移植版。使用 Kotlin、Jetpack Compose 和 Room，工程独立于仓库中的 Apple 应用。原项目及许可见 [NOTICE](NOTICE) 和 [Apache License 2.0](../LICENSE)。
+### Android 数据与外部服务
 
-
-## 数据与外部服务
-
-- 在「设置 → 同步与数据」中导入或导出 JSON。[示例文件](sample/anishelf-export-sample.json) 只包含虚构条目。Android 端使用本地数据库，和 Apple 端通过文件交换数据。
+- 在「设置 → 同步与数据」中导入或导出 JSON。[示例文件](android/sample/anishelf-export-sample.json) 只包含虚构条目。Android 端使用本地数据库，和 Apple 端通过文件交换数据。
 - 在「设置 → 元数据与图片」中输入自己的 TMDb API 密钥。应用使用 TMDb 获取资料和图片，使用 TVmaze 补充播出时间。
 - 「智能功能」支持选配 OpenAI 兼容服务或 Gemini。使用 AI 分类时，分类要求和资料库标题会发送至所配置的服务。请使用可信的 HTTPS 地址。
-
 
 ---
 
