@@ -94,7 +94,7 @@
 > 使用 AniShelf 需要一个 TMDb API 密钥，可以从 [The Movie Database](https://www.themoviedb.org/settings/api) 免费获取。
 
 ## 开发
-
+### Android
 在 Android Studio 中打开本目录，或在仓库根目录运行以下命令。需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。命令行构建前设置 `ANDROID_HOME` 或在本目录的 `local.properties` 中设置 `sdk.dir`。
 
 ```sh
@@ -105,7 +105,7 @@ cd android
 Windows 使用 `gradlew.bat`。首次构建需要联网获取 Gradle 8.9 和 Maven 依赖。生成的调试包位于 `app/build/outputs/apk/debug/app-debug.apk`，最低支持 Android 8.0。应用 ID 为 `dev.davidhua.anishelf`。
 
 **覆盖更新前请确认签名。** 默认使用开发机自己的调试证书。已有安装若使用另一把密钥，需在本机使用原调试密钥构建。可通过 `-PaniShelfDebugKeystore=/absolute/path/to/debug.keystore` 指定采用标准 Android 调试别名与口令的密钥库。请将密钥保存在仓库外。卸载会删除应用数据，换签前请先导出备份。Release 构建默认未签名。
-
+### Apple
 需要 Xcode 27 和 Swift 6。
 
 ```bash
