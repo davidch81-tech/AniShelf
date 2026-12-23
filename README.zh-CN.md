@@ -1,5 +1,3 @@
-本个人分支另含[非官方 Android 移植版及构建说明](android/README.md)。
-
 <div align="center">
   <img src="docs/images/anishelf-icon.webp" alt="AniShelf 应用图标" width="160" />
 
@@ -17,6 +15,18 @@
 
   <p>QQ 交流群：1091018757，欢迎交流使用心得、反馈问题。</p>
 </div>
+
+## Android 移植版与贡献者
+
+这个个人分支包含用 Kotlin 和 Jetpack Compose 开发的非官方 Android 移植版。可查看 [Android 源码](android/app/src/main/java/dev/davidhua/anishelf)和[构建与测试说明](android/README.md#构建与测试)。
+
+| 贡献者 | 在本分支中的工作 |
+| --- | --- |
+| [@davidch81-tech](https://github.com/davidch81-tech) | 维护个人分支，规划 Android 移植并进行真机测试。 |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | 作为 AI 开发工具，协助实现早期 Android 版本。 |
+| [OpenAI Codex](https://openai.com/codex/) | 协助用 Material 3 Expressive 改写设置、剧集和单集详情页，完善构建与测试。 |
+
+[AniShelf 原项目](https://github.com/samuelhe52/AniShelf)由 [@samuelhe52](https://github.com/samuelhe52) 开发。
 
 ---
 

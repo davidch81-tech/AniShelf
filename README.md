@@ -11,9 +11,6 @@
 > Report official-build issues to the upstream tracker, not here.
 > Official community group: QQ **1091018757** (mainly Chinese).
 
-
-This fork also includes an [unofficial Android port with build instructions](android/README.md).
-
 <div align="center">
   <img src="docs/images/anishelf-icon.webp" alt="AniShelf app icon" width="160" />
 
@@ -31,6 +28,18 @@ This fork also includes an [unofficial Android port with build instructions](and
 
   <p>QQ group: 1091018757 (discussion is mainly in Chinese)</p>
 </div>
+
+## Android port and contributors
+
+This personal fork includes an unofficial [Android app](android/README.md) built with Kotlin and Jetpack Compose. See the [source](android/app/src/main/java/dev/davidhua/anishelf) and [build instructions](android/README.md#构建与测试).
+
+| Contributor | Role in this fork |
+| --- | --- |
+| [@davidch81-tech](https://github.com/davidch81-tech) | Maintains the fork, directs the Android port and tests it on device. |
+| [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) | AI assistance with the initial Android implementation. |
+| [OpenAI Codex](https://openai.com/codex/) | AI assistance with Material 3 Expressive settings, series and episode details, build setup and tests. |
+
+The original [AniShelf](https://github.com/samuelhe52/AniShelf) is by [@samuelhe52](https://github.com/samuelhe52).
 
 ---
 
