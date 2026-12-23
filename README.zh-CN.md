@@ -1,3 +1,5 @@
+本个人分支另含[非官方 Android 移植版及构建说明](android/README.md)。
+
 <div align="center">
   <img src="docs/images/anishelf-icon.webp" alt="AniShelf 应用图标" width="160" />
 

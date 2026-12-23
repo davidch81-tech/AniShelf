@@ -1,0 +1,354 @@
+package dev.davidhua.anishelf.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import dev.davidhua.anishelf.AniShelfApp
+import dev.davidhua.anishelf.data.CategoryEntity
+import androidx.core.graphics.drawable.toBitmap
+import dev.davidhua.anishelf.data.Credits
+import dev.davidhua.anishelf.data.EntryEntity
+import dev.davidhua.anishelf.data.EpisodeInfo
+import dev.davidhua.anishelf.data.EpisodeNoteEntity
+import dev.davidhua.anishelf.data.MetadataCodec
+import dev.davidhua.anishelf.data.WatchStatus
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewModel(app) {
+    private val container = (app as AniShelfApp).container
+    private val repository = container.repository
+    private val ai = container.ai
+    private val id: Long = state.get<Long>("id") ?: 0L
+
+    val entry: StateFlow<EntryEntity?> = repository.observeEntry(id)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    val notes: StateFlow<List<EpisodeNoteEntity>> = repository.observeNotes(id)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val allEntries: StateFlow<List<EntryEntity>> = repository.observeEntries()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun setAirReminder(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setAirReminder(id, enabled)
+            runCatching { dev.davidhua.anishelf.reminder.ReminderScheduler.reschedule(getApplication()) }
+            if (enabled) {
+                val context = getApplication<Application>()
+                val prefs = dev.davidhua.anishelf.data.Prefs(context)
+                if (!prefs.remindersEnabled) {
+                    prefs.remindersEnabled = true
+                    dev.davidhua.anishelf.reminder.ReminderNotifier.ensureChannel(context)
+                }
+            }
+            _events.emit(if (enabled) "已订阅开播提醒" else "已取消开播提醒")
+        }
+    }
+
+    fun entriesFeaturing(personName: String, entries: List<EntryEntity>): List<EntryEntity> =
+        entries.filter { candidate ->
+            candidate.id != id && runCatching {
+                val credits = MetadataCodec.credits(candidate)
+                credits.characters.any { it.name == personName } || credits.staff.any { it.name == personName }
+            }.getOrDefault(false)
+        }
+
+    val credits: StateFlow<Credits> = entry
+        .map { it?.let(MetadataCodec::credits) ?: Credits() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), Credits())
+
+    val episodes: StateFlow<List<EpisodeInfo>> = entry
+        .map { it?.let(MetadataCodec::episodes) ?: emptyList() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _aiSummary = MutableStateFlow<String?>(null)
+    val aiSummary: StateFlow<String?> = _aiSummary.asStateFlow()
+
+    private val _aiBusy = MutableStateFlow(false)
+    val aiBusy: StateFlow<Boolean> = _aiBusy.asStateFlow()
+
+    val favoriteEpisodes: StateFlow<Set<Pair<Int, Int>>> = repository.observeEpisodeFavorites(id)
+        .map { list -> list.map { it.seasonNumber to it.episodeNumber }.toSet() }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    fun toggleEpisodeFavorite(season: Int, episode: Int) {
+        viewModelScope.launch { repository.toggleEpisodeFavorite(id, season, episode) }
+    }
+
+    val categories: StateFlow<List<CategoryEntity>> = repository.observeCategories()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val categoryIds: StateFlow<List<Long>> = repository.observeCategoryIdsForEntry(id)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    /** 这条动画所属的分类，以及分类里“其他的”作品（用于详情页底部分类卡）。 */
+    data class CategoryRow(
+        val id: Long,
+        val name: String,
+        val total: Int,
+        val others: List<EntryEntity>,
+    )
+
+    val categoryRows: StateFlow<List<CategoryRow>> = kotlinx.coroutines.flow.combine(
+        categories,
+        categoryIds,
+        repository.observeEntries(),
+        repository.observeCategoryRefs(),
+    ) { cats, mine, all, refs ->
+        val byId = all.associateBy { it.id }
+        cats.filter { it.id in mine }.map { category ->
+            val ids = refs.filter { it.categoryId == category.id }.map { it.entryId }
+            val others = ids.filter { it != id }.mapNotNull { byId[it] }
+            CategoryRow(category.id, category.name, ids.size, others)
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _loadingSeason = MutableStateFlow<Int?>(null)
+    val loadingSeason: StateFlow<Int?> = _loadingSeason.asStateFlow()
+
+    private val _refreshing = MutableStateFlow(false)
+    val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
+
+    private val prefs = dev.davidhua.anishelf.data.Prefs(app)
+    val showDetailLogo = container.showDetailLogo
+    private val _detailColorMode = MutableStateFlow(prefs.detailColorMode)
+    val detailColorMode: StateFlow<String> = _detailColorMode.asStateFlow()
+
+    private val _posterAccent = MutableStateFlow<androidx.compose.ui.graphics.Color?>(null)
+    val posterAccent: StateFlow<androidx.compose.ui.graphics.Color?> = _posterAccent.asStateFlow()
+
+    private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
+    val events = _events.asSharedFlow()
+
+    init {
+        viewModelScope.launch {
+            val item = entry.filterNotNull().firstOrNull()
+            val missingInfo = item != null && (
+                item.tagline.isNullOrBlank() ||
+                    item.logoPath == null ||
+                    MetadataCodec.seasons(item).size < 2
+                )
+            runCatching { repository.enrich(id, force = missingInfo) }
+            runCatching { repository.ensureSeasons(id) }
+        }
+        viewModelScope.launch {
+            entry.collect { item ->
+                if (item != null) loadAccent(item)
+            }
+        }
+    }
+
+    fun setDetailColorMode(mode: String) {
+        prefs.detailColorMode = mode
+        _detailColorMode.value = mode
+        if (mode != "poster") _posterAccent.value = null else entry.value?.let { loadAccent(it) }
+    }
+
+    private var accentKey: String? = null
+
+    private fun loadAccent(item: EntryEntity) {
+        if (_detailColorMode.value != "poster") return
+        val url = backdropUrl(item.backdropPath) ?: posterUrl(item.posterPath, 500)
+        if (url == null) return
+        if (url == accentKey) return
+        accentKey = url
+        viewModelScope.launch {
+            val color = runCatching {
+                val request = coil.request.ImageRequest.Builder(getApplication())
+                    .data(url)
+                    .size(48)
+                    .allowHardware(false)
+                    .build()
+                val result = coil.Coil.imageLoader(getApplication()).execute(request)
+                val drawable = result.drawable ?: return@runCatching null
+                val bitmap = drawable.toBitmap(48, 48)
+                dominantColor(bitmap)
+            }.getOrNull()
+            if (color != null) _posterAccent.value = color
+        }
+    }
+
+    /** 取一张缩略图的“有彩色”平均色，过暗/过灰时回退到派生色。 */
+    private fun dominantColor(bitmap: android.graphics.Bitmap): androidx.compose.ui.graphics.Color {
+        var r = 0.0; var g = 0.0; var b = 0.0; var weight = 0.0
+        for (y in 0 until bitmap.height) {
+            for (x in 0 until bitmap.width) {
+                val c = bitmap.getPixel(x, y)
+                val rr = android.graphics.Color.red(c) / 255.0
+                val gg = android.graphics.Color.green(c) / 255.0
+                val bb = android.graphics.Color.blue(c) / 255.0
+                val max = maxOf(rr, gg, bb); val min = minOf(rr, gg, bb)
+                val saturation = if (max <= 0.0) 0.0 else (max - min) / max
+                val w = 0.15 + saturation
+                r += rr * w; g += gg * w; b += bb * w; weight += w
+            }
+        }
+        if (weight == 0.0) return androidx.compose.ui.graphics.Color(0xFF6B4E71)
+        var cr = (r / weight).toFloat()
+        var cg = (g / weight).toFloat()
+        var cb = (b / weight).toFloat()
+        val maxC = maxOf(cr, cg, cb)
+        val minC = minOf(cr, cg, cb)
+        val sat = if (maxC <= 0f) 0f else (maxC - minC) / maxC
+        if (sat < 0.18f) {
+            // 太灰：往暖紫方向推一点，避免变成脏灰
+            cr = (cr + 0.18f).coerceAtMost(1f)
+            cb = (cb + 0.22f).coerceAtMost(1f)
+        }
+        val lum = 0.299f * cr + 0.587f * cg + 0.114f * cb
+        if (lum < 0.30f) {
+            val k = 0.42f / (lum + 0.0001f)
+            cr = (cr * k).coerceAtMost(1f); cg = (cg * k).coerceAtMost(1f); cb = (cb * k).coerceAtMost(1f)
+        }
+        return androidx.compose.ui.graphics.Color(cr, cg, cb)
+    }
+
+    fun loadSeason(seasonNumber: Int) {
+        if (_loadingSeason.value == seasonNumber) return
+        viewModelScope.launch {
+            _loadingSeason.value = seasonNumber
+            runCatching { repository.loadSeasonEpisodes(id, seasonNumber) }
+            _loadingSeason.value = null
+        }
+    }
+
+    fun refreshSeasons() {
+        viewModelScope.launch {
+            _events.emit("正在获取季列表…")
+            repository.ensureSeasons(id, force = true)
+                .onSuccess { count -> _events.emit("季列表已更新：共 $count 季") }
+                .onFailure { e -> _events.emit("季列表获取失败：${e.message ?: "未知错误"}") }
+        }
+    }
+
+    fun rematch() {
+        viewModelScope.launch {
+            runCatching {
+                repository.clearTmdbMatch(id)
+                repository.enrich(id, force = true)
+                repository.ensureSeasons(id)
+            }.onSuccess {
+                val item = entry.value
+                _events.emit(
+                    if (item?.tmdbId != null) "已重新匹配：${item.title}" else "重新匹配失败，请检查网络或 API Key",
+                )
+            }.onFailure { _events.emit(it.message ?: "重新匹配失败") }
+        }
+    }
+
+    fun refreshData() {
+        viewModelScope.launch {
+            _refreshing.value = true
+            val ok = runCatching { repository.enrich(id, force = true) }.isSuccess
+            _refreshing.value = false
+            _events.emit(if (ok) "资料已更新" else "刷新失败，检查 API Key 或网络")
+        }
+    }
+
+    /** 用自己配置的 AI 后端给这条动画写 3 条看点。 */
+    fun summarizeWithAi() {
+        val item = entry.value ?: return
+        viewModelScope.launch {
+            if (!ai.isConfigured) {
+                _events.emit("先在设置里配置 AI 后端（Base URL / Key / 模型）")
+                return@launch
+            }
+            _aiBusy.value = true
+            runCatching {
+                ai.complete(
+                    system = "你是动画资料助手。用简体中文回答，最多 3 条要点，每条一行，不要客套话。",
+                    user = "动画《${item.title}》（${item.year ?: "年份未知"}）简介：" +
+                        "${item.overview ?: "暂无简介"}。请总结：1) 讲什么 2) 风格和看点 3) 适合谁看。",
+                )
+            }.onSuccess { _aiSummary.value = it }
+                .onFailure { _events.emit(it.message ?: "AI 请求失败") }
+            _aiBusy.value = false
+        }
+    }
+
+    fun toggleCategory(categoryId: Long) {
+        val assigned = categoryIds.value.contains(categoryId)
+        viewModelScope.launch { repository.setEntryCategory(id, categoryId, !assigned) }
+    }
+
+    fun setStatus(status: WatchStatus) {
+        viewModelScope.launch { repository.setStatus(id, status) }
+    }
+
+    fun setScore(score: Double?) {
+        viewModelScope.launch { repository.setScore(id, score) }
+    }
+
+    fun toggleFavorite() {
+        viewModelScope.launch { repository.toggleFavorite(id) }
+    }
+
+    fun episodeNote(season: Int, episode: Int): Flow<dev.davidhua.anishelf.data.EpisodeNoteEntity?> =
+        repository.observeNotes(id).map { list ->
+            list.firstOrNull { it.seasonNumber == season && it.episodeNumber == episode }
+        }
+
+    fun saveEpisodeNote(season: Int, episode: Int, text: String) {
+        viewModelScope.launch {
+            repository.saveEpisodeNote(id, season, episode, text)
+            _events.emit("本集笔记已保存")
+        }
+    }
+
+    fun saveNotes(text: String) {
+        viewModelScope.launch {
+            repository.saveNotes(id, text)
+            _events.emit("笔记已保存")
+        }
+    }
+
+    fun setStartedDate(value: String?) {
+        val current = entry.value ?: return
+        viewModelScope.launch { repository.setDates(id, value, current.dateFinished) }
+    }
+
+    fun setFinishedDate(value: String?) {
+        val current = entry.value ?: return
+        viewModelScope.launch { repository.setDates(id, current.dateStarted, value) }
+    }
+
+    fun changeSeasonProgress(season: Int, delta: Int) {
+        val current = entry.value ?: return
+        val map = MetadataCodec.seasonProgress(current)
+        val target = ((map[season] ?: 0) + delta).coerceAtLeast(0)
+        viewModelScope.launch { repository.setSeasonProgress(id, season, target) }
+    }
+
+    fun setSeasonProgress(season: Int, episode: Int) {
+        viewModelScope.launch { repository.setSeasonProgress(id, season, episode) }
+    }
+
+    fun changeProgress(delta: Int) {
+        val current = entry.value ?: return
+        val target = (current.currentEpisode ?: 0) + delta
+        viewModelScope.launch { repository.setProgress(id, target) }
+    }
+
+    fun setProgress(episode: Int) {
+        viewModelScope.launch { repository.setProgress(id, episode) }
+    }
+
+    fun delete(onDone: () -> Unit) {
+        viewModelScope.launch {
+            repository.deleteEntry(id)
+            onDone()
+        }
+    }
+}

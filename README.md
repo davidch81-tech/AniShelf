@@ -12,6 +12,8 @@
 > Official community group: QQ **1091018757** (mainly Chinese).
 
 
+This fork also includes an [unofficial Android port with build instructions](android/README.md).
+
 <div align="center">
   <img src="docs/images/anishelf-icon.webp" alt="AniShelf app icon" width="160" />
 

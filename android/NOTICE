@@ -1,0 +1,11 @@
+AniShelf for Android（个人非官方移植）
+
+本项目的界面与数据模型参考了 AniShelf：
+  AniShelf, Copyright 2024 Samuel He
+  https://github.com/samuelhe52/AniShelf
+  Licensed under the Apache License, Version 2.0
+
+本仓库中的 Kotlin 代码为独立重写，未复制原项目的 Swift 源码。
+“AniShelf”名称与图标版权归原作者所有，本项目仅在个人自用范围内使用该名称。
+
+This product uses the TMDB API but is not endorsed or certified by TMDB.

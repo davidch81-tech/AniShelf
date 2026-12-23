@@ -1,0 +1,868 @@
+package dev.davidhua.anishelf.data
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.doubleOrNull
+
+data class ImportSummary(val imported: Int, val total: Int)
+data class MatchSummary(val matched: Int, val total: Int)
+
+/**
+ * 所有读写资料库的操作都收在这里。
+ * 界面层（ViewModel）只调用这些函数，不直接碰 Room / OkHttp。
+ */
+class LibraryRepository(
+    private val db: AppDatabase,
+    private val tmdb: TmdbClient,
+    private val tvmaze: TvmazeClient = TvmazeClient(),
+    private val metadataTtlDaysProvider: () -> Int = { 7 },
+) {
+    private val entries = db.entryDao()
+    private val notes = db.episodeNoteDao()
+    private val categories = db.categoryDao()
+    private val favorites = db.episodeFavoriteDao()
+    // encodeDefaults：导出 JSON 时把空列表/false/0 也写出来，保证和 iOS 格式一致
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
+
+    fun observeEntries(): Flow<List<EntryEntity>> = entries.observeAll()
+
+    fun observeEntry(id: Long): Flow<EntryEntity?> = entries.observeById(id)
+
+    fun observeNotes(id: Long): Flow<List<EpisodeNoteEntity>> = notes.observeFor(id)
+
+    fun observeEntriesWithEpisodeNotes(): Flow<Int> = notes.observeEntryCountWithNotes()
+
+    // ---------------------------------------------------------------- 分集收藏
+    fun observeEpisodeFavorites(entryId: Long): Flow<List<EpisodeFavoriteEntity>> =
+        favorites.observeFor(entryId)
+
+    fun observeEpisodeFavorite(entryId: Long, season: Int, episode: Int): Flow<Boolean> =
+        favorites.observeIsFavorite(entryId, season, episode)
+
+    suspend fun isEpisodeFavorite(entryId: Long, season: Int, episode: Int): Boolean =
+        withContext(Dispatchers.IO) { favorites.isFavorite(entryId, season, episode) }
+
+    suspend fun toggleEpisodeFavorite(entryId: Long, season: Int, episode: Int): Boolean =
+        withContext(Dispatchers.IO) {
+            val now = favorites.isFavorite(entryId, season, episode)
+            if (now) {
+                favorites.remove(entryId, season, episode)
+                false
+            } else {
+                favorites.add(EpisodeFavoriteEntity(entryId, season, episode))
+                true
+            }
+        }
+
+    // ---------------------------------------------------------------- 分类
+
+    fun observeCategories(): Flow<List<CategoryEntity>> = categories.observeAll()
+
+    fun observeCategoryRefs(): Flow<List<EntryCategoryCrossRef>> = categories.observeAllRefs()
+
+    fun observeCategoryIdsForEntry(entryId: Long): Flow<List<Long>> = categories.observeIdsForEntry(entryId)
+
+    suspend fun createCategory(name: String, rule: String = ""): Long = withContext(Dispatchers.IO) {
+        categories.insert(
+            CategoryEntity(
+                name = name.trim(),
+                colorIndex = (name.hashCode() and 0x7FFFFFFF) % 6,
+                rule = rule.trim(),
+            ),
+        )
+    }
+
+    suspend fun clearCategoryEntries(categoryId: Long) = withContext(Dispatchers.IO) {
+        categories.clearRefs(categoryId)
+    }
+
+    suspend fun renameCategory(id: Long, name: String) = withContext(Dispatchers.IO) {
+        if (name.isNotBlank()) categories.rename(id, name.trim())
+    }
+
+    suspend fun deleteCategory(id: Long) = withContext(Dispatchers.IO) {
+        categories.deleteRefsForCategory(id)
+        categories.deleteCategory(id)
+    }
+
+    /** 按标题（AI 返回的）批量打分类，返回匹配条数。 */
+    suspend fun assignCategoryByTitles(categoryId: Long, titles: List<String>): Int = withContext(Dispatchers.IO) {
+        if (titles.isEmpty()) return@withContext 0
+        val wanted = titles.map { normalize(it) }.filter { it.isNotEmpty() }.toSet()
+        val all = entries.getAllOnce()
+        var matched = 0
+        all.forEach { entry ->
+            val name = normalize(entry.title)
+            val hit = wanted.any { w -> name == w || (name.isNotEmpty() && (name.contains(w) || w.contains(name))) }
+            if (hit) {
+                categories.addRef(EntryCategoryCrossRef(entry.id, categoryId))
+                matched++
+            }
+        }
+        matched
+    }
+
+    suspend fun setEntryCategory(entryId: Long, categoryId: Long, assigned: Boolean) = withContext(Dispatchers.IO) {
+        if (assigned) {
+            categories.addRef(EntryCategoryCrossRef(entryId, categoryId))
+        } else {
+            categories.removeRef(entryId, categoryId)
+        }
+    }
+
+    // ---------------------------------------------------------------- 分集笔记
+
+    suspend fun saveEpisodeNote(entryId: Long, season: Int, episode: Int, text: String) = withContext(Dispatchers.IO) {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) {
+            notes.deleteOne(entryId, season, episode)
+        } else {
+            notes.upsertAll(
+                listOf(
+                    EpisodeNoteEntity(
+                        entryId = entryId,
+                        seasonNumber = season,
+                        episodeNumber = episode,
+                        text = trimmed,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                ),
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------- 添加新番
+
+    suspend fun addFromSearch(hit: SearchHit, season: SeasonSummary? = null): Long =
+        withContext(Dispatchers.IO) {
+            val animeType = when {
+                hit.mediaType == "movie" -> "movie"
+                season != null -> "season"
+                else -> "series"
+            }
+            val title = if (season != null) {
+                "${hit.title} 第${season.seasonNumber}季"
+            } else {
+                hit.title
+            }
+            val key = dedupeKey(title, animeType, season?.seasonNumber)
+            entries.findByDedupeKey(key)?.let { return@withContext it.id }
+            val now = System.currentTimeMillis()
+            entries.insert(
+                EntryEntity(
+                    dedupeKey = key,
+                    title = title,
+                    year = hit.year,
+                    animeType = animeType,
+                    mediaType = hit.mediaType,
+                    tmdbId = hit.tmdbId,
+                    posterPath = hit.posterPath,
+                    seasonNumber = season?.seasonNumber,
+                    totalEpisodes = season?.episodeCount?.takeIf { it > 0 },
+                    watchStatus = WatchStatus.PLANNED.raw,
+                    dateSaved = LocalDate.now().toString(),
+                    matchConfidence = 1f,
+                    updatedAt = now,
+                ),
+            )
+        }
+
+    // ---------------------------------------------------------------- 播出提醒
+
+    /** 用 TVmaze 补全下一集精确开播时间（TMDb 只有日期）。 */
+    private suspend fun refreshAirTime(entry: EntryEntity): EntryEntity {
+        if (entry.mediaType != "tv" && entry.animeType == "movie") return entry
+        val tmdbId = entry.tmdbId ?: return entry
+        val imdb = runCatching { tmdb.externalImdbId(tmdbId) }.getOrNull() ?: return entry
+        val now = System.currentTimeMillis()
+        val upcoming = runCatching {
+            tvmaze.upcomingEpisodes(
+                imdbId = imdb,
+                fromMillis = now - 24L * 60 * 60 * 1000,
+                toMillis = now + 35L * 24 * 60 * 60 * 1000,
+            )
+        }.getOrDefault(emptyList())
+        val next = upcoming.firstOrNull()
+            ?: runCatching { tvmaze.nextEpisodeByImdb(imdb) }.getOrNull()
+            ?: return entry
+        val encodedUpcoming = if (upcoming.isNotEmpty()) {
+            AiringCodec.encode(upcoming)
+        } else {
+            entry.upcomingAirJson
+        }
+        if (next.startsAtMillis == entry.nextAirAtMillis &&
+            next.season == entry.nextAirSeason &&
+            next.number == entry.nextAirEpisode &&
+            encodedUpcoming == entry.upcomingAirJson
+        ) {
+            return entry
+        }
+        return entry.copy(
+            nextAirAtMillis = next.startsAtMillis,
+            nextAirSeason = next.season ?: entry.nextAirSeason,
+            nextAirEpisode = next.number ?: entry.nextAirEpisode,
+            nextAirTitle = next.name ?: entry.nextAirTitle,
+            upcomingAirJson = encodedUpcoming,
+            updatedAt = now,
+        )
+    }
+
+    /** 组合 TMDb 季列表；缺失的季用总季数补齐，保证每一季都能看到。 */
+    private fun buildSeasonList(detail: TvDetails): List<SeasonSummary> {
+        val parsed = detail.seasonsList
+        val declared = detail.seasons ?: 0
+        if (declared <= parsed.size) return parsed
+        val episodesPerSeason = if (declared > 0 && (detail.totalEpisodes ?: 0) > 0) {
+            (detail.totalEpisodes!! + declared - 1) / declared
+        } else {
+            0
+        }
+        val existingNumbers = parsed.map { it.seasonNumber }.toSet()
+        val missing = (1..declared)
+            .filter { it !in existingNumbers }
+            .map { number ->
+                SeasonSummary(
+                    seasonNumber = number,
+                    name = "第 $number 季",
+                    episodeCount = episodesPerSeason,
+                )
+            }
+        return (parsed + missing).sortedBy { it.seasonNumber }
+    }
+
+    /** 确保拿到完整季列表（老条目可能只存了一季）。 */
+    /** 清掉 TMDb 匹配结果，重新搜一次（用于匹配错的作品）。 */
+    suspend fun clearTmdbMatch(entryId: Long) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(entryId) ?: return@withContext
+        entries.update(
+            entry.copy(
+                tmdbId = null,
+                matchConfidence = null,
+                metadataFetchedAt = null,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun ensureSeasons(entryId: Long, force: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
+        val entry = entries.getById(entryId) ?: return@withContext Result.failure(IllegalStateException("条目不存在"))
+        if (entry.animeType == "movie") return@withContext Result.failure(IllegalStateException("电影没有分季"))
+        val tmdbId = entry.tmdbId
+            ?: return@withContext Result.failure(IllegalStateException("这条还没有匹配到 TMDb"))
+        val existing = MetadataCodec.seasons(entry)
+        if (!force && existing.size >= 2) return@withContext Result.success(existing.size)
+        val detail = runCatching { tmdb.tvDetails(tmdbId) }
+            .getOrElse { return@withContext Result.failure(it) }
+        val fullSeasons = buildSeasonList(detail)
+        if (fullSeasons.isNotEmpty()) {
+            entries.update(
+                entry.copy(
+                    seasonsJson = json.encodeToString(fullSeasons),
+                    totalEpisodes = detail.totalEpisodes ?: entry.totalEpisodes,
+                    updatedAt = System.currentTimeMillis(),
+                ),
+            )
+        }
+        // 顺手把每个季的分集灌进缓存，这样即使季列表缺失，也能从分集反推出每一季
+        runCatching {
+            val cached = MetadataCodec.episodes(entry)
+            val missingSeasons = fullSeasons
+                .map { it.seasonNumber }
+                .filter { number -> cached.none { it.seasonNumber == number } }
+            if (missingSeasons.isNotEmpty() && missingSeasons.size <= 8) {
+                val extra = missingSeasons.flatMap { number ->
+                    runCatching { tmdb.seasonEpisodes(tmdbId, number) }.getOrDefault(emptyList())
+                }
+                if (extra.isNotEmpty()) {
+                    val merged = (cached + extra)
+                        .distinctBy { it.seasonNumber to it.number }
+                        .sortedWith(compareBy({ it.seasonNumber }, { it.number }))
+                    entries.update(
+                        entry.copy(
+                            episodesJson = json.encodeToString(merged),
+                            updatedAt = System.currentTimeMillis(),
+                        ),
+                    )
+                }
+            }
+        }
+        Result.success(if (fullSeasons.isNotEmpty()) fullSeasons.size else existing.size)
+    }
+
+    /** 按需加载某一季的分集，合并进缓存。 */
+    suspend fun loadSeasonEpisodes(entryId: Long, seasonNumber: Int) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(entryId) ?: return@withContext
+        val tmdbId = entry.tmdbId ?: return@withContext
+        val existing = MetadataCodec.episodes(entry)
+        if (existing.any { it.seasonNumber == seasonNumber }) return@withContext
+        val fresh = runCatching { tmdb.seasonEpisodes(tmdbId, seasonNumber) }.getOrDefault(emptyList())
+        if (fresh.isEmpty()) return@withContext
+        val merged = (existing + fresh).sortedWith(compareBy({ it.seasonNumber }, { it.number }))
+        entries.update(entry.copy(episodesJson = json.encodeToString(merged), updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun loadEpisodeCredits(entryId: Long, seasonNumber: Int, episodeNumber: Int): EpisodeCredits =
+        withContext(Dispatchers.IO) {
+            val entry = entries.getById(entryId) ?: return@withContext EpisodeCredits()
+            val tmdbId = entry.tmdbId ?: return@withContext EpisodeCredits()
+            runCatching { tmdb.episodeCredits(tmdbId, seasonNumber, episodeNumber) }
+                .getOrDefault(EpisodeCredits())
+        }
+
+    /** 所有有下一集播出日期的条目（给提醒调度用）。 */
+    suspend fun entriesWithAirTimes(): List<EntryEntity> = withContext(Dispatchers.IO) {
+        categories.entriesWithAirTimes()
+    }
+
+    suspend fun entry(id: Long): EntryEntity? = withContext(Dispatchers.IO) {
+        entries.getById(id)
+    }
+
+    /** 补全所有“下一集”的精确开播时间，并返回带时间的条目。 */
+    suspend fun episodeDetails(entryId: Long, seasonNumber: Int, episodeNumber: Int): EpisodeInfo? =
+        withContext(Dispatchers.IO) {
+            val entry = entries.getById(entryId) ?: return@withContext null
+            val tvId = entry.tmdbId ?: return@withContext null
+            tmdb.episodeDetails(
+                tvId = tvId,
+                seasonNumber = seasonNumber,
+                episodeNumber = episodeNumber,
+                originalLanguage = tmdb.originalLanguage(tvId),
+            )
+        }
+
+    suspend fun ensureAirTimes(): List<EntryEntity> = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        val all = entries.getAllOnce()
+        val candidates = all
+            .filter { it.animeType != "movie" && it.tmdbId != null }
+            .filter {
+                it.nextAirDate != null ||
+                    it.seriesStatus == "Returning Series" ||
+                    it.seriesStatus == "In Production"
+            }
+            .sortedBy { if (it.nextAirDate != null) 0 else 1 }
+            .take(40)
+        candidates.forEach { entry ->
+            val upcoming = AiringCodec.decode(entry.upcomingAirJson)
+            val staleUpcoming = upcoming.isEmpty() ||
+                upcoming.last().startsAtMillis < now + 3L * 24 * 60 * 60 * 1000
+            val alreadyFresh = entry.nextAirAtMillis != null && entry.nextAirAtMillis > now &&
+                !staleUpcoming
+            if (!alreadyFresh) {
+                val updated = refreshAirTime(entry)
+                if (updated != entry) entries.update(updated)
+            }
+        }
+        categories.entriesWithAirTimes()
+    }
+
+    suspend fun entriesWithNextAir(): List<EntryEntity> = withContext(Dispatchers.IO) {
+        categories.entriesWithNextAir()
+    }
+
+    suspend fun setAirReminder(entryId: Long, enabled: Boolean) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(entryId) ?: return@withContext
+        entries.update(entry.copy(airReminder = enabled, updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun markAiringNotified(entryId: Long, at: Long) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(entryId) ?: return@withContext
+        entries.update(
+            entry.copy(
+                // 已提醒过这一集：清掉时间，避免同一条目重复响
+                nextAirAtMillis = if (entry.nextAirAtMillis != null && entry.nextAirAtMillis!! <= at + 1) null else entry.nextAirAtMillis,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun markAirNotified(entryId: Long, airDate: String) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(entryId) ?: return@withContext
+        entries.update(entry.copy(notifiedAirDate = airDate, updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun count(): Int = withContext(Dispatchers.IO) { entries.count() }
+
+    // ---------------------------------------------------------------- 导入
+
+    /** 导入 iOS 版导出的 JSON。重复导入同一条目时会更新，不会产生重复行。 */
+    suspend fun importExport(
+        text: String,
+        onProgress: suspend (String) -> Unit = {},
+    ): ImportSummary = withContext(Dispatchers.IO) {
+        val payload = json.decodeFromString<AniShelfExport>(text)
+        val list = payload.entries
+        list.forEachIndexed { index, item ->
+            val mediaType = if (item.animeType == "movie") "movie" else "tv"
+            val key = dedupeKey(item.title, item.animeType, item.seasonNumber)
+            val existing = entries.findByDedupeKey(key)
+
+            val entity = EntryEntity(
+                id = existing?.id ?: 0L,
+                dedupeKey = key,
+                title = item.title,
+                parentTitle = item.parentSeriesTitle,
+                year = item.releaseYear,
+                releaseDate = item.releaseDate,
+                animeType = item.animeType,
+                seasonNumber = item.seasonNumber,
+                mediaType = mediaType,
+                watchStatus = item.watchStatus,
+                score = item.score,
+                favorite = item.favorite,
+                notes = item.notes,
+                dateSaved = item.dateSaved,
+                dateStarted = item.dateStarted,
+                dateFinished = item.dateFinished,
+                // 已匹配到的 TMDb 信息和本机进度在重复导入时保留
+                tmdbId = existing?.tmdbId,
+                posterPath = existing?.posterPath,
+                backdropPath = existing?.backdropPath,
+                overview = existing?.overview,
+                totalEpisodes = existing?.totalEpisodes,
+                currentEpisode = existing?.currentEpisode,
+                matchConfidence = existing?.matchConfidence,
+                updatedAt = System.currentTimeMillis(),
+                voteAverage = existing?.voteAverage,
+                runtimeMinutes = existing?.runtimeMinutes,
+                creditsJson = existing?.creditsJson,
+                episodesJson = existing?.episodesJson,
+                logoPath = existing?.logoPath,
+                seriesStatus = existing?.seriesStatus,
+                metadataFetchedAt = existing?.metadataFetchedAt,
+            )
+
+            val entryId = if (existing == null) {
+                entries.insert(entity)
+            } else {
+                entries.update(entity)
+                existing.id
+            }
+
+            val importedNotes = item.episodeNotes
+                .filter { it.text.isNotBlank() }
+                .map { note ->
+                    EpisodeNoteEntity(
+                        entryId = entryId,
+                        seasonNumber = note.anchor.seasonNumber,
+                        episodeNumber = note.anchor.episodeNumber,
+                        text = note.text,
+                        updatedAt = epochMillis(note.updatedAt),
+                    )
+                }
+            if (importedNotes.isNotEmpty()) notes.upsertAll(importedNotes)
+
+            if (index % 20 == 0) onProgress("导入 ${index + 1} / ${list.size}")
+        }
+        ImportSummary(imported = list.size, total = list.size)
+    }
+
+    // ---------------------------------------------------------------- 元数据补全
+
+    /**
+     * 一次性把整库补齐：先按标题匹配 TMDb，再拉详情（海报/评分/集数/角色/分集）。
+     * 并发 8 路，进度回调可能来自不同协程。
+     */
+    /** 强制刷新所有条目的 TMDb 元数据（标语 / Logo / 季列表等）。 */
+    suspend fun refreshAllMetadata(
+        onProgress: suspend (done: Int, total: Int) -> Unit = { _, _ -> },
+    ): Int = withContext(Dispatchers.IO) {
+        if (!tmdb.validate()) throw IllegalStateException("TMDb API Key 无效或未填写")
+        val all = entries.getAllOnce()
+        if (all.isEmpty()) return@withContext 0
+        val semaphore = Semaphore(4)
+        val done = AtomicInteger(0)
+        val failed = AtomicInteger(0)
+        coroutineScope {
+            all.map { entry ->
+                async {
+                    semaphore.withPermit {
+                        if (entry.tmdbId == null) {
+                            runCatching { enrich(entry.id) }.onFailure { failed.incrementAndGet() }
+                        } else {
+                            runCatching { enrich(entry.id, force = true) }.onFailure { failed.incrementAndGet() }
+                        }
+                        val d = done.incrementAndGet()
+                        onProgress(d, all.size)
+                    }
+                }
+            }.awaitAll()
+        }
+        failed.get()
+    }
+
+    suspend fun syncAll(
+        onProgress: suspend (done: Int, total: Int, label: String) -> Unit = { _, _, _ -> },
+    ): Int = withContext(Dispatchers.IO) {
+        if (!tmdb.validate()) throw IllegalStateException("TMDb API Key 无效或未填写")
+        val all = entries.getAllOnce()
+        if (all.isEmpty()) return@withContext 0
+        val semaphore = Semaphore(8)
+        val done = AtomicInteger(0)
+        val matched = AtomicInteger(0)
+
+        coroutineScope {
+            all.map { entry ->
+                async {
+                    semaphore.withPermit {
+                        var current = entry
+                        if (current.tmdbId == null) {
+                            val hit = runCatching { matchEntry(current) }.getOrNull()
+                            if (hit != null) {
+                                current = current.copy(
+                                    tmdbId = hit.tmdbId,
+                                    mediaType = hit.mediaType,
+                                    posterPath = current.posterPath ?: hit.posterPath,
+                                    matchConfidence = confidence(current, hit),
+                                    updatedAt = System.currentTimeMillis(),
+                                )
+                                entries.update(current)
+                                matched.incrementAndGet()
+                            }
+                        }
+                        if (current.tmdbId != null) {
+                            runCatching { enrich(current.id) }
+                        }
+                        val finished = done.incrementAndGet()
+                        if (finished % 5 == 0 || finished == all.size) {
+                            onProgress(finished, all.size, entry.title)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        matched.get()
+    }
+
+    /** 打开详情页时补全简介、评分、集数、角色、分集列表。 */
+    suspend fun enrich(id: Long, force: Boolean = false) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(id) ?: return@withContext
+        var current = entry
+
+        if (current.tmdbId == null) {
+            val hit = runCatching { matchEntry(current) }.getOrNull() ?: return@withContext
+            current = current.copy(
+                tmdbId = hit.tmdbId,
+                mediaType = hit.mediaType,
+                posterPath = current.posterPath ?: hit.posterPath,
+                matchConfidence = confidence(current, hit),
+                updatedAt = System.currentTimeMillis(),
+            )
+            entries.update(current)
+        }
+
+        val tmdbId = current.tmdbId ?: return@withContext
+        val fetchedAt = current.metadataFetchedAt
+        val ttlDays = metadataTtlDaysProvider()
+        val desiredLang = tmdb.currentLanguage()
+        val isFresh = ttlDays > 0 && fetchedAt != null &&
+            current.metadataLang == desiredLang &&
+            System.currentTimeMillis() - fetchedAt < ttlDays * 24L * 60L * 60L * 1000L
+        if (!force && isFresh && current.creditsJson != null) return@withContext
+
+        runCatching {
+            if (current.mediaType == "movie") {
+                val detail = tmdb.movieDetails(tmdbId)
+                entries.update(
+                    current.copy(
+                        posterPath = current.posterPath ?: detail.posterPath,
+                        backdropPath = detail.backdropPath ?: current.backdropPath,
+                        logoPath = detail.logoPath ?: current.logoPath,
+                        overview = detail.overview ?: current.overview,
+                        voteAverage = detail.voteAverage ?: current.voteAverage,
+                        runtimeMinutes = detail.runtimeMinutes ?: current.runtimeMinutes,
+                        seriesStatus = detail.status ?: current.seriesStatus,
+                        nextAirDate = detail.nextAirDate,
+                        nextAirSeason = detail.nextAirSeason,
+                        nextAirEpisode = detail.nextAirEpisode,
+                        nextAirTitle = detail.nextAirTitle,
+                        creditsJson = json.encodeToString(detail.credits),
+                        genresJson = json.encodeToString(detail.genres),
+                        tagline = detail.tagline?.takeIf { it.isNotBlank() }
+                            ?: runCatching { tmdb.englishTagline(tmdbId, true) }.getOrNull()
+                            ?: current.tagline,
+                        totalEpisodes = current.totalEpisodes ?: 1,
+                        metadataFetchedAt = System.currentTimeMillis(),
+                        metadataLang = desiredLang,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            } else {
+                val detail = tmdb.tvDetails(tmdbId)
+                val season = current.seasonNumber ?: 1
+                val episodes = runCatching { tmdb.seasonEpisodes(tmdbId, season) }.getOrDefault(emptyList())
+                // 季数不多时把所有季的分集一起拉下来，避免“只有第一季”
+                val seasonCount = detail.seasons ?: 1
+                val extraEpisodes = if (seasonCount in 2..8) {
+                    (2..seasonCount).flatMap { number ->
+                        runCatching { tmdb.seasonEpisodes(tmdbId, number) }.getOrDefault(emptyList())
+                    }
+                } else {
+                    emptyList()
+                }
+                val allEpisodes = (episodes + extraEpisodes)
+                    .distinctBy { it.seasonNumber to it.number }
+                    .sortedWith(compareBy({ it.seasonNumber }, { it.number }))
+                entries.update(
+                    current.copy(
+                        posterPath = current.posterPath ?: detail.posterPath,
+                        backdropPath = detail.backdropPath ?: current.backdropPath,
+                        logoPath = detail.logoPath ?: current.logoPath,
+                        overview = detail.overview ?: current.overview,
+                        voteAverage = detail.voteAverage ?: current.voteAverage,
+                        runtimeMinutes = detail.runtimeMinutes ?: current.runtimeMinutes,
+                        seriesStatus = detail.status ?: current.seriesStatus,
+                        nextAirDate = detail.nextAirDate,
+                        nextAirSeason = detail.nextAirSeason,
+                        nextAirEpisode = detail.nextAirEpisode,
+                        nextAirTitle = detail.nextAirTitle,
+                        creditsJson = json.encodeToString(detail.credits),
+                        seasonsJson = buildSeasonList(detail).takeIf { it.isNotEmpty() }
+                            ?.let { json.encodeToString(it) } ?: current.seasonsJson,
+                        genresJson = json.encodeToString(detail.genres),
+                        tagline = detail.tagline?.takeIf { it.isNotBlank() }
+                            ?: runCatching { tmdb.englishTagline(tmdbId, false) }.getOrNull()
+                            ?: current.tagline,
+                        episodesJson = if (allEpisodes.isEmpty()) current.episodesJson else json.encodeToString(allEpisodes),
+                        totalEpisodes = when {
+                            current.animeType == "season" && episodes.isNotEmpty() -> episodes.size
+                            detail.totalEpisodes != null && detail.totalEpisodes > 0 -> detail.totalEpisodes
+                            episodes.isNotEmpty() -> episodes.size
+                            else -> current.totalEpisodes
+                        },
+                        metadataFetchedAt = System.currentTimeMillis(),
+                        metadataLang = desiredLang,
+                        updatedAt = System.currentTimeMillis(),
+                    ),
+                )
+            }
+        }
+    }
+
+    /** 导出成和 iOS 版兼容的 JSON（不含 TMDb Key）。 */
+    suspend fun exportJson(): String = withContext(Dispatchers.IO) {
+        val records = entries.getAllOnce().map { entry ->
+            val notes = this@LibraryRepository.notes.getFor(entry.id)
+                .filter { it.text.isNotBlank() }
+                .map { note ->
+                    ExportEpisodeNote(
+                        anchor = ExportAnchor(note.seasonNumber, note.episodeNumber),
+                        text = note.text,
+                        updatedAt = JsonPrimitive(note.updatedAt),
+                    )
+                }
+            ExportEntry(
+                title = entry.title,
+                parentSeriesTitle = entry.parentTitle,
+                releaseYear = entry.year,
+                releaseDate = entry.releaseDate,
+                animeType = entry.animeType,
+                seasonNumber = entry.seasonNumber,
+                dateSaved = entry.dateSaved,
+                watchStatus = entry.watchStatus,
+                dateStarted = entry.dateStarted,
+                dateFinished = entry.dateFinished,
+                score = entry.score,
+                favorite = entry.favorite,
+                notes = entry.notes,
+                episodeNotes = notes,
+            )
+        }
+        json.encodeToString(
+            AniShelfExport(
+                exportedAt = Instant.now().toString(),
+                entryCount = records.size,
+                entries = records,
+            ),
+        )
+    }
+
+    suspend fun deleteAll() = withContext(Dispatchers.IO) {
+        notes.deleteAll()
+        entries.deleteAll()
+    }
+
+    // ---------------------------------------------------------------- 修改
+
+    suspend fun setStatus(id: Long, status: WatchStatus) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(id) ?: return@withContext
+        val today = LocalDate.now().toString()
+        val updated = when (status) {
+            WatchStatus.PLANNED -> entry.copy(
+                watchStatus = status.raw,
+                dateStarted = null,
+                dateFinished = null,
+            )
+            WatchStatus.WATCHING -> entry.copy(
+                watchStatus = status.raw,
+                dateStarted = entry.dateStarted ?: today,
+                dateFinished = null,
+            )
+            WatchStatus.WATCHED -> entry.copy(
+                watchStatus = status.raw,
+                dateStarted = entry.dateStarted ?: today,
+                dateFinished = entry.dateFinished ?: today,
+            )
+            WatchStatus.DROPPED -> entry.copy(watchStatus = status.raw)
+        }
+        entries.update(updated.copy(updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun setScore(id: Long, score: Double?) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(id) ?: return@withContext
+        entries.update(entry.copy(score = score, updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun setDates(id: Long, started: String?, finished: String?) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(id) ?: return@withContext
+        entries.update(
+            entry.copy(
+                dateStarted = started,
+                dateFinished = finished,
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun toggleFavorite(id: Long) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(id) ?: return@withContext
+        entries.update(entry.copy(favorite = !entry.favorite, updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun saveNotes(id: Long, text: String) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(id) ?: return@withContext
+        entries.update(entry.copy(notes = text, updatedAt = System.currentTimeMillis()))
+    }
+
+    suspend fun setSeasonProgress(entryId: Long, season: Int, episode: Int) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(entryId) ?: return@withContext
+        val map = MetadataCodec.seasonProgress(entry).toMutableMap()
+        map[season] = episode.coerceAtLeast(0)
+        entries.update(
+            entry.copy(
+                seasonProgressJson = json.encodeToString(map.toMap()),
+                seasonNumber = season,
+                currentEpisode = map[season],
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun setProgress(id: Long, episode: Int) = withContext(Dispatchers.IO) {
+        val entry = entries.getById(id) ?: return@withContext
+        val total = entry.totalEpisodes
+        val clamped = if (total != null) episode.coerceIn(0, total) else episode.coerceAtLeast(0)
+        entries.update(
+            entry.copy(
+                currentEpisode = clamped,
+                watchStatus = if (clamped > 0 && entry.watchStatus == WatchStatus.PLANNED.raw) {
+                    WatchStatus.WATCHING.raw
+                } else {
+                    entry.watchStatus
+                },
+                updatedAt = System.currentTimeMillis(),
+            ),
+        )
+    }
+
+    suspend fun deleteEntry(id: Long) = withContext(Dispatchers.IO) {
+        notes.deleteFor(id)
+        favorites.deleteFor(id)
+        entries.delete(id)
+    }
+
+    // ---------------------------------------------------------------- 工具
+
+    private fun confidence(entry: EntryEntity, hit: SearchHit): Float =
+        (scoreOf(entry, hit) / 135f).coerceIn(0f, 1f)
+
+    private suspend fun matchEntry(entry: EntryEntity): SearchHit? {
+        bestHit(entry, runCatching { tmdb.searchMulti(searchQuery(entry)) }.getOrDefault(emptyList()))?.let {
+            return it
+        }
+        // 季条目经常搜不到（标题带“第二季”），退而搜父系列名
+        val parent = entry.parentTitle?.takeIf { it.isNotBlank() } ?: return null
+        return bestHit(entry, runCatching { tmdb.searchMulti(parent) }.getOrDefault(emptyList()))
+    }
+
+    private fun bestHit(entry: EntryEntity, hits: List<SearchHit>): SearchHit? {
+        if (hits.isEmpty()) return null
+        val sameType = hits.filter { it.mediaType == entry.mediaType }
+        val candidates = sameType.ifEmpty { hits }
+        val best = candidates.maxByOrNull { scoreOf(entry, it) } ?: return null
+        return best.takeIf { scoreOf(entry, it) >= 40 }
+    }
+
+    private fun scoreOf(entry: EntryEntity, hit: SearchHit): Int {
+        val wanted = normalize(entry.title)
+        val title = normalize(hit.title)
+        val original = hit.originalTitle?.let(::normalize)
+        var score = 0
+        if (title == wanted || (original != null && original == wanted)) {
+            score += 100
+        } else if (title.isNotEmpty() && wanted.isNotEmpty() &&
+            (title.contains(wanted) || wanted.contains(title))
+        ) {
+            score += 40
+        }
+        val hitYear = hit.year
+        val entryYear = entry.year
+        if (hitYear != null && entryYear != null) {
+            score += if (hitYear == entryYear) 30 else if (abs(hitYear - entryYear) <= 1) 15 else 0
+        }
+        if (hit.posterPath != null) score += 5
+        return score
+    }
+
+    /** “XX 第二季”“Season 2”这种标题在 TMDb 上搜不到，去掉季号再搜。 */
+    private fun searchQuery(entry: EntryEntity): String {
+        val stripped = entry.title.replace(
+            Regex("\\s*(第\\s*[一二三四五六七八九十0-9]+\\s*[季期]|Season\\s*\\d+|S\\d+)\\s*$", RegexOption.IGNORE_CASE),
+            "",
+        ).trim()
+        return stripped.ifEmpty { entry.title }
+    }
+
+    private fun normalize(text: String): String =
+        text.lowercase(Locale.ROOT).replace(Regex("[\\s\\p{Punct}·・]+"), "")
+
+    private fun dedupeKey(title: String, animeType: String, seasonNumber: Int?): String =
+        "$animeType:${seasonNumber ?: 0}:${normalize(title)}"
+
+    /** Swift 默认把 Date 写成“2001-01-01 起的秒数”；也兼容 ISO8601 字符串。 */
+    private fun epochMillis(element: JsonElement?): Long {
+        if (element == null) return System.currentTimeMillis()
+        if (element is JsonPrimitive) {
+            val seconds = element.doubleOrNull
+            if (seconds != null) return REFERENCE_EPOCH_MILLIS + (seconds * 1000.0).toLong()
+            val parsed = runCatching { Instant.parse(element.content).toEpochMilli() }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return System.currentTimeMillis()
+    }
+
+    private companion object {
+        /** 2001-01-01T00:00:00Z，Swift Date 的参考纪元 */
+        const val REFERENCE_EPOCH_MILLIS = 978307200000L
+
+        /** 元数据缓存 7 天，过期后进详情页会静默刷新 */
+        const val METADATA_TTL_MILLIS = 7L * 24 * 60 * 60 * 1000
+    }
+}

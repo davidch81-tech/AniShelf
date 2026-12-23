@@ -1,0 +1,515 @@
+package dev.davidhua.anishelf.data
+
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Request
+
+data class SearchHit(
+    val tmdbId: Int,
+    val mediaType: String,
+    val title: String,
+    val originalTitle: String?,
+    val year: Int?,
+    val posterPath: String?,
+    val popularity: Double,
+)
+
+data class TvDetails(
+    val posterPath: String?,
+    val backdropPath: String?,
+    val logoPath: String?,
+    val overview: String?,
+    val totalEpisodes: Int?,
+    val voteAverage: Double?,
+    val runtimeMinutes: Int?,
+    val seasons: Int?,
+    val status: String?,
+    val credits: Credits,
+    val nextAirDate: String? = null,
+    val nextAirSeason: Int? = null,
+    val nextAirEpisode: Int? = null,
+    val nextAirTitle: String? = null,
+    val seasonsList: List<SeasonSummary> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val tagline: String? = null,
+    val originalLanguage: String? = null,
+)
+
+data class MovieDetails(
+    val posterPath: String?,
+    val backdropPath: String?,
+    val logoPath: String?,
+    val overview: String?,
+    val voteAverage: Double?,
+    val runtimeMinutes: Int?,
+    val status: String?,
+    val credits: Credits,
+    val nextAirDate: String? = null,
+    val nextAirSeason: Int? = null,
+    val nextAirEpisode: Int? = null,
+    val nextAirTitle: String? = null,
+    val seasonsList: List<SeasonSummary> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val tagline: String? = null,
+    val originalLanguage: String? = null,
+)
+
+/**
+ * 一个很薄的 TMDb v3 客户端：搜索、剧集/电影详情（带演职员）、分集列表。
+ *
+ * 文档：https://developer.themoviedb.org/reference/intro/getting-started
+ */
+class TmdbClient(
+    private val apiKeyProvider: () -> String,
+    private val languageProvider: () -> String = { "zh-CN" },
+    private val proxyProvider: () -> Boolean = { false },
+    private val posterLanguageProvider: () -> String = { "zh" },
+    private val searchLanguageProvider: () -> String = { "zh" },
+) {
+    private val baseUrl: String
+        get() = if (proxyProvider()) "https://api.tmdb.org/3" else "https://api.themoviedb.org/3"
+
+    private val json = Json { ignoreUnknownKeys = true; isLenient = true }
+
+    // TMDb 会把很多字段返回成 JSON null（例如已完结剧的 next_episode_to_air、
+    // 没有海报时的 poster_path）；直接调用 .jsonObject/.jsonPrimitive 会抛
+    // “JsonNull is not a JsonObject”，所以统一用安全访问器。
+    private fun JsonObject.str(key: String): String? {
+        val element = this[key] as? JsonPrimitive ?: return null
+        if (element is kotlinx.serialization.json.JsonNull) return null
+        return element.contentOrNull
+    }
+
+    private fun JsonObject.int(key: String): Int? {
+        val element = this[key] as? JsonPrimitive ?: return null
+        if (element is kotlinx.serialization.json.JsonNull) return null
+        return element.intOrNull
+    }
+
+    private fun JsonObject.dbl(key: String): Double? {
+        val element = this[key] as? JsonPrimitive ?: return null
+        if (element is kotlinx.serialization.json.JsonNull) return null
+        return element.doubleOrNull
+    }
+
+    private fun JsonObject.arr(key: String): kotlinx.serialization.json.JsonArray? =
+        this[key] as? kotlinx.serialization.json.JsonArray
+
+    private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
+
+    private val http = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .build()
+
+    private fun key(): String {
+        val key = apiKeyProvider().trim()
+        if (key.isEmpty()) throw IllegalStateException("还没有填写 TMDb API Key")
+        return key
+    }
+
+    private suspend fun get(path: String, params: Map<String, String> = emptyMap()): JsonObject =
+        withContext(Dispatchers.IO) {
+            // 首选按设置，失败时自动换另一个官方域名重试
+            val primary = baseUrl
+            val fallback = if (primary.contains("api.tmdb.org")) {
+                "https://api.themoviedb.org/3"
+            } else {
+                "https://api.tmdb.org/3"
+            }
+            var lastError: Throwable? = null
+            for (host in listOf(primary, fallback)) {
+                try {
+                    return@withContext execute(host, path, params)
+                } catch (e: IOException) {
+                    lastError = e
+                }
+            }
+            throw lastError ?: IOException("TMDb 请求失败")
+        }
+
+    private fun execute(host: String, path: String, params: Map<String, String>): JsonObject {
+        val url = host.toHttpUrl().newBuilder()
+            .addPathSegments(path.trimStart('/'))
+            .addQueryParameter("api_key", key())
+            .apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }
+            .build()
+
+        val request = Request.Builder()
+            .url(url)
+            .header("Accept", "application/json")
+            .build()
+
+        http.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IOException("TMDb 请求失败（HTTP ${response.code}）")
+            }
+            return json.parseToJsonElement(body).jsonObject
+        }
+    }
+
+    suspend fun validate(): Boolean = runCatching { get("configuration") }.isSuccess
+
+    private fun searchLanguageTag(): String = when (searchLanguageProvider()) {
+        "ja" -> "ja-JP"
+        "en" -> "en-US"
+        else -> languageProvider()
+    }
+
+    private fun imageLanguages(): String = "zh,ja,en,null"
+
+    /** 把 TMDb 的 original_language（zh/ja/en）映射成请求语言 tag。 */
+    private fun langTag(lang: String?): String? = when (lang) {
+        "zh" -> "zh-CN"
+        "ja" -> "ja-JP"
+        "en" -> "en-US"
+        null, "" -> null
+        else -> null
+    }
+
+    fun currentLanguage(): String = languageProvider()
+
+    suspend fun searchMulti(query: String): List<SearchHit> {
+        if (query.isBlank()) return emptyList()
+        val first = search(query, searchLanguageTag())
+        if (first.isNotEmpty()) return first
+        return search(query, "en-US")
+    }
+
+    private suspend fun search(query: String, language: String): List<SearchHit> {
+        val obj = get(
+            "search/multi",
+            mapOf("query" to query, "language" to language, "include_adult" to "false"),
+        )
+        val results = obj["results"]?.jsonArray ?: return emptyList()
+        return results.mapNotNull { element ->
+            val o = element.jsonObject
+            val type = o.str("media_type")
+            if (type != "tv" && type != "movie") return@mapNotNull null
+            val id = o.int("id") ?: return@mapNotNull null
+            val title = o.str("name")
+                ?: o.str("title")
+                ?: return@mapNotNull null
+            val date = o.str("first_air_date")
+                ?: o.str("release_date")
+            SearchHit(
+                tmdbId = id,
+                mediaType = type,
+                title = title,
+                originalTitle = o.str("original_name")
+                    ?: o.str("original_title"),
+                year = date?.take(4)?.toIntOrNull(),
+                posterPath = o.str("poster_path"),
+                popularity = o.dbl("popularity") ?: 0.0,
+            )
+        }
+    }
+
+    suspend fun tvDetails(id: Int): TvDetails {
+        val o = get(
+            "tv/$id",
+            mapOf(
+                "language" to languageProvider(),
+                "append_to_response" to "credits,images",
+                "include_image_language" to imageLanguages(),
+            ),
+        )
+        val runtimes = o.arr("episode_run_time")
+        val runtime = runtimes?.mapNotNull { it.jsonPrimitive.intOrNull }?.firstOrNull()
+        val original = o.str("original_language")
+        var overview = o.str("overview")
+        var tagline = o.str("tagline")
+        var logo = pickLogo(o, original)
+        if (overview.isNullOrBlank() || tagline.isNullOrBlank() || logo == null) {
+            val fallbacks = listOfNotNull(langTag(original), "en-US")
+                .filter { it != languageProvider() }
+                .distinct()
+            for (lang in fallbacks) {
+                val f = runCatching {
+                    get(
+                        "tv/$id",
+                        mapOf(
+                            "language" to lang,
+                            "append_to_response" to "images",
+                            "include_image_language" to imageLanguages(),
+                        ),
+                    )
+                }.getOrNull() ?: continue
+                if (overview.isNullOrBlank()) overview = f.str("overview")
+                if (tagline.isNullOrBlank()) tagline = f.str("tagline")
+                if (logo == null) logo = pickLogo(f, original)
+                if (!overview.isNullOrBlank() && !tagline.isNullOrBlank() && logo != null) break
+            }
+        }
+        return TvDetails(
+            posterPath = o.str("poster_path"),
+            backdropPath = o.str("backdrop_path"),
+            logoPath = logo,
+            overview = overview,
+            totalEpisodes = o.int("number_of_episodes"),
+            voteAverage = o.dbl("vote_average"),
+            runtimeMinutes = runtime,
+            seasons = o.int("number_of_seasons"),
+            status = o.str("status"),
+            credits = parseCredits(o.obj("credits")),
+            nextAirDate = o.obj("next_episode_to_air")?.str("air_date"),
+            nextAirSeason = o.obj("next_episode_to_air")?.int("season_number"),
+            nextAirEpisode = o.obj("next_episode_to_air")?.int("episode_number"),
+            nextAirTitle = o.obj("next_episode_to_air")?.str("name"),
+            seasonsList = o.arr("seasons")?.mapNotNull { element ->
+                val season = element.jsonObject
+                val number = season.int("season_number") ?: return@mapNotNull null
+                SeasonSummary(
+                    seasonNumber = number,
+                    name = season.str("name") ?: "第 $number 季",
+                    episodeCount = season.int("episode_count") ?: 0,
+                    posterPath = season.str("poster_path"),
+                )
+            }?.filter { it.seasonNumber > 0 }.orEmpty(),
+            genres = parseGenres(o),
+            tagline = tagline,
+            originalLanguage = original,
+        )
+    }
+
+    suspend fun movieDetails(id: Int): MovieDetails {
+        val o = get(
+            "movie/$id",
+            mapOf(
+                "language" to languageProvider(),
+                "append_to_response" to "credits,images",
+                "include_image_language" to imageLanguages(),
+            ),
+        )
+        val original = o.str("original_language")
+        var overview = o.str("overview")
+        var tagline = o.str("tagline")
+        var logo = pickLogo(o, original)
+        if (overview.isNullOrBlank() || tagline.isNullOrBlank() || logo == null) {
+            val fallbacks = listOfNotNull(langTag(original), "en-US")
+                .filter { it != languageProvider() }
+                .distinct()
+            for (lang in fallbacks) {
+                val f = runCatching {
+                    get(
+                        "movie/$id",
+                        mapOf(
+                            "language" to lang,
+                            "append_to_response" to "images",
+                            "include_image_language" to imageLanguages(),
+                        ),
+                    )
+                }.getOrNull() ?: continue
+                if (overview.isNullOrBlank()) overview = f.str("overview")
+                if (tagline.isNullOrBlank()) tagline = f.str("tagline")
+                if (logo == null) logo = pickLogo(f, original)
+                if (!overview.isNullOrBlank() && !tagline.isNullOrBlank() && logo != null) break
+            }
+        }
+        return MovieDetails(
+            posterPath = o.str("poster_path"),
+            backdropPath = o.str("backdrop_path"),
+            logoPath = logo,
+            overview = overview,
+            voteAverage = o.dbl("vote_average"),
+            runtimeMinutes = o.int("runtime"),
+            status = o.str("status"),
+            credits = parseCredits(o.obj("credits")),
+            genres = parseGenres(o),
+            tagline = tagline,
+            originalLanguage = original,
+        )
+    }
+
+    /** IMDb id，用于向 TVmaze 查具体开播时间。 */
+    suspend fun externalImdbId(tvId: Int): String? {
+        val o = get("tv/$tvId/external_ids")
+        return o.str("imdb_id")?.takeIf { it.startsWith("tt") }
+    }
+
+    /** 中文 tagline 常为空，回退取英文。 */
+    suspend fun englishTagline(tvId: Int, isMovie: Boolean): String? {
+        val path = if (isMovie) "movie/$tvId" else "tv/$tvId"
+        val o = get(path, mapOf("language" to "en-US"))
+        return o.str("tagline")?.takeIf { it.isNotBlank() }
+    }
+
+    private val originalLanguageCache = java.util.concurrent.ConcurrentHashMap<Int, String>()
+
+    suspend fun originalLanguage(tvId: Int): String? {
+        originalLanguageCache[tvId]?.let { return it }
+        val lang = runCatching {
+            get("tv/$tvId", mapOf("language" to "en-US")).str("original_language")
+        }.getOrNull()
+        if (!lang.isNullOrBlank()) originalLanguageCache[tvId] = lang
+        return lang
+    }
+
+    suspend fun episodeDetails(
+        tvId: Int,
+        seasonNumber: Int,
+        episodeNumber: Int,
+        originalLanguage: String? = null,
+    ): EpisodeInfo? {
+        suspend fun fetch(language: String) = runCatching {
+            get(
+                "tv/$tvId/season/$seasonNumber/episode/$episodeNumber",
+                mapOf("language" to language),
+            )
+        }.getOrNull()
+        var o = fetch(languageProvider())
+        if (o == null || o.str("overview").isNullOrBlank()) {
+            val original = originalLanguage
+            if (!original.isNullOrBlank() && original != languageProvider()) {
+                o = fetch(original) ?: o
+            }
+        }
+        if (o == null || o.str("overview").isNullOrBlank()) {
+            o = fetch("en-US") ?: o
+        }
+        o ?: return null
+        return EpisodeInfo(
+            number = o.int("episode_number") ?: episodeNumber,
+            seasonNumber = o.int("season_number") ?: seasonNumber,
+            title = o.str("name") ?: "",
+            airDate = o.str("air_date"),
+            stillPath = o.str("still_path"),
+            overview = o.str("overview"),
+            runtime = o.int("runtime"),
+            voteAverage = o.dbl("vote_average"),
+            voteCount = o.int("vote_count"),
+        )
+    }
+
+    suspend fun episodeCredits(tvId: Int, seasonNumber: Int, episodeNumber: Int): EpisodeCredits {
+        val o = get("tv/$tvId/season/$seasonNumber/episode/$episodeNumber/credits")
+        val cast = o.arr("cast")?.mapNotNull { element ->
+            val person = element.jsonObject
+            val name = person.str("name") ?: return@mapNotNull null
+            EpisodeCreditPerson(
+                name = name,
+                role = person.str("character").orEmpty(),
+                profilePath = person.str("profile_path"),
+            )
+        }?.take(12).orEmpty()
+        val crew = o.arr("crew")?.mapNotNull { element ->
+            val person = element.jsonObject
+            val name = person.str("name") ?: return@mapNotNull null
+            val job = person.str("job") ?: return@mapNotNull null
+            Triple(
+                name,
+                job,
+                person.str("profile_path"),
+            )
+        }.orEmpty()
+        fun pick(vararg jobs: String): List<EpisodeCreditPerson> = crew
+            .filter { it.second in jobs }
+            .map { EpisodeCreditPerson(it.first, it.second, it.third) }
+            .distinctBy { it.name }
+            .take(6)
+
+        return EpisodeCredits(
+            guestStars = cast,
+            writers = pick("Writer", "Teleplay", "Screenplay", "Story"),
+            directors = pick("Director"),
+        )
+    }
+
+    suspend fun seasonEpisodes(tvId: Int, seasonNumber: Int): List<EpisodeInfo> {
+        val o = get(
+            "tv/$tvId/season/$seasonNumber",
+            mapOf("language" to languageProvider()),
+        )
+        val episodes = o.arr("episodes") ?: return emptyList()
+        return episodes.mapNotNull { element ->
+            val e = element.jsonObject
+            val number = e["episode_number"]?.let { (it as? JsonPrimitive)?.intOrNull } ?: return@mapNotNull null
+            val name = e["name"]?.let { (it as? JsonPrimitive)?.contentOrNull } ?: "第 $number 集"
+            EpisodeInfo(
+                number = number,
+                seasonNumber = seasonNumber,
+                title = name,
+                airDate = e["air_date"]?.let { (it as? JsonPrimitive)?.contentOrNull },
+                stillPath = e["still_path"]?.let { (it as? JsonPrimitive)?.contentOrNull },
+                overview = e["overview"]?.let { (it as? JsonPrimitive)?.contentOrNull },
+                runtime = e["runtime"]?.let { (it as? JsonPrimitive)?.intOrNull },
+                voteAverage = e["vote_average"]?.let { (it as? JsonPrimitive)?.doubleOrNull }?.takeIf { it > 0 },
+                voteCount = e["vote_count"]?.let { (it as? JsonPrimitive)?.intOrNull },
+            )
+        }
+    }
+
+    /** 优先信息语言 → 原产地语言 → 中文/日文/英文 → 任意 logo。 */
+    private fun pickLogo(o: JsonObject, originalLanguage: String? = null): String? {
+        val logos = o.obj("images")?.get("logos")?.jsonArray ?: return null
+        val candidates = logos.mapNotNull { element ->
+            val l = element.jsonObject
+            val path = l["file_path"]?.let { (it as? JsonPrimitive)?.contentOrNull } ?: return@mapNotNull null
+            val lang = l["iso_639_1"]?.let { (it as? JsonPrimitive)?.contentOrNull }
+            path to lang
+        }
+        val wanted = buildList {
+            langTag(java.util.Locale.getDefault().language)?.let { add(it.substringBefore("-").lowercase()) }
+            add(languageProvider().substringBefore("-").lowercase())
+            originalLanguage?.let { add(it) }
+            add("zh"); add("ja"); add("en")
+        }.distinct()
+        return wanted.firstNotNullOfOrNull { lang ->
+            candidates.firstOrNull { it.second == lang }?.first
+        } ?: candidates.firstOrNull()?.first
+    }
+
+    private fun parseGenres(o: JsonObject): List<String> =
+        o.arr("genres")?.mapNotNull { it.jsonObject["name"]?.let { (it as? JsonPrimitive)?.contentOrNull } }
+            ?.filter { it.isNotBlank() }
+            .orEmpty()
+
+    private fun parseCredits(obj: JsonObject?): Credits {
+        if (obj == null) return Credits()
+        val characters = obj["cast"]?.jsonArray?.mapNotNull { element ->
+            val c = element.jsonObject
+            val name = c["name"]?.let { (it as? JsonPrimitive)?.contentOrNull } ?: return@mapNotNull null
+            val character = c["character"]?.let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+            CreditCharacter(
+                name = name,
+                character = character,
+                profilePath = c["profile_path"]?.let { (it as? JsonPrimitive)?.contentOrNull },
+            )
+        }?.take(15).orEmpty()
+
+        val preferredJobs = listOf("Director", "Series Director", "Original Story", "Writer", "Screenplay", "Character Designer", "Original Music Composer")
+        val staff = obj["crew"]?.jsonArray?.mapNotNull { element ->
+            val c = element.jsonObject
+            val name = c["name"]?.let { (it as? JsonPrimitive)?.contentOrNull } ?: return@mapNotNull null
+            val job = c["job"]?.let { (it as? JsonPrimitive)?.contentOrNull } ?: return@mapNotNull null
+            CreditStaff(
+                name = name,
+                job = job,
+                profilePath = c["profile_path"]?.let { (it as? JsonPrimitive)?.contentOrNull },
+            )
+        }?.sortedBy { staffRank(it.job, preferredJobs) }?.take(12).orEmpty()
+
+        return Credits(characters = characters, staff = staff)
+    }
+
+    private fun staffRank(job: String, preferred: List<String>): Int {
+        val index = preferred.indexOf(job)
+        return if (index >= 0) index else preferred.size
+    }
+}

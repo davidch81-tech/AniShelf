@@ -1,0 +1,57 @@
+package dev.davidhua.anishelf.data
+
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonElement
+
+/**
+ * AniShelf（iOS 版）导出的 JSON 结构。
+ *
+ * 对应 Swift 源码：MyAnimeList/Sources/Utils/LibraryExportManager.swift
+ * 导出文件示例见 sample/anishelf-export-sample.json。
+ */
+@Serializable
+data class AniShelfExport(
+    val app: String = "AniShelf",
+    val formatVersion: Int = 1,
+    val exportedAt: String? = null,
+    val entryCount: Int? = null,
+    val entries: List<ExportEntry> = emptyList(),
+)
+
+@Serializable
+data class ExportEntry(
+    val title: String,
+    val parentSeriesTitle: String? = null,
+    val releaseYear: Int? = null,
+    val releaseDate: String? = null,
+    /** movie / series / season */
+    val animeType: String = "series",
+    val seasonNumber: Int? = null,
+    val detailsURL: String? = null,
+    val dateSaved: String? = null,
+    /** planned / watching / watched / dropped */
+    val watchStatus: String = "planned",
+    val dateStarted: String? = null,
+    val dateFinished: String? = null,
+    val score: Double? = null,
+    val favorite: Boolean = false,
+    val notes: String = "",
+    val episodeNotes: List<ExportEpisodeNote> = emptyList(),
+    val usingCustomPoster: Boolean = false,
+    val isRewatching: Boolean = false,
+    val rewatchCount: Int = 0,
+)
+
+@Serializable
+data class ExportEpisodeNote(
+    val anchor: ExportAnchor = ExportAnchor(),
+    val text: String = "",
+    /** Swift 默认把 Date 编码成“2001-01-01 起算的秒数”，这里原始保留，导入时再转换。 */
+    val updatedAt: JsonElement? = null,
+)
+
+@Serializable
+data class ExportAnchor(
+    val seasonNumber: Int = 0,
+    val episodeNumber: Int = 0,
+)

@@ -1,0 +1,29 @@
+# AniShelf for Android
+
+这是个人分支中的非官方 Android 移植版。使用 Kotlin、Jetpack Compose 和 Room，工程独立于仓库中的 Apple 应用。原项目及许可见 [NOTICE](NOTICE) 和 [Apache License 2.0](../LICENSE)。
+
+## 构建与测试
+
+在 Android Studio 中打开本目录，或在仓库根目录运行以下命令。需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。命令行构建前设置 `ANDROID_HOME` 或在本目录的 `local.properties` 中设置 `sdk.dir`。
+
+```sh
+cd android
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
+
+Windows 使用 `gradlew.bat`。首次构建需要联网获取 Gradle 8.9 和 Maven 依赖。生成的调试包位于 `app/build/outputs/apk/debug/app-debug.apk`，最低支持 Android 8.0。应用 ID 为 `dev.davidhua.anishelf`。
+
+**覆盖更新前请确认签名。** 默认使用开发机自己的调试证书。已有安装若使用另一把密钥，需在本机使用原调试密钥构建。可通过 `-PaniShelfDebugKeystore=/absolute/path/to/debug.keystore` 指定采用标准 Android 调试别名与口令的密钥库。请将密钥保存在仓库外。卸载会删除应用数据，换签前请先导出备份。Release 构建默认未签名。
+
+## 0.1.2 界面
+
+- 设置首页保留八个入口。常用偏好与服务、数据操作分组显示，子页标题对应当前分类。单选按钮根据实际文字宽度换行。
+- 剧集详情保留简介下方的分集入口，评分和追踪位于其后。头图底部加深，提升浅色剧照上文字的可读性。
+- 分集按季展开。单集页支持左右翻页、收藏、手动标记已看和保存笔记。底部进度条表示当前浏览位置。
+- 设置和详情使用 Compose Material 3 的实验性 Expressive API。依赖版本固定在 `app/build.gradle.kts`。
+
+## 数据与外部服务
+
+- 在「设置 → 同步与数据」中导入或导出 JSON。[示例文件](sample/anishelf-export-sample.json) 只包含虚构条目。Android 端使用本地数据库，和 Apple 端通过文件交换数据。
+- 在「设置 → 元数据与图片」中输入自己的 TMDb API 密钥。应用使用 TMDb 获取资料和图片，使用 TVmaze 补充播出时间。
+- 「智能功能」支持选配 OpenAI 兼容服务或 Gemini。使用 AI 分类时，分类要求和资料库标题会发送至所配置的服务。请使用可信的 HTTPS 地址。

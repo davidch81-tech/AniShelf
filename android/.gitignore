@@ -1,0 +1,26 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Kotlin daemon logs
+.kotlin/
+
+# Signing material and local exports
+keystore/
+*.keystore
+*.jks
+*.p12
+*.pem
+key.properties
+.env
+.env.*
+*.apk
+*.aab
+*.apks
+*.db
+*.db-wal
+*.db-shm
+anishelf-backup*.json

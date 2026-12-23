@@ -1,0 +1,137 @@
+package dev.davidhua.anishelf.data
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import androidx.room.Update
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface EntryDao {
+    @Query("SELECT * FROM entries ORDER BY title COLLATE NOCASE")
+    fun observeAll(): Flow<List<EntryEntity>>
+
+    @Query("SELECT * FROM entries WHERE id = :id")
+    fun observeById(id: Long): Flow<EntryEntity?>
+
+    @Query("SELECT * FROM entries WHERE id = :id")
+    suspend fun getById(id: Long): EntryEntity?
+
+    @Query("SELECT * FROM entries WHERE dedupeKey = :dedupeKey LIMIT 1")
+    suspend fun findByDedupeKey(dedupeKey: String): EntryEntity?
+
+    @Query("SELECT * FROM entries WHERE posterPath IS NULL ORDER BY title COLLATE NOCASE")
+    suspend fun entriesMissingPoster(): List<EntryEntity>
+
+    @Query("SELECT * FROM entries ORDER BY title COLLATE NOCASE")
+    suspend fun getAllOnce(): List<EntryEntity>
+
+    @Query("SELECT COUNT(*) FROM entries")
+    suspend fun count(): Int
+
+    @Query("DELETE FROM entries")
+    suspend fun deleteAll()
+
+    @Insert
+    suspend fun insert(entry: EntryEntity): Long
+
+    @Update
+    suspend fun update(entry: EntryEntity)
+
+    @Query("DELETE FROM entries WHERE id = :id")
+    suspend fun delete(id: Long)
+}
+
+@Dao
+interface EpisodeNoteDao {
+    @Query("SELECT * FROM episode_notes WHERE entryId = :entryId ORDER BY seasonNumber, episodeNumber")
+    fun observeFor(entryId: Long): Flow<List<EpisodeNoteEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertAll(notes: List<EpisodeNoteEntity>)
+
+    @Query("SELECT * FROM episode_notes WHERE entryId = :entryId ORDER BY seasonNumber, episodeNumber")
+    suspend fun getFor(entryId: Long): List<EpisodeNoteEntity>
+
+    @Query("SELECT COUNT(DISTINCT entryId) FROM episode_notes WHERE text != ''")
+    fun observeEntryCountWithNotes(): Flow<Int>
+
+    @Query("DELETE FROM episode_notes WHERE entryId = :entryId")
+    suspend fun deleteFor(entryId: Long)
+
+    @Query("DELETE FROM episode_notes WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber = :episode")
+    suspend fun deleteOne(entryId: Long, season: Int, episode: Int)
+
+    @Query("DELETE FROM episode_notes")
+    suspend fun deleteAll()
+}
+
+@Dao
+interface CategoryDao {
+    @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE")
+    fun observeAll(): Flow<List<CategoryEntity>>
+
+    @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE")
+    suspend fun getAll(): List<CategoryEntity>
+
+    @Query("SELECT categoryId FROM entry_categories WHERE entryId = :entryId")
+    fun observeIdsForEntry(entryId: Long): Flow<List<Long>>
+
+    @Query("SELECT * FROM entry_categories")
+    fun observeAllRefs(): Flow<List<EntryCategoryCrossRef>>
+
+    @Insert
+    suspend fun insert(category: CategoryEntity): Long
+
+    @Query("UPDATE categories SET name = :name WHERE id = :id")
+    suspend fun rename(id: Long, name: String)
+
+    @Query("DELETE FROM categories WHERE id = :id")
+    suspend fun deleteCategory(id: Long)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun addRef(ref: EntryCategoryCrossRef)
+
+    @Query("DELETE FROM entry_categories WHERE entryId = :entryId AND categoryId = :categoryId")
+    suspend fun removeRef(entryId: Long, categoryId: Long)
+
+    @Query("DELETE FROM entry_categories WHERE categoryId = :categoryId")
+    suspend fun clearRefs(categoryId: Long)
+
+    @Query("DELETE FROM entry_categories WHERE categoryId = :categoryId")
+    suspend fun deleteRefsForCategory(categoryId: Long)
+
+    @Query("DELETE FROM entry_categories WHERE entryId = :entryId")
+    suspend fun deleteRefsForEntry(entryId: Long)
+
+    @Query("SELECT * FROM entries WHERE nextAirDate IS NOT NULL ORDER BY nextAirDate")
+    suspend fun entriesWithNextAir(): List<EntryEntity>
+
+    @Query("SELECT * FROM entries WHERE nextAirAtMillis IS NOT NULL ORDER BY nextAirAtMillis")
+    suspend fun entriesWithAirTimes(): List<EntryEntity>
+}
+
+@Dao
+interface EpisodeFavoriteDao {
+    @Query("SELECT * FROM episode_favorites WHERE entryId = :entryId")
+    fun observeFor(entryId: Long): Flow<List<EpisodeFavoriteEntity>>
+
+    @Query("SELECT * FROM episode_favorites WHERE entryId = :entryId")
+    suspend fun getFor(entryId: Long): List<EpisodeFavoriteEntity>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM episode_favorites WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber = :episode)")
+    fun observeIsFavorite(entryId: Long, season: Int, episode: Int): Flow<Boolean>
+
+    @Query("SELECT EXISTS(SELECT 1 FROM episode_favorites WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber = :episode)")
+    suspend fun isFavorite(entryId: Long, season: Int, episode: Int): Boolean
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun add(favorite: EpisodeFavoriteEntity)
+
+    @Query("DELETE FROM episode_favorites WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber = :episode")
+    suspend fun remove(entryId: Long, season: Int, episode: Int)
+
+    @Query("DELETE FROM episode_favorites WHERE entryId = :entryId")
+    suspend fun deleteFor(entryId: Long)
+}

@@ -1,0 +1,20 @@
+{
+  "app": "AniShelf",
+  "formatVersion": 1,
+  "entryCount": 1,
+  "entries": [
+    {
+      "title": "示例动画",
+      "animeType": "series",
+      "watchStatus": "watching",
+      "seasonNumber": 1,
+      "dateSaved": "2026-01-01T00:00:00Z",
+      "episodeNotes": [
+        {
+          "anchor": { "seasonNumber": 1, "episodeNumber": 1 },
+          "text": "示例分集笔记"
+        }
+      ]
+    }
+  ]
+}
