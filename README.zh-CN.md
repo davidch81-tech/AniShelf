@@ -27,6 +27,17 @@
 | [OpenAI Codex](https://openai.com/codex/) | 协助用 Material 3 Expressive 改写设置、剧集和单集详情页，完善构建与测试。 |
 
 [AniShelf 原项目](https://github.com/samuelhe52/AniShelf)由 [@samuelhe52](https://github.com/samuelhe52) 开发。
+# AniShelf for Android
+
+这是个人分支中的非官方 Android 移植版。使用 Kotlin、Jetpack Compose 和 Room，工程独立于仓库中的 Apple 应用。原项目及许可见 [NOTICE](NOTICE) 和 [Apache License 2.0](../LICENSE)。
+
+
+## 数据与外部服务
+
+- 在「设置 → 同步与数据」中导入或导出 JSON。[示例文件](sample/anishelf-export-sample.json) 只包含虚构条目。Android 端使用本地数据库，和 Apple 端通过文件交换数据。
+- 在「设置 → 元数据与图片」中输入自己的 TMDb API 密钥。应用使用 TMDb 获取资料和图片，使用 TVmaze 补充播出时间。
+- 「智能功能」支持选配 OpenAI 兼容服务或 Gemini。使用 AI 分类时，分类要求和资料库标题会发送至所配置的服务。请使用可信的 HTTPS 地址。
+
 
 ---
 
@@ -83,6 +94,17 @@
 > 使用 AniShelf 需要一个 TMDb API 密钥，可以从 [The Movie Database](https://www.themoviedb.org/settings/api) 免费获取。
 
 ## 开发
+
+在 Android Studio 中打开本目录，或在仓库根目录运行以下命令。需要 JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。命令行构建前设置 `ANDROID_HOME` 或在本目录的 `local.properties` 中设置 `sdk.dir`。
+
+```sh
+cd android
+./gradlew :app:testDebugUnitTest :app:assembleDebug
+```
+
+Windows 使用 `gradlew.bat`。首次构建需要联网获取 Gradle 8.9 和 Maven 依赖。生成的调试包位于 `app/build/outputs/apk/debug/app-debug.apk`，最低支持 Android 8.0。应用 ID 为 `dev.davidhua.anishelf`。
+
+**覆盖更新前请确认签名。** 默认使用开发机自己的调试证书。已有安装若使用另一把密钥，需在本机使用原调试密钥构建。可通过 `-PaniShelfDebugKeystore=/absolute/path/to/debug.keystore` 指定采用标准 Android 调试别名与口令的密钥库。请将密钥保存在仓库外。卸载会删除应用数据，换签前请先导出备份。Release 构建默认未签名。
 
 需要 Xcode 27 和 Swift 6。
 
