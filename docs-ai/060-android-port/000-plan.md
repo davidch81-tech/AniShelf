@@ -22,3 +22,7 @@ The Compose screens share the Expressive theme and connected selection controls.
 ## Acceptance criteria
 
 Build a debug APK and run the JVM tests without the maintainer's signing key. Check the package identity, certificate separation and staged files. Record what was observed on the existing device separately from clean builds.
+
+## Amendments
+
+- Updated 2026-12-27. [Debug Lint compatibility and acceptance results](002-lint-compatibility.md).
