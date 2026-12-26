@@ -1,15 +1,12 @@
 package dev.davidhua.anishelf.ui
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,34 +22,37 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Undo
+import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +68,7 @@ import dev.davidhua.anishelf.data.EpisodeNoteEntity
 fun EpisodeDetailScreen(
     vm: EpisodeDetailViewModel,
     onBack: () -> Unit,
+    onOpenNotebook: (Int) -> Unit,
 ) = ExpressivePage {
     val entry by vm.entry.collectAsStateWithLifecycle()
     val episodes by vm.episodes.collectAsStateWithLifecycle()
@@ -124,43 +125,34 @@ fun EpisodeDetailScreen(
                         season = vm.season,
                         note = note,
                         credits = credits[episode.number],
-                        watched = vm.episodeWatched(entry, episode.number),
                         isFavorite = episode.number in favorites,
                         onToggleFavorite = { vm.toggleFavorite(episode.number) },
                         onBack = onBack,
-                        onMarkWatched = {
-                            haptics.select()
-                            vm.markWatched(episode.number)
-                        },
-                        onMarkUnwatched = {
-                            haptics.select()
-                            vm.markUnwatched(episode.number)
-                        },
-                        onSaveNote = { text -> vm.saveNote(episode.number, text) },
+                        onOpenNotebook = { onOpenNotebook(episode.number) },
                     )
                 }
 
                 val pageIndex = pagerState.currentPage.coerceIn(episodes.indices)
                 val current = episodes[pageIndex]
-                LinearProgressIndicator(
-                    progress = { (pageIndex + 1f) / episodes.size },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
-                )
-                Text(
-                    text = "S%02dE%02d · %d / %d".format(vm.season, current.number, pageIndex + 1, episodes.size),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .navigationBarsPadding()
-                        .padding(bottom = 10.dp),
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                EpisodeProgressFooter(
+                    pageLabel = "${pageIndex + 1} / ${episodes.size}",
+                    episodeNumber = current.number,
+                    watched = vm.episodeWatched(entry, current.number),
+                    onMarkWatched = {
+                        haptics.select()
+                        vm.markWatched(current.number)
+                    },
+                    onMarkUnwatched = {
+                        haptics.select()
+                        vm.markUnwatched(current.number)
+                    },
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EpisodePage(
     entry: EntryEntity?,
@@ -168,80 +160,26 @@ private fun EpisodePage(
     season: Int,
     note: EpisodeNoteEntity?,
     credits: EpisodeCredits?,
-    watched: Boolean,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onBack: () -> Unit,
-    onMarkWatched: () -> Unit,
-    onMarkUnwatched: () -> Unit,
-    onSaveNote: (String) -> Unit,
+    onOpenNotebook: () -> Unit,
 ) {
     val haptics = rememberHaptics()
-    var draft by rememberSaveable(season, episode.number, note?.text) { mutableStateOf(note?.text.orEmpty()) }
-
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .imePadding()
-            .verticalScroll(rememberScrollState()),
+        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(226.dp)
-                .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp)),
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (episode.stillPath != null) {
-                AsyncImage(
-                    model = "https://image.tmdb.org/t/p/w780${episode.stillPath}",
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-            } else {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        Brush.verticalGradient(
-                            0f to MaterialTheme.colorScheme.surface.copy(alpha = .85f),
-                            0.3f to Color.Transparent,
-                            1f to Color.Black.copy(alpha = .12f),
-                        ),
-                    ),
-            )
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier
-                    .padding(8.dp)
-                    .statusBarsPadding()
-                    .size(48.dp)
-                    .background(Color.Black.copy(alpha = 0.52f), RoundedCornerShape(50)),
-            ) {
-                Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回", tint = Color.White)
-            }
-            IconButton(
-                onClick = {
-                    haptics.tick()
-                    onToggleFavorite()
-                },
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(8.dp)
-                    .statusBarsPadding()
-                    .size(48.dp)
-                    .background(Color.Black.copy(alpha = 0.52f), RoundedCornerShape(50)),
-            ) {
+            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
+            Text("分集记录", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+            IconButton(onClick = { haptics.tick(); onToggleFavorite() }) {
                 Icon(
-                    imageVector = if (isFavorite) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
-                    contentDescription = if (isFavorite) "取消收藏本集" else "收藏本集",
-                    tint = if (isFavorite) Color(0xFFFFDF8D) else Color.White,
+                    if (isFavorite) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                    if (isFavorite) "取消收藏本集" else "收藏本集",
+                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
                 )
             }
         }
@@ -259,39 +197,93 @@ private fun EpisodePage(
                 fontWeight = FontWeight.Bold,
             )
             Spacer(modifier = Modifier.height(8.dp))
-            val meta = listOfNotNull(episode.airDate, episode.runtime?.let { "$it 分钟" }).joinToString(" · ")
-            if (meta.isNotBlank()) {
-                Text(meta, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val time = listOfNotNull(
+                episode.airDate?.takeIf { it.isNotBlank() },
+                episode.runtime?.takeIf { it > 0 }?.let { "$it 分钟" },
+            ).joinToString(" · ")
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (time.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Outlined.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(time, style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+                episode.voteAverage?.takeIf { it > 0 }?.let { rating ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            Icons.Outlined.StarOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            "TMDb %.1f".format(rating) +
+                                (episode.voteCount?.takeIf { it > 0 }?.let { "（$it 人）" } ?: ""),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
+                        )
+                    }
+                }
             }
-            episode.voteAverage?.takeIf { it > 0 }?.let { rating ->
-                Spacer(modifier = Modifier.height(4.dp))
-                Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
-                    Text(
-                        "TMDb 评分 %.1f".format(rating) + (episode.voteCount?.takeIf { it > 0 }?.let { "（$it 人）" } ?: ""),
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        style = MaterialTheme.typography.labelLarge,
+
+            if (episode.stillPath != null) {
+                Spacer(Modifier.height(18.dp))
+                AsyncImage(
+                    model = "https://image.tmdb.org/t/p/w780${episode.stillPath}",
+                    contentDescription = "本集剧照",
+                    modifier = Modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(24.dp)),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Surface(
+                onClick = onOpenNotebook,
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Row(
+                    Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        Icons.AutoMirrored.Outlined.MenuBook,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("本集笔记本", style = MaterialTheme.typography.titleSmall)
+                        val excerpt = note?.text?.let(::noteExcerpt)?.takeIf { it.isNotBlank() }
+                        Text(
+                            excerpt ?: "记录这一集的想法",
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                    Text("打开", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                 }
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (!watched) {
-                    Button(onClick = onMarkWatched, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("标记本集已看")
-                    }
-                } else {
-                    FilledTonalButton(onClick = onMarkUnwatched, modifier = Modifier.heightIn(min = 48.dp)) {
-                        Icon(Icons.Outlined.Undo, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("取消已看")
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(Modifier.height(16.dp))
             if (!episode.overview.isNullOrBlank()) {
                 DetailPanel {
                     Text("简介", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
@@ -327,29 +319,56 @@ private fun EpisodePage(
                 }
             }
 
-            Spacer(modifier = Modifier.height(18.dp))
-            Text("本集笔记", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-            Spacer(modifier = Modifier.height(6.dp))
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                minLines = 3,
-                placeholder = { Text("这一集的想法…") },
-            )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                val dirty = draft.trim() != note?.text.orEmpty().trim()
-                FilledTonalButton(
-                    enabled = dirty,
-                    onClick = {
-                        haptics.select()
-                        onSaveNote(draft)
-                    },
-                ) { Text("保存笔记") }
-            }
-            Spacer(modifier = Modifier.height(40.dp))
+            Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+}
+
+@Composable
+private fun EpisodeProgressFooter(
+    pageLabel: String,
+    episodeNumber: Int,
+    watched: Boolean,
+    onMarkWatched: () -> Unit,
+    onMarkUnwatched: () -> Unit,
+) {
+    var confirmRewind by rememberSaveable(episodeNumber) { mutableStateOf(false) }
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
+        Row(
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                pageLabel,
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (watched) {
+                FilledTonalButton(onClick = { confirmRewind = true }) {
+                    Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("已观看")
+                }
+            } else {
+                Button(onClick = onMarkWatched) { Text("标记为已观看") }
+            }
+        }
+    }
+    if (confirmRewind) {
+        AlertDialog(
+            onDismissRequest = { confirmRewind = false },
+            title = { Text("退回本季进度？") },
+            text = { Text("本季将记录为已看 ${episodeNumber - 1} 集。这集及之后的集数将显示为未看。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRewind = false
+                    onMarkUnwatched()
+                }) { Text("退回进度") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRewind = false }) { Text("取消") } },
+        )
     }
 }
 

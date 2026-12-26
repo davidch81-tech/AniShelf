@@ -9,6 +9,10 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface EntryDao {
+    @Query("SELECT * FROM entries WHERE tmdbId = :id AND animeType = :type AND seasonNumber IS :season LIMIT 1")
+    suspend fun findByTmdbIdentity(id: Int, type: String, season: Int?): EntryEntity?
+
+
     @Query("SELECT * FROM entries ORDER BY title COLLATE NOCASE")
     fun observeAll(): Flow<List<EntryEntity>>
 
@@ -36,6 +40,9 @@ interface EntryDao {
     @Insert
     suspend fun insert(entry: EntryEntity): Long
 
+    @Query("UPDATE entries SET notes = :text, updatedAt = :time WHERE id = :id")
+    suspend fun updateNotes(id: Long, text: String, time: Long)
+
     @Update
     suspend fun update(entry: EntryEntity)
 
@@ -45,6 +52,17 @@ interface EntryDao {
 
 @Dao
 interface EpisodeNoteDao {
+    @Query("""
+        SELECT id AS entryId, title AS entryTitle, 0 AS seasonNumber, 0 AS episodeNumber, notes AS text, posterPath AS posterPath
+        FROM entries WHERE notes != ''
+        UNION ALL
+        SELECT entries.id, entries.title, episode_notes.seasonNumber, episode_notes.episodeNumber, episode_notes.text, entries.posterPath
+        FROM episode_notes JOIN entries ON entries.id = episode_notes.entryId
+        WHERE episode_notes.text != '' AND episode_notes.episodeNumber > 0
+        ORDER BY entryTitle COLLATE NOCASE, entryId, seasonNumber, episodeNumber
+    """)
+    fun observeLibraryNotes(): Flow<List<LibraryNote>>
+
     @Query("SELECT * FROM episode_notes WHERE entryId = :entryId ORDER BY seasonNumber, episodeNumber")
     fun observeFor(entryId: Long): Flow<List<EpisodeNoteEntity>>
 
@@ -69,6 +87,13 @@ interface EpisodeNoteDao {
 
 @Dao
 interface CategoryDao {
+    @Query("SELECT * FROM entry_categories")
+    suspend fun getAllRefs(): List<EntryCategoryCrossRef>
+
+    @Query("DELETE FROM entry_categories")
+    suspend fun deleteAllRefs()
+
+
     @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE")
     fun observeAll(): Flow<List<CategoryEntity>>
 
@@ -114,6 +139,10 @@ interface CategoryDao {
 
 @Dao
 interface EpisodeFavoriteDao {
+    @Query("DELETE FROM episode_favorites")
+    suspend fun deleteAll()
+
+
     @Query("SELECT * FROM episode_favorites WHERE entryId = :entryId")
     fun observeFor(entryId: Long): Flow<List<EpisodeFavoriteEntity>>
 

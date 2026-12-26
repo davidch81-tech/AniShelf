@@ -134,7 +134,7 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
     /** 添加整部系列，或只添加某一季。 */
     fun add(hit: SearchHit, season: dev.davidhua.anishelf.data.SeasonSummary? = null, onAdded: (Long) -> Unit) {
         viewModelScope.launch {
-            runCatching { repository.addFromSearch(hit, season) }
+            runCatching { repository.addFromSearch(hit, season, container.prefs.defaultNewStatus) }
                 .onSuccess { id ->
                     val label = if (season != null) "${hit.title} 第${season.seasonNumber}季" else hit.title
                     _events.emit("已加入资料库：$label")

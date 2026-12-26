@@ -1,5 +1,6 @@
 package dev.davidhua.anishelf.ui
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,13 +12,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Favorite
 import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.VideoLibrary
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -26,76 +30,77 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.LargeTopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StatsScreen(vm: LibraryViewModel, onBack: (() -> Unit)? = null) {
+fun StatsScreen(vm: LibraryViewModel, onBack: () -> Unit) = ExpressivePage {
     val stats by vm.stats.collectAsStateWithLifecycle()
+    val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val colors = MaterialTheme.colorScheme
 
     Scaffold(
+        modifier = Modifier.nestedScroll(behavior.nestedScrollConnection),
         topBar = {
-            TopAppBar(
-                title = { Text("概况") },
+            LargeTopAppBar(
+                title = { Text("概况", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    if (onBack != null) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
-                        }
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
                     }
                 },
+                scrollBehavior = behavior,
             )
         },
-        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
     ) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxSize().padding(padding),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item { TotalCard(stats.total) }
-
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StatusCard(
-                        count = stats.watched,
-                        label = "已看完",
-                        icon = { Icon(Icons.Outlined.CheckCircle, null, tint = Color(0xFF2E7D32)) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatusCard(
-                        count = stats.watching,
-                        label = "在看",
-                        icon = { Icon(Icons.Outlined.PlayArrow, null, tint = Color(0xFFB26A00)) },
-                        modifier = Modifier.weight(1f),
-                    )
+                MetricCard(
+                    count = stats.total,
+                    label = "总动画数",
+                    icon = Icons.Outlined.VideoLibrary,
+                    background = colors.primaryContainer,
+                    foreground = colors.onPrimaryContainer,
+                    modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                    featured = true,
+                )
+            }
+            item {
+                Row(
+                    Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MetricCard(stats.watched, "看完", Icons.Outlined.CheckCircle,
+                        colors.secondaryContainer, colors.onSecondaryContainer, Modifier.weight(1f))
+                    MetricCard(stats.watching, "在看", Icons.Outlined.PlayArrow,
+                        colors.tertiaryContainer, colors.onTertiaryContainer, Modifier.weight(1f))
                 }
             }
-
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    StatusCard(
-                        count = stats.favorite,
-                        label = "收藏",
-                        icon = { Icon(Icons.Outlined.Favorite, null, tint = Color(0xFFB3261E)) },
-                        modifier = Modifier.weight(1f),
-                    )
-                    StatusCard(
-                        count = stats.planned,
-                        label = "想看",
-                        icon = { Icon(Icons.Outlined.BookmarkBorder, null) },
-                        modifier = Modifier.weight(1f),
-                    )
+                Row(
+                    Modifier.widthIn(max = 640.dp).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MetricCard(stats.favorite, "收藏", Icons.Outlined.Favorite,
+                        colors.tertiaryContainer, colors.onTertiaryContainer, Modifier.weight(1f))
+                    MetricCard(stats.planned, "想看", Icons.Outlined.BookmarkBorder,
+                        colors.secondaryContainer, colors.onSecondaryContainer, Modifier.weight(1f))
                 }
             }
 
@@ -107,7 +112,7 @@ fun StatsScreen(vm: LibraryViewModel, onBack: (() -> Unit)? = null) {
                         "没有 TMDb 资料的条目不计入。",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp),
+                    modifier = Modifier.widthIn(max = 640.dp).fillMaxWidth().padding(horizontal = 4.dp),
                 )
             }
         }
@@ -115,55 +120,50 @@ fun StatsScreen(vm: LibraryViewModel, onBack: (() -> Unit)? = null) {
 }
 
 @Composable
-private fun TotalCard(total: Int) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.padding(20.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column {
-                Text(
-                    text = total.toString(),
-                    style = MaterialTheme.typography.displaySmall,
-                    fontWeight = FontWeight.Bold,
-                )
-                Text(text = "部动画", style = MaterialTheme.typography.titleSmall)
-            }
-        }
-    }
-}
-
-@Composable
-private fun StatusCard(
+private fun MetricCard(
     count: Int,
     label: String,
-    icon: @Composable () -> Unit,
-    modifier: Modifier = Modifier,
+    icon: ImageVector,
+    background: Color,
+    foreground: Color,
+    modifier: Modifier,
+    featured: Boolean = false,
 ) {
-    Card(modifier = modifier) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            androidx.compose.foundation.layout.Box(
-                modifier = Modifier.size(24.dp),
-                contentAlignment = Alignment.Center,
-            ) { icon() }
-            Spacer(modifier = Modifier.height(10.dp))
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(if (featured) 32.dp else 24.dp),
+        color = background,
+        contentColor = foreground,
+    ) {
+        Column(
+            modifier = Modifier.padding(if (featured) 22.dp else 16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Surface(
+                shape = RoundedCornerShape(if (featured) 16.dp else 12.dp),
+                color = foreground.copy(alpha = 0.10f),
+                contentColor = foreground,
+            ) {
+                Box(
+                    modifier = Modifier.size(if (featured) 44.dp else 36.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, null, Modifier.size(if (featured) 24.dp else 20.dp))
+                }
+            }
             Text(
                 text = count.toString(),
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.SemiBold,
+                style = if (featured) MaterialTheme.typography.displayLarge else MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Text(label, style = MaterialTheme.typography.titleSmall)
         }
     }
 }
 
 @Composable
 private fun DetailCard(stats: LibraryStats) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(modifier = Modifier.padding(top = 8.dp).widthIn(max = 640.dp).fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(text = "资料库详情", style = MaterialTheme.typography.titleMedium)
             Spacer(modifier = Modifier.height(8.dp))

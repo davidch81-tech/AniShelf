@@ -48,6 +48,8 @@ data class TvDetails(
     val genres: List<String> = emptyList(),
     val tagline: String? = null,
     val originalLanguage: String? = null,
+    val releaseDate: String? = null,
+    val productionCompanies: List<String> = emptyList(),
 )
 
 data class MovieDetails(
@@ -67,6 +69,8 @@ data class MovieDetails(
     val genres: List<String> = emptyList(),
     val tagline: String? = null,
     val originalLanguage: String? = null,
+    val releaseDate: String? = null,
+    val productionCompanies: List<String> = emptyList(),
 )
 
 /**
@@ -123,7 +127,11 @@ class TmdbClient(
         return key
     }
 
-    private suspend fun get(path: String, params: Map<String, String> = emptyMap()): JsonObject =
+    private suspend fun get(
+        path: String,
+        params: Map<String, String> = emptyMap(),
+        apiKey: String = key(),
+    ): JsonObject =
         withContext(Dispatchers.IO) {
             // 首选按设置，失败时自动换另一个官方域名重试
             val primary = baseUrl
@@ -135,7 +143,7 @@ class TmdbClient(
             var lastError: Throwable? = null
             for (host in listOf(primary, fallback)) {
                 try {
-                    return@withContext execute(host, path, params)
+                    return@withContext execute(host, path, params, apiKey)
                 } catch (e: IOException) {
                     lastError = e
                 }
@@ -143,10 +151,10 @@ class TmdbClient(
             throw lastError ?: IOException("TMDb 请求失败")
         }
 
-    private fun execute(host: String, path: String, params: Map<String, String>): JsonObject {
+    private fun execute(host: String, path: String, params: Map<String, String>, apiKey: String): JsonObject {
         val url = host.toHttpUrl().newBuilder()
             .addPathSegments(path.trimStart('/'))
-            .addQueryParameter("api_key", key())
+            .addQueryParameter("api_key", apiKey)
             .apply { params.forEach { (k, v) -> addQueryParameter(k, v) } }
             .build()
 
@@ -164,7 +172,14 @@ class TmdbClient(
         }
     }
 
-    suspend fun validate(): Boolean = runCatching { get("configuration") }.isSuccess
+    suspend fun validate(candidate: String? = null): Boolean = try {
+        get("configuration", apiKey = candidate ?: key())
+        true
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        false
+    }
 
     private fun searchLanguageTag(): String = when (searchLanguageProvider()) {
         "ja" -> "ja-JP"
@@ -280,11 +295,15 @@ class TmdbClient(
                     name = season.str("name") ?: "第 $number 季",
                     episodeCount = season.int("episode_count") ?: 0,
                     posterPath = season.str("poster_path"),
+                    tmdbSeasonId = season.int("id"),
+
                 )
             }?.filter { it.seasonNumber > 0 }.orEmpty(),
             genres = parseGenres(o),
             tagline = tagline,
             originalLanguage = original,
+            releaseDate = o.str("first_air_date"),
+            productionCompanies = productionCompanies(o),
         )
     }
 
@@ -334,6 +353,8 @@ class TmdbClient(
             genres = parseGenres(o),
             tagline = tagline,
             originalLanguage = original,
+            releaseDate = o.str("release_date"),
+            productionCompanies = productionCompanies(o),
         )
     }
 
@@ -474,6 +495,11 @@ class TmdbClient(
             candidates.firstOrNull { it.second == lang }?.first
         } ?: candidates.firstOrNull()?.first
     }
+
+    private fun productionCompanies(o: JsonObject): List<String> =
+        o.arr("production_companies").orEmpty().mapNotNull {
+            (it as? JsonObject)?.str("name")?.takeIf(String::isNotBlank)
+        }.distinct()
 
     private fun parseGenres(o: JsonObject): List<String> =
         o.arr("genres")?.mapNotNull { it.jsonObject["name"]?.let { (it as? JsonPrimitive)?.contentOrNull } }

@@ -33,6 +33,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,6 +53,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,10 +91,14 @@ fun CoverFlow(
     reflectionFraction: Float = 0.22f,
     focusOverviewLines: Int = 3,
     focusShowRating: Boolean = true,
+    onLongPressEntry: ((Long) -> Unit)? = null,
 ) {
     if (entries.isEmpty()) return
     val haptics = rememberHaptics()
     val scope = rememberCoroutineScope()
+    val currentEntries by rememberUpdatedState(entries)
+    val currentOnOpenEntry by rememberUpdatedState(onOpenEntry)
+    val currentOnLongPress by rememberUpdatedState(onLongPressEntry)
     val flow = remember {
         mutableFloatStateOf(initialPosition.coerceIn(0f, entries.lastIndex.toFloat()))
     }
@@ -181,31 +188,48 @@ fun CoverFlow(
                         },
                     )
                 }
-                .pointerInput(entries.size, stridePx) {
-                    detectTapGestures { position ->
-                        val tapIndex = nearestIndex(
-                            entriesCount = entries.size,
-                            flowPosition = flow.floatValue,
-                            tapX = position.x,
-                            centerX = size.width / 2f,
-                            posterWidthPx = posterWidthPx,
-                            nearFactor = nearFactor,
-                            radius = radius,
-                        )
-                        if (tapIndex !in entries.indices) return@detectTapGestures
-                        if (tapIndex == center) {
-                            if (landscape) {
-                                focusedEntry = entries[tapIndex]
-                            } else {
-                                onOpenEntry(entries[tapIndex].id)
-                            }
-                        } else {
-                            scope.launch {
-                                settle(flow, tapIndex.toFloat())
-                                onPositionChange(flow.floatValue)
-                            }
+                .semantics {
+                    if (onLongPressEntry != null) {
+                        onLongClick(label = "更多操作") {
+                            val entry = currentEntries.getOrNull(center) ?: return@onLongClick false
+                            currentOnLongPress?.invoke(entry.id)
+                            true
                         }
                     }
+                }
+                .pointerInput(entries.size, stridePx, posterHeightPx, onLongPressEntry != null) {
+                    fun indexAt(x: Float) = nearestIndex(
+                        entriesCount = currentEntries.size,
+                        flowPosition = flow.floatValue,
+                        tapX = x,
+                        centerX = size.width / 2f,
+                        posterWidthPx = posterWidthPx,
+                        nearFactor = nearFactor,
+                        radius = radius,
+                    )
+                    detectTapGestures(
+                        onLongPress = if (onLongPressEntry == null) null else { position ->
+                            val posterTop = (size.height - columnHeightPx) / 2f + stageShiftPx
+                            if (position.y in posterTop..(posterTop + posterHeightPx)) {
+                                currentEntries.getOrNull(indexAt(position.x))?.let { entry ->
+                                    haptics.tick()
+                                    currentOnLongPress?.invoke(entry.id)
+                                }
+                            }
+                        },
+                        onTap = tap@{ position ->
+                            val tapIndex = indexAt(position.x)
+                            val entry = currentEntries.getOrNull(tapIndex) ?: return@tap
+                            if (tapIndex == center) {
+                                if (landscape) focusedEntry = entry else currentOnOpenEntry(entry.id)
+                            } else {
+                                scope.launch {
+                                    settle(flow, tapIndex.toFloat())
+                                    onPositionChange(flow.floatValue)
+                                }
+                            }
+                        },
+                    )
                 }
                     },
                 ),

@@ -4,11 +4,55 @@ import android.content.Context
 
 /** 极简本地设置：TMDb Key、元数据语言、资料库默认行为。 */
 class Prefs(context: Context) {
-    private val sp = context.getSharedPreferences("anishelf", Context.MODE_PRIVATE)
+    private val local = context.getSharedPreferences("anishelf", Context.MODE_PRIVATE)
+    private val sp = context.getSharedPreferences("anishelf_preferences", Context.MODE_PRIVATE)
+
+    init {
+        synchronized(Prefs::class.java) {
+            if (!local.contains("first_run_complete")) {
+                val existingInstall = sp.all.isNotEmpty() || local.all.isNotEmpty() ||
+                    context.getDatabasePath(AppDatabase.FILE_NAME).exists()
+                local.edit().putBoolean("first_run_complete", existingInstall).commit()
+            }
+            if (!sp.getBoolean("migrated_preferences", false)) {
+                val editor = sp.edit()
+                local.all.filterKeys { it !in setOf("tmdb_key", "ai_key", "ai_base_url", "first_run_complete") }.forEach { (key, value) ->
+                    if (sp.contains(key)) return@forEach
+                    when (value) {
+                        is Boolean -> editor.putBoolean(key, value)
+                        is Int -> editor.putInt(key, value)
+                        is Long -> editor.putLong(key, value)
+                        is Float -> editor.putFloat(key, value)
+                        is String -> editor.putString(key, value)
+                    }
+                }
+                editor.putBoolean("migrated_preferences", true).commit()
+            }
+        }
+    }
+
+    val needsFirstRunSetup: Boolean
+        get() = !local.getBoolean("first_run_complete", false)
+
+    fun finishFirstRunSetup() {
+        local.edit().putBoolean("first_run_complete", true).apply()
+    }
+
+    var airingTimeLookup: Boolean
+        get() = sp.getBoolean("airing_time_lookup", true)
+        set(value) = sp.edit().putBoolean("airing_time_lookup", value).apply()
+
+    var defaultNewStatus: WatchStatus
+        get() = WatchStatus.from(sp.getString("default_new_status", null))
+        set(value) = sp.edit().putString("default_new_status", value.raw).apply()
+
+    var defaultLibraryFilter: String
+        get() = sp.getString("default_library_filter", "ALL").orEmpty()
+        set(value) = sp.edit().putString("default_library_filter", value).apply()
 
     var tmdbKey: String
-        get() = sp.getString("tmdb_key", "").orEmpty().trim()
-        set(value) = sp.edit().putString("tmdb_key", value.trim()).apply()
+        get() = local.getString("tmdb_key", "").orEmpty().trim()
+        set(value) = local.edit().putString("tmdb_key", value.trim()).apply()
 
     /** 详情简介/Logo 用哪种语言；system 跟随系统（仅识别中/日/英，其它回退中文）。 */
     fun resolvedLanguage(): String {
@@ -16,7 +60,7 @@ class Prefs(context: Context) {
             "zh" -> "zh-CN"
             "ja" -> "ja-JP"
             "en" -> "en-US"
-            else -> language.ifBlank { "zh-CN" }
+            else -> "zh-CN"
         }
         return when (language) {
             "system", "" -> tag(java.util.Locale.getDefault().language)
@@ -48,12 +92,12 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putString("ai_provider", value).apply()
 
     var aiBaseUrl: String
-        get() = sp.getString("ai_base_url", "").orEmpty().trim()
-        set(value) = sp.edit().putString("ai_base_url", value.trim()).apply()
+        get() = local.getString("ai_base_url", "").orEmpty().trim()
+        set(value) = local.edit().putString("ai_base_url", value.trim()).apply()
 
     var aiKey: String
-        get() = sp.getString("ai_key", "").orEmpty().trim()
-        set(value) = sp.edit().putString("ai_key", value.trim()).apply()
+        get() = local.getString("ai_key", "").orEmpty().trim()
+        set(value) = local.edit().putString("ai_key", value.trim()).apply()
 
     var aiModel: String
         get() = sp.getString("ai_model", "").orEmpty().trim()

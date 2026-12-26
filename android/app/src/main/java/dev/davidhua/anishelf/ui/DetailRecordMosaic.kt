@@ -1,0 +1,310 @@
+package dev.davidhua.anishelf.ui
+
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.ExpandMore
+import androidx.compose.material.icons.outlined.Groups
+import androidx.compose.material.icons.outlined.NotificationsActive
+import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.Remove
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.davidhua.anishelf.data.Credits
+import dev.davidhua.anishelf.data.EntryEntity
+import dev.davidhua.anishelf.data.wantsAiringReminder
+import dev.davidhua.anishelf.data.MetadataCodec
+import dev.davidhua.anishelf.data.SeasonSummary
+import dev.davidhua.anishelf.data.WatchStatus
+import dev.davidhua.anishelf.data.progressForSeason
+import kotlin.math.roundToInt
+
+private enum class RecordPanel { Score, Progress, Credits }
+
+@Composable
+internal fun DetailRecordMosaic(
+    item: EntryEntity,
+    vm: DetailViewModel,
+    episodeNoteCount: Int,
+    credits: Credits,
+    reducedMotion: Boolean,
+    onNotebook: () -> Unit,
+    onEpisodes: () -> Unit,
+    onPerson: (String) -> Unit,
+) {
+    var panel by rememberSaveable(item.id) { mutableStateOf<RecordPanel?>(null) }
+    var pickStart by remember { mutableStateOf(false) }
+    var pickFinish by remember { mutableStateOf(false) }
+    val haptics = rememberHaptics()
+    val movie = item.animeType == "movie"
+    val baseSeason = item.seasonNumber ?: 1
+    val seasons = remember(item.id, item.seasonsJson, baseSeason, item.totalEpisodes) {
+        val cached = MetadataCodec.seasons(item).filter { it.seasonNumber > 0 }
+        val relevant = if (item.animeType == "season") cached.filter { it.seasonNumber == baseSeason } else cached
+        relevant.ifEmpty { listOf(SeasonSummary(baseSeason, "第 $baseSeason 季", item.totalEpisodes ?: 0)) }
+    }
+    var seasonNumber by rememberSaveable(item.id) { mutableIntStateOf(baseSeason) }
+    val season = seasons.firstOrNull { it.seasonNumber == seasonNumber } ?: seasons.first()
+    val current = item.progressForSeason(season.seasonNumber)
+    val total = season.episodeCount.takeIf { it > 0 }
+    val fraction = total?.let { (current.toFloat() / it).coerceIn(0f, 1f) }
+    val reminderEnabled = item.wantsAiringReminder()
+    val canRemind = !movie && (reminderEnabled || item.seriesStatus in listOf("Returning Series", "In Production"))
+    val castCount = credits.characters.size + credits.staff.size
+    val colors = MaterialTheme.colorScheme
+
+    fun toggle(section: RecordPanel) {
+        haptics.tick()
+        panel = if (panel == section) null else section
+    }
+
+    val outer = 26.dp
+    val inner = 5.dp
+    val topStart = RoundedCornerShape(outer, inner, inner, inner)
+    val topEnd = RoundedCornerShape(inner, outer, inner, inner)
+    val bottomStart = RoundedCornerShape(inner, inner, inner, outer)
+    val bottomEnd = RoundedCornerShape(inner, inner, outer, inner)
+    val middle = RoundedCornerShape(inner)
+
+    val tmdb: @Composable (Modifier, Shape) -> Unit = { modifier, shape ->
+        MosaicTile(modifier, shape, colors.surfaceContainer, colors.onSurface) {
+            Text("TMDb 评分", style = MaterialTheme.typography.labelMedium)
+            Text(item.voteAverage?.takeIf { it > 0 }?.let { "%.1f".format(it) } ?: "—",
+                style = MaterialTheme.typography.titleLarge)
+        }
+    }
+    val myScore: @Composable (Modifier, Shape) -> Unit = { modifier, shape ->
+        MosaicTile(modifier, shape, colors.secondaryContainer, colors.onSecondaryContainer,
+            selected = panel == RecordPanel.Score, onClick = { toggle(RecordPanel.Score) }) {
+            Text("我的评分", style = MaterialTheme.typography.labelMedium)
+            Text(item.score?.let { "★ ${"%.1f".format(it / 2)}" } ?: "未评分",
+                style = MaterialTheme.typography.titleMedium)
+        }
+    }
+    val progress: @Composable (Modifier, Shape) -> Unit = { modifier, shape ->
+        MosaicTile(modifier, shape, colors.primaryContainer, colors.onPrimaryContainer,
+            selected = panel == RecordPanel.Progress, onClick = { toggle(RecordPanel.Progress) }) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("观看状态", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
+            }
+            Text(WatchStatus.from(item.watchStatus).label, style = MaterialTheme.typography.headlineSmall)
+            if (!movie) {
+                val counts = if (total == null) "已看 $current 集" else "$current / $total 集"
+                Text(if (seasons.size > 1) "第 ${season.seasonNumber} 季 · $counts" else counts,
+                    style = MaterialTheme.typography.bodyMedium)
+                if (fraction != null) {
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(),
+                        color = colors.primary, trackColor = colors.onPrimaryContainer.copy(alpha = 0.15f))
+                    Text("已看 ${(fraction * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
+                }
+                item.nextAirDate?.let {
+                    Text("下集 ${dateLabel(it)}", style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            } else {
+                val date = item.dateFinished ?: item.dateStarted
+                Text(date?.let(::dateLabel) ?: "编辑观看日期", style = MaterialTheme.typography.bodySmall)
+            }
+        }
+    }
+    val notebook: @Composable (Modifier, Shape) -> Unit = { modifier, shape ->
+        MosaicTile(modifier, shape, colors.tertiaryContainer, colors.onTertiaryContainer, onClick = onNotebook) {
+            Icon(Icons.Outlined.EditNote, null, Modifier.size(26.dp))
+            Text("笔记本", style = MaterialTheme.typography.titleMedium)
+            val count = episodeNoteCount + if (item.notes.isNotBlank()) 1 else 0
+            Text(if (count > 0) "$count 篇" else "写笔记", style = MaterialTheme.typography.labelSmall)
+        }
+    }
+
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).then(
+            if (reducedMotion) Modifier else Modifier.animateContentSize(),
+        ),
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        val fontScale = LocalDensity.current.fontScale
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 310.dp && fontScale <= 1.25f) {
+                Row(Modifier.fillMaxWidth().height(160.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        tmdb(Modifier.weight(1f).fillMaxWidth(), topStart)
+                        myScore(Modifier.weight(1f).fillMaxWidth(), middle)
+                    }
+                    progress(Modifier.weight(1.85f).fillMaxHeight(), middle)
+                    notebook(Modifier.weight(1f).fillMaxHeight(), topEnd)
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    progress(Modifier.fillMaxWidth(), RoundedCornerShape(outer, outer, inner, inner))
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                        tmdb(Modifier.weight(1f), middle)
+                        myScore(Modifier.weight(1f), middle)
+                    }
+                    notebook(Modifier.fillMaxWidth(), middle)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            MosaicTile(Modifier.weight(1f).fillMaxHeight(), bottomStart, colors.surfaceContainer, colors.onSurface,
+                selected = panel == RecordPanel.Credits, onClick = { toggle(RecordPanel.Credits) }) {
+                UtilityLabel(Icons.Outlined.Groups, "演职员", if (castCount > 0) "$castCount 人" else "暂无资料")
+            }
+            MosaicTile(Modifier.weight(1f).fillMaxHeight(), middle,
+                if (reminderEnabled) colors.secondaryContainer else colors.surfaceContainer,
+                if (reminderEnabled) colors.onSecondaryContainer else colors.onSurface,
+                enabled = canRemind, onClick = { haptics.tick(); vm.setAirReminder(!reminderEnabled) }) {
+                UtilityLabel(
+                    if (reminderEnabled) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsNone,
+                    "提醒", when {
+                        reminderEnabled -> "已开启"
+                        canRemind -> "未开启"
+                        else -> "无排期"
+                    },
+                )
+            }
+            MosaicTile(Modifier.weight(1f).fillMaxHeight(), bottomEnd, colors.surfaceContainer, colors.onSurface,
+                enabled = !movie, onClick = onEpisodes) {
+                UtilityLabel(Icons.AutoMirrored.Outlined.FormatListBulleted, "分集列表",
+                    if (movie) "剧场版" else item.totalEpisodes?.takeIf { it > 0 }?.let { "$it 集" })
+            }
+        }
+        if (panel != null) {
+            Spacer(Modifier.height(4.dp))
+            DetailPanel {
+                when (panel) {
+                    RecordPanel.Score -> {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text("我的评分", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            if (item.score != null) TextButton(onClick = { vm.setScore(null) }) { Text("清除") }
+                        }
+                        StarRating(item.score, vm::setScore)
+                    }
+                    RecordPanel.Progress -> {
+                        ChoiceButtons(WatchStatus.entries.map { it to it.label }, WatchStatus.from(item.watchStatus), vm::setStatus)
+                        if (!movie) {
+                            if (seasons.size > 1) SeasonSelector(seasons, season) { seasonNumber = it }
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (total == null) "已看 $current 集" else "已看 $current / $total 集",
+                                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                                FilledTonalIconButton(enabled = current > 0, onClick = {
+                                    vm.changeSeasonProgress(season.seasonNumber, -1)
+                                }) { Icon(Icons.Outlined.Remove, "减一集") }
+                                FilledTonalIconButton(enabled = total == null || current < total, onClick = {
+                                    vm.changeSeasonProgress(season.seasonNumber, 1)
+                                }) { Icon(Icons.Outlined.Add, "记一集") }
+                            }
+                            if (total != null) EpisodeProgressSlider(current, total, onProgressChange = {
+                                vm.setSeasonProgress(season.seasonNumber, it)
+                            })
+                            item.nextAirDate?.let { Text("下集 $it", style = MaterialTheme.typography.bodySmall) }
+                        }
+                        DateRow("开始观看", item.dateStarted, { pickStart = true }, { vm.setStartedDate(null) })
+                        DateRow("完成观看", item.dateFinished, { pickFinish = true }, { vm.setFinishedDate(null) })
+                    }
+                    RecordPanel.Credits -> CreditRows(credits, onPerson)
+                    null -> Unit
+                }
+            }
+        }
+    }
+    if (pickStart) DatePickerModal(item.dateStarted, { pickStart = false }, vm::setStartedDate)
+    if (pickFinish) DatePickerModal(item.dateFinished, { pickFinish = false }, vm::setFinishedDate)
+}
+
+@Composable
+private fun MosaicTile(
+    modifier: Modifier,
+    shape: Shape,
+    color: Color,
+    foreground: Color,
+    enabled: Boolean = true,
+    selected: Boolean? = null,
+    onClick: (() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val contentBody: @Composable () -> Unit = {
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
+            content = content,
+        )
+    }
+    if (onClick == null) {
+        Surface(modifier = modifier, shape = shape, color = color, contentColor = foreground, content = contentBody)
+    } else {
+        Surface(
+            onClick = onClick, enabled = enabled,
+            modifier = if (selected == null) modifier else modifier.semantics { this.selected = selected },
+            shape = shape, color = color, contentColor = if (enabled) foreground else foreground.copy(alpha = 0.48f),
+            border = if (selected == true) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+            content = contentBody,
+        )
+    }
+}
+
+@Composable
+private fun UtilityLabel(icon: ImageVector, label: String, summary: String?) {
+    Icon(icon, null, Modifier.size(20.dp))
+    Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    if (summary != null) Text(summary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+}
+
+@Composable
+private fun SeasonSelector(seasons: List<SeasonSummary>, current: SeasonSummary, onSelect: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { open = true }) {
+            Text(current.name)
+            Icon(Icons.Outlined.ExpandMore, "切换季")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            seasons.forEach { season ->
+                DropdownMenuItem(text = { Text(season.name) }, onClick = { open = false; onSelect(season.seasonNumber) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreditRows(credits: Credits, onPerson: (String) -> Unit) {
+    if (credits.characters.isEmpty() && credits.staff.isEmpty()) {
+        Text("暂无演职员资料", style = MaterialTheme.typography.bodyMedium)
+    }
+    if (credits.characters.isNotEmpty()) {
+        Text("角色与配音", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(credits.characters) { person ->
+                PersonCard(person.name, person.character.ifBlank { "配音" }, person.profilePath, onClick = { onPerson(person.name) })
+            }
+        }
+    }
+    if (credits.staff.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Text("制作人员", style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            items(credits.staff) { person ->
+                PersonCard(person.name, person.job, person.profilePath, onClick = { onPerson(person.name) })
+            }
+        }
+    }
+}

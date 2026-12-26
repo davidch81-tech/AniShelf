@@ -171,27 +171,7 @@ fun CategoriesScreen(
                                     )
                                 }
                             }
-                            val images = posters[category.id].orEmpty()
-                            if (images.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier
-                                        .width(168.dp)
-                                        .height(68.dp)
-                                        .clip(RoundedCornerShape(10.dp)),
-                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    images.take(4).forEach { path ->
-                                        AsyncImage(
-                                            model = posterUrl(path, 200),
-                                            contentDescription = null,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .fillMaxHeight(),
-                                        )
-                                    }
-                                }
-                            }
+                            CategoryPosterStrip(posters[category.id].orEmpty())
                         }
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
@@ -370,6 +350,25 @@ private fun CategoryOptionRow(
                 Icons.AutoMirrored.Outlined.KeyboardArrowRight,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+
+@Composable
+internal fun CategoryPosterStrip(paths: List<String>) {
+    if (paths.isEmpty()) return
+    Row(
+        modifier = Modifier.width(168.dp).height(68.dp).clip(RoundedCornerShape(10.dp)),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        paths.take(4).forEach { path ->
+            AsyncImage(
+                model = posterUrl(path, 200),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
             )
         }
     }

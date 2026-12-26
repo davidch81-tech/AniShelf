@@ -21,9 +21,13 @@ class CategoryDetailViewModel(app: Application, state: SavedStateHandle) : Andro
         .map { list -> list.firstOrNull { it.id == categoryId } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val entries: StateFlow<List<EntryEntity>> =
-        combine(repository.observeEntries(), repository.observeCategoryRefs()) { all, refs ->
-            val ids = refs.filter { it.categoryId == categoryId }.map { it.entryId }.toSet()
-            all.filter { ids.contains(it.id) }.sortedBy { it.title.lowercase() }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val contents = combine(repository.observeEntries(), repository.observeCategoryRefs()) { all, refs ->
+        val ids = refs.filter { it.categoryId == categoryId }.map { it.entryId }.toSet()
+        val (members, available) = all.sortedBy { it.title.lowercase() }.partition { it.id in ids }
+        CategoryContents(members, available)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    suspend fun addEntries(entryIds: Set<Long>) = repository.addEntriesToCategory(categoryId, entryIds)
 }
+
+data class CategoryContents(val members: List<EntryEntity>, val available: List<EntryEntity>)

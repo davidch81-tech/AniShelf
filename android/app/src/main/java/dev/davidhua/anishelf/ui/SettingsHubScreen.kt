@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.NotificationsNone
 import androidx.compose.material.icons.outlined.Sync
@@ -32,9 +33,10 @@ data class SettingsCategory(
 
 val settingsCategories = listOf(
     SettingsCategory("language", "语言", "简介、集名与海报", Icons.Outlined.Language),
-    SettingsCategory("library", "资料库与追踪", "搁置条目、资料库统计与横屏显示", Icons.Outlined.Tune),
+    SettingsCategory("library", "资料库与追踪", "默认观看状态、筛选与搁置条目", Icons.Outlined.Tune),
+    SettingsCategory("overview", "概况", "动画数量、观看状态与收藏", Icons.Outlined.Insights),
     SettingsCategory("appearance", "外观与交互", "主题、剧照配色、动效与搜索", Icons.Outlined.ColorLens),
-    SettingsCategory("playback", "播放与提醒", "新集通知与提前时间", Icons.Outlined.NotificationsNone),
+    SettingsCategory("playback", "播出与提醒", "新集通知与提前时间", Icons.Outlined.NotificationsNone),
     SettingsCategory("metadata", "元数据与图片", "TMDb、图片缓存与自动刷新", Icons.Outlined.Image),
     SettingsCategory("smart", "智能功能", "AI 服务与模型", Icons.Outlined.AutoAwesome),
     SettingsCategory("sync", "同步与数据", "导入、补全资料与备份", Icons.Outlined.Sync),
@@ -69,8 +71,8 @@ fun SettingsHubScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             val groups = listOf(
-                "偏好设置" to settingsCategories.take(4),
-                "服务与数据" to settingsCategories.subList(4, 7),
+                "偏好设置" to settingsCategories.take(5),
+                "服务与数据" to settingsCategories.subList(5, 8),
                 "" to settingsCategories.takeLast(1),
             )
             groups.forEachIndexed { group, (heading, categories) ->

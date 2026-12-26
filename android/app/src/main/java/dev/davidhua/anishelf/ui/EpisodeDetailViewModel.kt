@@ -10,6 +10,7 @@ import dev.davidhua.anishelf.data.EpisodeCredits
 import dev.davidhua.anishelf.data.EpisodeInfo
 import dev.davidhua.anishelf.data.EpisodeNoteEntity
 import dev.davidhua.anishelf.data.MetadataCodec
+import dev.davidhua.anishelf.data.progressForSeason
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -80,13 +81,13 @@ class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : Androi
     }
 
     fun markWatched(episodeNumber: Int) {
-        viewModelScope.launch { repository.setProgress(entryId, episodeNumber) }
+        viewModelScope.launch { repository.setSeasonProgress(entryId, season, episodeNumber) }
     }
 
     fun markUnwatched(episodeNumber: Int) {
-        viewModelScope.launch { repository.setProgress(entryId, (episodeNumber - 1).coerceAtLeast(0)) }
+        viewModelScope.launch { repository.setSeasonProgress(entryId, season, (episodeNumber - 1).coerceAtLeast(0)) }
     }
 
     fun episodeWatched(entry: EntryEntity?, episodeNumber: Int): Boolean =
-        (entry?.currentEpisode ?: 0) >= episodeNumber
+        (entry?.progressForSeason(season) ?: 0) >= episodeNumber
 }

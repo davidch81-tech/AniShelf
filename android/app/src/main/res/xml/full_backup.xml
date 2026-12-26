@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="database" path="anishelf.db" />
+    <include domain="file" path="notebook-images/" />
+    <include domain="sharedpref" path="anishelf_preferences.xml" />
+</full-backup-content>

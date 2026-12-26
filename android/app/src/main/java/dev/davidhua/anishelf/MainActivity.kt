@@ -31,7 +31,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.Category
-import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
@@ -43,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,7 +74,10 @@ import dev.davidhua.anishelf.ui.ScheduleScreen
 import dev.davidhua.anishelf.ui.SearchHubScreen
 import dev.davidhua.anishelf.ui.SearchHubViewModel
 import dev.davidhua.anishelf.ui.SettingsScreen
+import dev.davidhua.anishelf.ui.FirstRunStep
 import dev.davidhua.anishelf.ui.StatsScreen
+import dev.davidhua.anishelf.ui.LibraryNotebookEntryScreen
+import dev.davidhua.anishelf.ui.LibraryNotebookScreen
 import dev.davidhua.anishelf.ui.theme.AniShelfTheme
 
 class MainActivity : ComponentActivity() {
@@ -124,7 +127,26 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
                 ) {
-                    AppRoot()
+                    var setupStep by rememberSaveable { mutableStateOf(FirstRunStep.Language) }
+                    var needsSetup by remember { mutableStateOf(container.prefs.needsFirstRunSetup) }
+                    if (needsSetup) {
+                        SettingsScreen(
+                            vm = viewModel(key = "first-run"),
+                            onBack = { setupStep = FirstRunStep.entries[setupStep.ordinal - 1] },
+                            firstRunStep = setupStep,
+                            onSetupNext = {
+                                val next = FirstRunStep.entries.getOrNull(setupStep.ordinal + 1)
+                                if (next == null) {
+                                    container.prefs.finishFirstRunSetup()
+                                    needsSetup = false
+                                } else {
+                                    setupStep = next
+                                }
+                            },
+                        )
+                    } else {
+                        AppRoot()
+                    }
                 }
             }
         }
@@ -212,7 +234,8 @@ private fun AppRoot() {
                     onOpenEntry = { id -> nav.navigate("entry/$id") },
                     onOpenSettings = { nav.navigate("settings") },
                     onScroll = { visible -> barVisible = visible },
-                    onOpenStats = { nav.navigate("stats") },
+                    onOpenNotebook = { nav.navigate("library-notebook") },
+                    onOpenUrl = { url -> openExternal(context, url) },
                     onOpenPortraitEntry = { id -> nav.navigate("entry/$id") },
                 )
             }
@@ -263,9 +286,26 @@ private fun AppRoot() {
                 )
             }
 
-            composable("stats") {
-                val vm: LibraryViewModel = viewModel()
-                StatsScreen(vm = vm, onBack = { nav.popBackStack() })
+            composable("library-notebook") {
+                LibraryNotebookScreen(
+                    vm = viewModel(),
+                    onBack = { nav.popBackStack() },
+                    onOpenEntry = { id -> nav.navigate("library-notebook/$id") },
+                    onOpenNote = { id, season, number -> nav.navigate("notebook/$id/$season/$number") },
+                )
+            }
+
+            composable(
+                route = "library-notebook/{entryId}",
+                arguments = listOf(navArgument("entryId") { type = NavType.LongType }),
+            ) { entry ->
+                val entryId = entry.arguments?.getLong("entryId") ?: 0L
+                LibraryNotebookEntryScreen(
+                    vm = viewModel(),
+                    onBack = { nav.popBackStack() },
+                    onOpenNote = { season, number -> nav.navigate("notebook/$entryId/$season/$number") },
+                    onWriteNote = { nav.navigate("notebook/$entryId/1/0") },
+                )
             }
 
             composable("settings") {
@@ -280,12 +320,12 @@ private fun AppRoot() {
                 arguments = listOf(navArgument("section") { type = NavType.StringType }),
             ) { backStackEntry ->
                 val vm: LibraryViewModel = viewModel()
-                SettingsScreen(
-                    vm = vm,
-                    onBack = { nav.popBackStack() },
-                    onOpenStats = { nav.navigate("stats") },
-                    section = backStackEntry.arguments?.getString("section"),
-                )
+                val section = backStackEntry.arguments?.getString("section")
+                if (section == "overview") {
+                    StatsScreen(vm = vm, onBack = { nav.popBackStack() })
+                } else {
+                    SettingsScreen(vm = vm, onBack = { nav.popBackStack() }, section = section)
+                }
             }
 
             composable("entry/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
@@ -302,11 +342,24 @@ private fun AppRoot() {
                         entry.savedStateHandle["reopenEpisodes"] = true
                         nav.navigate("episode/$entryId/$season/$number")
                     },
+                    onOpenNotebook = { season, number -> nav.navigate("notebook/$entryId/$season/$number") },
                     onOpenUrl = { url -> openExternal(context, url) },
                     onOpenCategory = { id -> nav.navigate("category/$id") },
                     reopenEpisodes = reopenEpisodes,
                     onReopenConsumed = { entry.savedStateHandle["reopenEpisodes"] = false },
                 )
+            }
+
+            composable(
+                route = "notebook/{id}/{season}/{number}",
+                arguments = listOf(
+                    navArgument("id") { type = NavType.LongType },
+                    navArgument("season") { type = NavType.IntType },
+                    navArgument("number") { type = NavType.IntType },
+                ),
+            ) {
+                val vm: dev.davidhua.anishelf.ui.NotebookViewModel = viewModel()
+                dev.davidhua.anishelf.ui.NotebookScreen(vm, onBack = { nav.popBackStack() })
             }
 
             composable(
@@ -321,6 +374,10 @@ private fun AppRoot() {
                 EpisodeDetailScreen(
                     vm = vm,
                     onBack = { nav.popBackStack() },
+                    onOpenNotebook = { number ->
+                        val id = vm.entry.value?.id
+                        if (id != null) nav.navigate("notebook/$id/${vm.season}/$number")
+                    },
                 )
             }
         }

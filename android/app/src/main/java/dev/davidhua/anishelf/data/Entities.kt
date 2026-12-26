@@ -65,7 +65,13 @@ data class EntryEntity(
     val logoPath: String? = null,
     val seasonsJson: String? = null,
     val genresJson: String? = null,
+    val productionCompaniesJson: String? = null,
     val airReminder: Boolean = false,
+    val airReminderMuted: Boolean? = null,
+    val airReminderLeadMinutes: Int? = null,
+    val isRewatching: Boolean? = null,
+    val rewatchCount: Int? = null,
+    val tmdbSeasonId: Int? = null,
     val seriesStatus: String? = null,
     // 下一集播出信息（TMDb next_episode_to_air）
     val nextAirDate: String? = null,
@@ -106,6 +112,7 @@ data class SeasonSummary(
     val name: String,
     val episodeCount: Int,
     val posterPath: String? = null,
+    val tmdbSeasonId: Int? = null,
 )
 
 @Serializable
@@ -142,6 +149,15 @@ data class EpisodeNoteEntity(
     val episodeNumber: Int,
     val text: String,
     val updatedAt: Long = 0L,
+)
+
+data class LibraryNote(
+    val entryId: Long,
+    val entryTitle: String,
+    val seasonNumber: Int,
+    val episodeNumber: Int,
+    val text: String,
+    val posterPath: String? = null,
 )
 
 @Entity(tableName = "categories", indices = [Index(value = ["name"], unique = true)])

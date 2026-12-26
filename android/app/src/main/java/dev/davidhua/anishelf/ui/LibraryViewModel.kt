@@ -8,6 +8,10 @@ import dev.davidhua.anishelf.AniShelfApp
 import dev.davidhua.anishelf.data.CategoryEntity
 import dev.davidhua.anishelf.data.EntryCategoryCrossRef
 import dev.davidhua.anishelf.data.EntryEntity
+import dev.davidhua.anishelf.data.LibraryExportFormat
+import dev.davidhua.anishelf.data.LibraryFileExport
+import dev.davidhua.anishelf.data.MallibBackup
+import dev.davidhua.anishelf.data.MallibWriter
 import dev.davidhua.anishelf.data.WatchStatus
 import dev.davidhua.anishelf.reminder.ReminderNotifier
 import dev.davidhua.anishelf.reminder.ReminderScheduler
@@ -83,14 +87,37 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val _query = MutableStateFlow("")
     val query: StateFlow<String> = _query.asStateFlow()
 
-    private val _statusFilters = MutableStateFlow<Set<LibraryFilter>>(emptySet())
+    private fun defaultStatusFilters(value: String): Set<LibraryFilter> =
+        LibraryFilter.entries.firstOrNull { it.name == value && it != LibraryFilter.ALL }?.let(::setOf).orEmpty()
+
+    val defaultNewStatus = MutableStateFlow(prefs.defaultNewStatus)
+    val defaultLibraryFilter = container.defaultLibraryFilter.asStateFlow()
+    val airingTimeLookup = MutableStateFlow(prefs.airingTimeLookup)
+
+    fun setDefaultNewStatus(status: WatchStatus) {
+        prefs.defaultNewStatus = status
+        defaultNewStatus.value = status
+    }
+
+    fun setDefaultLibraryFilter(filter: String) {
+        prefs.defaultLibraryFilter = filter
+        container.defaultLibraryFilter.value = filter
+    }
+
+    private val _statusFilters = MutableStateFlow(defaultStatusFilters(prefs.defaultLibraryFilter))
+    init {
+        viewModelScope.launch {
+            var previous = prefs.defaultLibraryFilter
+            container.defaultLibraryFilter.collect { current ->
+                if (current != previous) _statusFilters.value = defaultStatusFilters(current)
+                previous = current
+            }
+        }
+    }
     val statusFilters: StateFlow<Set<LibraryFilter>> = _statusFilters.asStateFlow()
 
     private val _typeFilters = MutableStateFlow<Set<String>>(emptySet())
     val typeFilters: StateFlow<Set<String>> = _typeFilters.asStateFlow()
-
-    private val _filtersExpanded = MutableStateFlow(false)
-    val filtersExpanded: StateFlow<Boolean> = _filtersExpanded.asStateFlow()
 
     private val _sort = MutableStateFlow(LibrarySort.from(prefs.sort))
     val sort: StateFlow<LibrarySort> = _sort.asStateFlow()
@@ -110,7 +137,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val _viewMode = MutableStateFlow(prefs.viewMode)
     val viewMode: StateFlow<String> = _viewMode.asStateFlow()
 
-    private val _hideDropped = MutableStateFlow(prefs.hideDropped)
+    private val _hideDropped = container.hideDropped
     val hideDropped: StateFlow<Boolean> = _hideDropped.asStateFlow()
 
     val categories: StateFlow<List<CategoryEntity>> = repository.observeCategories()
@@ -156,7 +183,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         val keyword = query.trim()
         list.filter { entry ->
             val inCategory = categoryId == null || refs[entry.id]?.contains(categoryId) == true
-            val notDropped = !hideDropped || entry.watchStatus != WatchStatus.DROPPED.raw
+            val notDropped = !hideDropped || LibraryFilter.DROPPED in statuses || entry.watchStatus != WatchStatus.DROPPED.raw
             val byStatus = statuses.isEmpty() || statuses.any { filter ->
                 when (filter) {
                     LibraryFilter.ALL -> true
@@ -400,6 +427,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleStatusFilter(value: LibraryFilter) {
         val current = _statusFilters.value
         _statusFilters.value = when {
+            value == LibraryFilter.ALL -> emptySet()
             current.contains(value) -> current - value
             else -> current + value
         }
@@ -413,10 +441,6 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun clearFilters() {
         _statusFilters.value = emptySet()
         _typeFilters.value = emptySet()
-    }
-
-    fun toggleFiltersExpanded() {
-        _filtersExpanded.value = !_filtersExpanded.value
     }
 
     fun setReminders(enabled: Boolean) {
@@ -443,8 +467,46 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             runCatching { ReminderScheduler.reschedule(context) }
             _events.emit(
-                if (enabled) "已开启：默认开播前 15 分钟提醒" else "已关闭播出提醒",
+                if (enabled) "已开启播出提醒" else "已关闭播出提醒",
             )
+        }
+    }
+
+    fun setAiringTimeLookup(enabled: Boolean) {
+        prefs.airingTimeLookup = enabled
+        airingTimeLookup.value = enabled
+        if (enabled) refreshReminders()
+    }
+
+    fun setEntryReminderLead(entryId: Long, minutes: Int?) {
+        viewModelScope.launch {
+            repository.setEntryReminderLead(entryId, minutes)
+            ReminderScheduler.reschedule(getApplication())
+        }
+    }
+
+    fun removeReminder(entryId: Long) {
+        viewModelScope.launch {
+            repository.setAirReminder(entryId, false)
+            ReminderScheduler.cancelEntry(getApplication(), entryId)
+        }
+    }
+
+    fun clearReminders() {
+        viewModelScope.launch {
+            val armed = repository.entriesWithAirTimes()
+            repository.clearReminders()
+            armed.forEach { ReminderScheduler.cancelEntry(getApplication(), it.id) }
+        }
+    }
+
+    fun refreshReminders() {
+        viewModelScope.launch {
+            runCatching {
+                if (prefs.remindersEnabled) ReminderScheduler.reschedule(getApplication())
+                else repository.ensureAirTimes()
+            }.onSuccess { _events.emit("已刷新播出时间") }
+                .onFailure { _events.emit("刷新播出时间失败") }
         }
     }
 
@@ -453,6 +515,18 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             runCatching { ReminderNotifier.checkAndNotify(getApplication()) }
                 .onSuccess { _events.emit("已检查今天的播出") }
                 .onFailure { _events.emit(it.message ?: "检查失败") }
+        }
+    }
+
+    fun categoryIdsForEntry(entryId: Long) = repository.observeCategoryIdsForEntry(entryId)
+
+    suspend fun updateEntryCategories(entryId: Long, added: Set<Long>, removed: Set<Long>) =
+        repository.updateEntryCategories(entryId, added, removed)
+
+    fun refreshEntryMetadata(entryId: Long) {
+        viewModelScope.launch {
+            val refreshed = repository.refreshEntryMetadata(entryId)
+            _events.emit(if (refreshed) "资料已更新" else "刷新失败，请检查 TMDb 匹配、API Key 或网络")
         }
     }
 
@@ -578,16 +652,17 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         language.value = tag
     }
 
-    fun saveAiSettings(provider: String, baseUrl: String, key: String, model: String) {
+    fun saveAiSettings(provider: String, baseUrl: String, key: String, model: String, test: Boolean = true) {
+        prefs.aiProvider = provider
+        prefs.aiBaseUrl = baseUrl
+        prefs.aiKey = key
+        prefs.aiModel = model
+        aiProvider.value = provider
+        aiBaseUrl.value = baseUrl.trim()
+        aiKey.value = key.trim()
+        aiModel.value = model.trim()
+        if (!test) return
         viewModelScope.launch {
-            prefs.aiProvider = provider
-            prefs.aiBaseUrl = baseUrl
-            prefs.aiKey = key
-            prefs.aiModel = model
-            aiProvider.value = provider
-            aiBaseUrl.value = baseUrl.trim()
-            aiKey.value = key.trim()
-            aiModel.value = model.trim()
             _busy.value = "测试 AI 连接…"
             val result = runCatching { container.ai.test() }
             _busy.value = null
@@ -600,14 +675,23 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveApiKey(rawKey: String) {
+    fun saveApiKey(rawKey: String, requireValidation: Boolean = false) {
         val key = rawKey.trim()
         viewModelScope.launch {
             _busy.value = "验证 API Key…"
-            prefs.tmdbKey = key
-            apiKey.value = key
-            val ok = if (key.isEmpty()) false else runCatching { container.tmdb.validate() }.getOrDefault(false)
-            _busy.value = null
+            if (!requireValidation) {
+                prefs.tmdbKey = key
+                apiKey.value = key
+            }
+            val ok = try {
+                key.isNotEmpty() && container.tmdb.validate(key)
+            } finally {
+                _busy.value = null
+            }
+            if (requireValidation && ok) {
+                prefs.tmdbKey = key
+                apiKey.value = key
+            }
             _events.emit(
                 when {
                     key.isEmpty() -> "已清除 Key"
@@ -618,27 +702,36 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun importJson(uri: Uri) {
+    fun importLibrary(uri: Uri) {
         viewModelScope.launch {
             _busy.value = "读取导出文件…"
             try {
-                val text = withContext(Dispatchers.IO) {
-                    getApplication<Application>().contentResolver.openInputStream(uri)
-                        ?.bufferedReader()
-                        ?.use { it.readText() }
-                        ?: throw IllegalStateException("无法读取这个文件")
+                val context = getApplication<Application>()
+                val summary = withContext(Dispatchers.IO) {
+                    val source = context.contentResolver.openInputStream(uri)?.buffered()
+                        ?: error("无法读取这个文件")
+                    source.use { input ->
+                        input.mark(4)
+                        val zip = input.read() == 0x50 && input.read() == 0x4b
+                        input.reset()
+                        val onProgress: suspend (String) -> Unit = { _busy.value = it }
+                        if (zip) {
+                            repository.importLibrary(MallibBackup.read(input, context.cacheDir), onProgress)
+                        } else {
+                            val bytes = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(32 * 1024)
+                            while (true) {
+                                val count = input.read(buffer)
+                                if (count < 0) break
+                                require(bytes.size() + count <= 64 * 1024 * 1024) { "JSON 备份文件过大" }
+                                bytes.write(buffer, 0, count)
+                            }
+                            repository.importExport(bytes.toString("UTF-8").removePrefix("\uFEFF"), onProgress)
+                        }
+                    }
                 }
-                val summary = repository.importExport(text) { message -> _busy.value = message }
                 _events.emit("已导入 ${summary.imported} 条")
 
-                if (prefs.tmdbKey.isNotBlank()) {
-                    val matched = repository.syncAll { done, total, _ ->
-                        _busy.value = "匹配资料 $done / $total"
-                    }
-                    _events.emit("资料已更新，新匹配 $matched 条")
-                } else {
-                    _events.emit("还没填 TMDb API Key，先用占位封面")
-                }
                 if (prefs.autoPreloadImages) preloadImages()
             } catch (t: Throwable) {
                 _events.emit(t.message ?: "导入失败")
@@ -670,17 +763,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun exportJson(uri: Uri) {
+    internal fun exportLibrary(uri: Uri, format: LibraryExportFormat) {
         viewModelScope.launch {
             _busy.value = "导出中…"
             try {
-                val text = repository.exportJson()
+                val payload = repository.exportLibrary(includeImages = format in setOf(LibraryExportFormat.JsonFile, LibraryExportFormat.AppleBackup))
                 withContext(Dispatchers.IO) {
-                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { stream ->
-                        stream.write(text.toByteArray())
-                    } ?: throw IllegalStateException("无法写入文件")
+                    val context = getApplication<Application>()
+                    context.contentResolver.openOutputStream(uri, "wt")?.use { stream ->
+                        if (format == LibraryExportFormat.AppleBackup) MallibWriter.write(context, payload, stream)
+                        else LibraryFileExport.write(format, payload, stream)
+                    } ?: error("无法写入文件")
                 }
-                _events.emit("已导出 JSON")
+                _events.emit("已导出 ${format.label}")
             } catch (t: Throwable) {
                 _events.emit(t.message ?: "导出失败")
             } finally {
@@ -695,8 +790,16 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteAll() {
         viewModelScope.launch {
-            repository.deleteAll()
-            _events.emit("已清空资料库")
+            try {
+                val armed = repository.entriesWithAirTimes()
+                repository.deleteAll()
+                armed.forEach { ReminderScheduler.cancelEntry(getApplication(), it.id) }
+                _events.emit("已删除所有已保存动画")
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                _events.emit("无法清空资料库")
+            }
         }
     }
 }

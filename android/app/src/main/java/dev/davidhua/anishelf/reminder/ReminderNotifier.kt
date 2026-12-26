@@ -12,7 +12,8 @@ import androidx.core.content.ContextCompat
 import dev.davidhua.anishelf.AniShelfApp
 import dev.davidhua.anishelf.R
 import dev.davidhua.anishelf.data.Prefs
-import dev.davidhua.anishelf.data.WatchStatus
+import dev.davidhua.anishelf.data.wantsAiringReminder
+import dev.davidhua.anishelf.data.confirmedAlarmPremiere
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -46,25 +47,23 @@ object ReminderNotifier {
         }
         val app = context.applicationContext as? AniShelfApp ?: return
         val entry = app.container.repository.entry(entryId) ?: return
-        val minutes = prefs.reminderLeadMinutes
-        val airAt = entry.nextAirAtMillis
+        val minutes = entry.airReminderLeadMinutes ?: prefs.reminderLeadMinutes
+        val premiere = entry.confirmedAlarmPremiere(LocalDate.now()) ?: return
+        val airAt = premiere.atMillis ?: return
+        if (!entry.wantsAiringReminder()) return
 
         val body = buildString {
             append(entry.title)
-            entry.nextAirSeason?.let { append(" · 第 ").append(it).append(" 季") }
-            entry.nextAirEpisode?.let { append(" · 第 ").append(it).append(" 集") }
-            airAt?.let {
-                append(" · ")
-                append(
-                    Instant.ofEpochMilli(it)
-                        .atZone(ZoneId.systemDefault())
-                        .format(DateTimeFormatter.ofPattern("HH:mm")),
-                )
-                append(" 播出")
-            } ?: run {
-                append(if (minutes > 0) " · $minutes 分钟后播出" else " · 即将播出")
-            }
-            entry.nextAirTitle?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
+            append(" · 第 ").append(premiere.season).append(" 季")
+            append(" · 第 ").append(premiere.number).append(" 集")
+            append(" · ")
+            append(
+                Instant.ofEpochMilli(airAt)
+                    .atZone(ZoneId.systemDefault())
+                    .format(DateTimeFormatter.ofPattern("HH:mm")),
+            )
+            append(" 播出")
+            premiere.title?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }
         }
 
         ensureChannel(context)
@@ -96,7 +95,7 @@ object ReminderNotifier {
         val today = LocalDate.now().toString()
         val due = repository.entriesWithNextAir().filter { entry ->
             entry.nextAirDate == today &&
-                (entry.airReminder || entry.watchStatus == WatchStatus.WATCHING.raw) &&
+                entry.wantsAiringReminder() &&
                 entry.notifiedAirDate != today
         }
         if (due.isEmpty()) return

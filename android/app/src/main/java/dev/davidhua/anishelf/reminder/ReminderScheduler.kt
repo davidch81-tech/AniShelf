@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import dev.davidhua.anishelf.AniShelfApp
-import dev.davidhua.anishelf.data.WatchStatus
+import dev.davidhua.anishelf.data.wantsAiringReminder
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
@@ -44,13 +44,12 @@ object ReminderScheduler {
         ReminderNotifier.ensureChannel(context)
 
         val now = System.currentTimeMillis()
-        val leadMillis = prefs.reminderLeadMinutes * 60_000L
         val entries = runCatching { repository.ensureAirTimes() }.getOrDefault(emptyList())
         entries.forEach { entry ->
             val at = entry.nextAirAtMillis ?: return@forEach
-            val wants = entry.airReminder || entry.watchStatus == WatchStatus.WATCHING.raw
-            if (!wants) return@forEach
-            val triggerAt = at - leadMillis
+            if (!entry.wantsAiringReminder()) return@forEach
+            val lead = entry.airReminderLeadMinutes ?: prefs.reminderLeadMinutes
+            val triggerAt = at - lead * 60_000L
             if (triggerAt > now) {
                 setAlarm(context, entry.id, triggerAt)
             }
@@ -74,7 +73,7 @@ object ReminderScheduler {
         }
     }
 
-    private fun cancelEntry(context: Context, entryId: Long) {
+    internal fun cancelEntry(context: Context, entryId: Long) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
         alarmManager.cancel(entryPendingIntent(context, entryId))
     }

@@ -21,9 +21,21 @@ object MetadataCodec {
 
     fun genres(entry: EntryEntity): List<String> =
         entry.genresJson?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() }
-            ?: emptyList()
+            .orEmpty().map { genre ->
+                when (genre.trim().lowercase()) {
+                    "sci-fi & fantasy", "sci-fi and fantasy", "sci-fi and fanstsy",
+                    "science fiction & fantasy", "scifi and fantasy", "scifi and fanstsy", "科幻与奇幻" -> "奇幻&科幻"
+                    else -> genre
+                }
+            }.distinct()
+
+    fun productionCompanies(entry: EntryEntity): List<String> =
+        entry.productionCompaniesJson?.let { runCatching { json.decodeFromString<List<String>>(it) }.getOrNull() }.orEmpty()
 
     fun seasons(entry: EntryEntity): List<SeasonSummary> =
         entry.seasonsJson?.let { runCatching { json.decodeFromString<List<SeasonSummary>>(it) }.getOrNull() }
             ?: emptyList()
 }
+
+fun EntryEntity.progressForSeason(season: Int): Int = MetadataCodec.seasonProgress(this)[season]
+    ?: if ((seasonNumber ?: 1) == season) currentEpisode ?: 0 else 0

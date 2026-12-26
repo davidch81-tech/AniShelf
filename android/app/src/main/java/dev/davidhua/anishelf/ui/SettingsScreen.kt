@@ -1,7 +1,24 @@
 package dev.davidhua.anishelf.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import android.Manifest
+import android.content.Intent
+import android.provider.Settings
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material.icons.outlined.NotificationsOff
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.saveable.rememberSaveable
+import dev.davidhua.anishelf.data.LibraryExportFormat
+import dev.davidhua.anishelf.data.WatchStatus
+import dev.davidhua.anishelf.data.premiereSchedule
+import dev.davidhua.anishelf.data.wantsAiringReminder
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import android.os.Build
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.shape.CircleShape
@@ -14,12 +31,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -58,6 +77,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -69,15 +89,24 @@ private val languageOptions = listOf(
     "ja-JP" to "日本語",
 )
 
+enum class FirstRunStep(val section: String, val title: String) {
+    Language("language", "语言"),
+    Tmdb("apikey-legacy", "TMDb 密钥"),
+    Ai("smart", "AI 密钥"),
+    Backup("sync", "导入和备份"),
+}
+
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     vm: LibraryViewModel,
     onBack: () -> Unit,
-    onOpenStats: () -> Unit,
     section: String? = null,
+    firstRunStep: FirstRunStep? = null,
+    onSetupNext: () -> Unit = {},
 ) = ExpressivePage {
-    val show = { key: String -> section == null || section == key }
+    val activeSection = firstRunStep?.section ?: section
+    val show = { key: String -> activeSection == null || activeSection == key }
     val apiKey by vm.apiKey.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val entries by vm.entries.collectAsStateWithLifecycle()
@@ -88,6 +117,10 @@ fun SettingsScreen(
     val aiKey by vm.aiKey.collectAsStateWithLifecycle()
     val aiModel by vm.aiModel.collectAsStateWithLifecycle()
     val remindersEnabled by vm.remindersEnabled.collectAsStateWithLifecycle()
+    val defaultNewStatus by vm.defaultNewStatus.collectAsStateWithLifecycle()
+    val defaultLibraryFilter by vm.defaultLibraryFilter.collectAsStateWithLifecycle()
+    val airingTimeLookup by vm.airingTimeLookup.collectAsStateWithLifecycle()
+    var clearReminders by rememberSaveable { mutableStateOf(false) }
     val reminderLeadMinutes by vm.reminderLeadMinutes.collectAsStateWithLifecycle()
     val hideLandscapeStatusBar by vm.hideLandscapeStatusBar.collectAsStateWithLifecycle()
     val coverFlowReflection by vm.coverFlowReflection.collectAsStateWithLifecycle()
@@ -132,33 +165,117 @@ fun SettingsScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
 
-    val pickJson = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri -> if (uri != null) vm.importJson(uri) }
-
-    val exportJson = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json"),
-    ) { uri -> if (uri != null) vm.exportJson(uri) }
+    val pickLibrary = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importLibrary(uri)
+    }
+    var exportFormat by rememberSaveable { mutableStateOf(LibraryExportFormat.JsonFile) }
+    val exportLibrary = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            result.data?.data?.let { vm.exportLibrary(it, exportFormat) }
+        }
+    }
+    val launchExport: (LibraryExportFormat) -> Unit = { format ->
+        exportFormat = format
+        exportLibrary.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+            type = format.mime
+            addCategory(Intent.CATEGORY_OPENABLE)
+            putExtra(Intent.EXTRA_TITLE, "AniShelf-${LocalDate.now()}.${format.extension}")
+        })
+    }
 
     LaunchedEffect(Unit) {
         vm.events.collect { snackbar.showSnackbar(it) }
     }
 
+    val focusManager = LocalFocusManager.current
+    val canGoBack = firstRunStep != FirstRunStep.Language && busy == null
+    val goBack = {
+        focusManager.clearFocus()
+        onBack()
+    }
+    BackHandler(enabled = firstRunStep != null) {
+        if (canGoBack) goBack()
+    }
+    val listState = rememberLazyListState()
+    LaunchedEffect(firstRunStep) {
+        if (firstRunStep != null) listState.scrollToItem(0)
+    }
     val behavior = androidx.compose.material3.TopAppBarDefaults.pinnedScrollBehavior()
     Scaffold(
         modifier = Modifier.nestedScroll(behavior.nestedScrollConnection).imePadding(),
         topBar = {
             TopAppBar(
-                title = { Text(settingsCategories.firstOrNull { it.key == section }?.title ?: "设置") },
+                title = {
+                    if (firstRunStep == null) {
+                        Text(settingsCategories.firstOrNull { it.key == section }?.title ?: "设置")
+                    } else {
+                        Column {
+                            Text(
+                                "AniShelf 初始设置 · ${firstRunStep.ordinal + 1}/${FirstRunStep.entries.size}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Text(firstRunStep.title)
+                        }
+                    }
+                },
                 scrollBehavior = behavior,
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                    if (firstRunStep != FirstRunStep.Language) {
+                        IconButton(onClick = goBack, enabled = canGoBack) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
+                        }
                     }
                 },
             )
         },
         snackbarHost = { SnackbarHost(snackbar) },
+        bottomBar = {
+            if (firstRunStep != null) {
+                val keyReady = apiKey.isNotBlank() && keyDraft.trim() == apiKey
+                Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Row(
+                        Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        when (firstRunStep) {
+                            FirstRunStep.Tmdb -> {
+                                if (!keyReady) {
+                                    TextButton(onClick = {
+                                        keyDraft = apiKey
+                                        focusManager.clearFocus()
+                                        onSetupNext()
+                                    }, enabled = busy == null) { Text("暂时跳过") }
+                                }
+                                Button(onClick = {
+                                    focusManager.clearFocus()
+                                    if (keyReady) onSetupNext() else vm.saveApiKey(keyDraft, requireValidation = true)
+                                }, enabled = busy == null && keyDraft.isNotBlank()) {
+                                    Text(if (keyReady) "下一步" else "验证并保存")
+                                }
+                            }
+                            FirstRunStep.Ai -> {
+                                Button(onClick = {
+                                    focusManager.clearFocus()
+                                    if (aiKeyDraft.isNotBlank()) {
+                                        vm.saveAiSettings(aiProviderDraft, aiBaseDraft, aiKeyDraft, aiModelDraft, test = false)
+                                    }
+                                    onSetupNext()
+                                }, enabled = busy == null) {
+                                    Text(if (aiKeyDraft.isBlank()) "暂时跳过" else "保存并继续")
+                                }
+                            }
+                            FirstRunStep.Language, FirstRunStep.Backup -> {
+                                Button(onClick = onSetupNext, enabled = busy == null) {
+                                    Text(if (firstRunStep == FirstRunStep.Backup) "开始使用 AniShelf" else "下一步")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
     ) { padding ->
         Column(
             modifier = Modifier
@@ -175,21 +292,32 @@ fun SettingsScreen(
             }
 
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 if (show("apikey-legacy")) {
                     item {
                         SettingsCard("TMDb API Key") {
+                            if (firstRunStep != null) {
+                                Hint("使用 TMDb 查找动画并获取海报、简介和分集信息。已有备份时，可以先跳过并导入。")
+                            }
                             OutlinedTextField(
                                 value = keyDraft, onValueChange = { keyDraft = it },
+                                enabled = busy == null,
                                 modifier = Modifier.fillMaxWidth(), singleLine = true,
                                 visualTransformation = PasswordVisualTransformation(),
                                 label = { Text("API Key") }, placeholder = { Text("粘贴 v3 API Key") },
                             )
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { haptics.select(); vm.saveApiKey(keyDraft) }) { Text("保存并验证") }
-                                TextButton(onClick = { uriHandler.openUri("https://www.themoviedb.org/settings/api") }) { Text("去申请") }
+                                if (firstRunStep == null) {
+                                    Button(onClick = { haptics.select(); vm.saveApiKey(keyDraft) }) { Text("保存并验证") }
+                                }
+                                TextButton(onClick = { uriHandler.openUri("https://www.themoviedb.org/settings/api") }) { Text("去 TMDb 申请密钥") }
+                            }
+                            if (firstRunStep != null) {
+                                if (apiKey.isNotBlank() && keyDraft.trim() == apiKey) Hint("TMDb 密钥已验证")
+                                SettingSwitchRow("使用 TMDb 代理", "直连不稳定时可开启", useTmdbProxy, vm::setUseTmdbProxy)
                             }
                         }
                     }
@@ -266,34 +394,97 @@ fun SettingsScreen(
                         }
                     }
                 }
-                if (show("library") || show("appearance")) {
+                if (show("library")) {
                     item {
-                        SettingsCard("显示") {
-                            SettingSwitchRow("隐藏搁置条目", "在「全部」中隐藏已搁置的动画", hideDropped, vm::setHideDropped)
-                            FilledTonalButton(onClick = onOpenStats) { Text("查看资料库统计") }
+                        SettingsCard("默认设置") {
+                            SettingMenu("新条目默认状态", defaultNewStatus.label, WatchStatus.entries.map { it to it.label }, onSelect = vm::setDefaultNewStatus)
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingMenu(
+                                "默认筛选",
+                                LibraryFilter.entries.firstOrNull { it.name == defaultLibraryFilter }?.label ?: "全部",
+                                LibraryFilter.entries.map { it.name to it.label },
+                                onSelect = vm::setDefaultLibraryFilter,
+                            )
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingSwitchRow(
+                                "隐藏中断条目", "选择「搁置」筛选时仍可查看。", hideDropped, vm::setHideDropped,
+                            )
+                        }
+                    }
+                }
+                if (show("appearance")) {
+                    item {
+                        SettingsCard("横屏显示") {
                             SettingSwitchRow("横屏隐藏状态栏", "横屏浏览 CoverFlow 时全屏显示", hideLandscapeStatusBar, vm::setHideLandscapeStatusBar)
                         }
                     }
                 }
                 if (show("playback")) {
                     item {
+                        SettingsCard("播出") {
+                            SettingSwitchRow("播出时间", "查询符合条件的作品的具体播出时刻。", airingTimeLookup, vm::setAiringTimeLookup)
+                        }
+                    }
+                    item {
                         SettingsCard("播出提醒") {
-                            SettingSwitchRow("新集提醒", "按 TVmaze 时间提醒。只有日期时，每天 09:00 检查。", remindersEnabled) { enabled ->
+                            SettingSwitchRow("新集提醒", "接收即将播出的剧集通知。", remindersEnabled) { enabled ->
                                 if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    runCatching { notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                                    notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
                                 }
                                 vm.setReminders(enabled)
                             }
-                            Text("提前多久提醒")
-                            val times = listOf(0 to "开播时", 15 to "15 分钟", 30 to "30 分钟", 60 to "1 小时")
-                            ChoiceButtons(times, reminderLeadMinutes, vm::setReminderLeadMinutes)
-                            TextButton(onClick = {
-                                leadDraft = reminderLeadMinutes.toString()
-                                showLeadDialog = true
-                            }) {
-                                Text(if (times.any { it.first == reminderLeadMinutes }) "自定义提前时间" else "自定义 · 提前 $reminderLeadMinutes 分钟")
+                            SettingMenu(
+                                "默认提醒时间",
+                                leadLabel(reminderLeadMinutes),
+                                reminderLeadOptions.map { it to leadLabel(it) } + listOf(-1 to "自定义"),
+                            ) { minutes ->
+                                if (minutes < 0) {
+                                    leadDraft = reminderLeadMinutes.toString()
+                                    showLeadDialog = true
+                                } else vm.setReminderLeadMinutes(minutes)
                             }
-                            FilledTonalButton(onClick = vm::checkAiringNow) { Text("立即检查今天的播出") }
+                        }
+                    }
+                    item {
+                        val today = LocalDate.now()
+                        val tracked = remember(entries, today) {
+                            entries.asSequence().filter { it.wantsAiringReminder() && it.animeType != "movie" }
+                                .map { entry ->
+                                    val next = entry.premiereSchedule(today).filter { it.date >= today }
+                                        .filter { it.atMillis == null || it.atMillis > System.currentTimeMillis() }
+                                        .minByOrNull { it.date }
+                                    entry to next
+                                }.filter { (entry, next) -> entry.airReminder || next != null }
+                                .sortedWith(compareBy({ it.second?.date ?: LocalDate.MAX }, { it.first.title }))
+                                .toList()
+                        }
+                        SettingsCard("提醒") {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                TextButton(onClick = vm::refreshReminders) { Text("刷新") }
+                                TextButton(onClick = { clearReminders = true }, enabled = tracked.isNotEmpty()) { Text("全部移除") }
+                            }
+                            if (tracked.isEmpty()) Hint("暂无已追踪的播出提醒。")
+                            tracked.forEachIndexed { index, (entry, next) ->
+                                if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(entry.title, style = MaterialTheme.typography.bodyLarge)
+                                        val date = next?.date
+                                        val time = next?.atMillis?.let {
+                                            Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())
+                                                .format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+                                        }
+                                        Hint(time ?: date?.format(DateTimeFormatter.ofPattern("M月d日")) ?: "暂无排期")
+                                    }
+                                    MenuValue(
+                                        entry.airReminderLeadMinutes?.let(::leadLabel) ?: "默认",
+                                        listOf(null to "使用默认设置") + reminderLeadOptions.map { it to leadLabel(it) },
+                                    ) { vm.setEntryReminderLead(entry.id, it) }
+                                    IconButton(onClick = { vm.removeReminder(entry.id) }) {
+                                        Icon(Icons.Outlined.NotificationsOff, "移除 ${entry.title} 的提醒")
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -307,11 +498,11 @@ fun SettingsScreen(
                     item {
                         SettingsCard("图片") {
                             SettingSwitchRow("自动预加载图片", "添加条目或导入备份时加载", autoPreloadImages, vm::setAutoPreloadImages)
-                            SettingAction("只缓存海报与剧照", "预加载图片", vm::preloadImages)
+                            SettingAction("只缓存海报与剧照", "预加载图片", onClick = vm::preloadImages)
                             SettingAction(cacheInfo ?: "图片缓存", "查看大小") {
                                 scope.launch { cacheInfo = "已占用约 ${vm.imageCacheSizeMb()} MB" }
                             }
-                            SettingAction("全部条目的元数据", "刷新信息", vm::refreshMetadata)
+                            SettingAction("全部条目的元数据", "刷新信息", onClick = vm::refreshMetadata)
                         }
                     }
                     item {
@@ -329,6 +520,7 @@ fun SettingsScreen(
                 if (show("smart")) {
                     item {
                         SettingsCard("AI 服务") {
+                            if (firstRunStep != null) Hint("为 AI 分类配置服务，也可以稍后在设置中添加。")
                             Hint("支持 OpenAI 兼容接口和 Gemini。HTTP 会明文传输密钥，公网请使用 HTTPS。")
                             ChoiceButtons(listOf("openai" to "OpenAI 兼容", "gemini" to "Google Gemini"), aiProviderDraft) {
                                 aiProviderDraft = it
@@ -352,32 +544,60 @@ fun SettingsScreen(
                                 label = { Text("模型") },
                                 placeholder = { Text(if (gemini) "gemini-2.5-flash" else "gpt-4o-mini") },
                             )
-                            Button(onClick = { vm.saveAiSettings(aiProviderDraft, aiBaseDraft, aiKeyDraft, aiModelDraft) }) { Text("保存并测试") }
-                            Hint(if (hasAicore) "已检测到 AICore，端侧 Gemini 还需机型支持 ML Kit GenAI。"
-                                else "未检测到 AICore，无法使用 Gemini Nano。云端服务不受影响。")
+                            Button(
+                                onClick = { vm.saveAiSettings(aiProviderDraft, aiBaseDraft, aiKeyDraft, aiModelDraft) },
+                                enabled = firstRunStep == null || (busy == null && aiKeyDraft.isNotBlank()),
+                            ) { Text("保存并测试") }
+                            if (firstRunStep == null) {
+                                Hint(if (hasAicore) "已检测到 AICore，端侧 Gemini 还需机型支持 ML Kit GenAI。"
+                                    else "未检测到 AICore，无法使用 Gemini Nano。云端服务不受影响。")
+                            }
                         }
                     }
                 }
                 if (show("sync")) {
                     item {
-                        SettingsCard("从 iPhone 导入") {
-                            Hint("在 iPhone 的 AniShelf 设置中打开「数据管理」，导出 JSON 并传到本机。")
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Button(onClick = { haptics.tick(); pickJson.launch(arrayOf("*/*")) }) { Text("选择 JSON") }
-                                FilledTonalButton(onClick = vm::refreshMetadata) { Text("补全资料") }
+                        SettingsCard("Android 系统备份") {
+                            Hint("由系统备份资料库、笔记和设置，可在重装或换机时恢复。Google 账号、备份时间和恢复均由 Android 管理。")
+                            SettingAction("系统备份与换机", "打开设置") {
+                                val opened = listOf(
+                                    "com.android.settings.BACKUP_SETTINGS",
+                                    Settings.ACTION_PRIVACY_SETTINGS,
+                                    Settings.ACTION_SETTINGS,
+                                ).any { action ->
+                                    runCatching { context.startActivity(Intent(action).setPackage("com.android.settings")) }.isSuccess
+                                }
+                                if (!opened) scope.launch { snackbar.showSnackbar("请在系统设置中搜索「备份」") }
                             }
-                            Hint("资料库共 ${entries.size} 条，重复导入会更新已有条目。")
                         }
                     }
                     item {
-                        SettingsCard("备份") {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilledTonalButton(onClick = { exportJson.launch("anishelf-backup.json") }) { Text("导出 JSON") }
-                                TextButton(onClick = { showClearConfirm = true }) {
-                                    Text("清空资料库", color = MaterialTheme.colorScheme.error)
+                        SettingsCard("备份与恢复") {
+                            SettingAction("导入 Apple 的 .mallib 或 AniShelf JSON", "选择文件", enabled = busy == null) {
+                                haptics.tick()
+                                pickLibrary.launch(arrayOf("*/*"))
+                            }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            SettingMenu(
+                                "将资料库保存为文件",
+                                "导出为",
+                                LibraryExportFormat.entries.map { it to "${it.label} (.${it.extension})" },
+                                enabled = busy == null,
+                                onSelect = launchExport,
+                            )
+                            Hint("共 ${entries.size} 部。备份可保留安卓笔记插图，文件导出不含 API 密钥。")
+                            if (firstRunStep == null) {
+                                SettingAction("更新已导入条目的元数据", "补全资料", onClick = vm::refreshMetadata)
+                            }
+                        }
+                    }
+                    if (firstRunStep == null) {
+                        item {
+                            SettingsCard("删除资料库内容") {
+                                TextButton(onClick = { showClearConfirm = true }, enabled = busy == null && entries.isNotEmpty()) {
+                                    Text("删除所有已保存动画", color = MaterialTheme.colorScheme.error)
                                 }
                             }
-                            Hint("JSON 可导回 iOS 版，不含 TMDb 密钥。")
                         }
                     }
                 }
@@ -446,18 +666,29 @@ fun SettingsScreen(
         )
     }
 
+    if (clearReminders) {
+        AlertDialog(
+            onDismissRequest = { clearReminders = false },
+            title = { Text("移除全部播出提醒？") },
+            confirmButton = {
+                TextButton(onClick = { clearReminders = false; vm.clearReminders() }) { Text("全部移除") }
+            },
+            dismissButton = { TextButton(onClick = { clearReminders = false }) { Text("取消") } },
+        )
+    }
+
     if (showClearConfirm) {
         AlertDialog(
             onDismissRequest = { showClearConfirm = false },
-            title = { Text("清空整个资料库？") },
-            text = { Text("会删除本机所有条目和笔记，无法恢复。建议先导出 JSON 备份。") },
+            title = { Text("删除所有已保存动画？") },
+            text = { Text("将删除本机 ${entries.size} 部动画及其进度、笔记和提醒。分类文件夹会保留为空。此操作需要从备份才能恢复。") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showClearConfirm = false
                         vm.deleteAll()
                     },
-                ) { Text("清空", color = MaterialTheme.colorScheme.error) }
+                ) { Text("删除全部", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
                 TextButton(onClick = { showClearConfirm = false }) { Text("取消") }
@@ -483,9 +714,49 @@ private fun Hint(text: String) {
 }
 
 @Composable
-private fun SettingAction(label: String, action: String, onClick: () -> Unit) {
+private fun SettingAction(label: String, action: String, enabled: Boolean = true, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
-        FilledTonalButton(onClick = onClick) { Text(action) }
+        FilledTonalButton(onClick = onClick, enabled = enabled) { Text(action) }
+    }
+}
+
+
+private val reminderLeadOptions = listOf(0, 5, 15, 30, 60, 120)
+
+private fun leadLabel(minutes: Int) = if (minutes == 0) "开播时" else "提前 ${minutes} 分钟"
+
+@Composable
+private fun <T> SettingMenu(
+    label: String,
+    value: String,
+    options: List<Pair<T, String>>,
+    enabled: Boolean = true,
+    onSelect: (T) -> Unit,
+) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
+        MenuValue(value, options, enabled = enabled, onSelect = onSelect)
+    }
+}
+
+@Composable
+private fun <T> MenuValue(
+    value: String,
+    options: List<Pair<T, String>>,
+    enabled: Boolean = true,
+    onSelect: (T) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        TextButton(onClick = { expanded = true }, enabled = enabled) {
+            Text(value)
+            Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null)
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            options.forEach { (key, label) ->
+                DropdownMenuItem(text = { Text(label) }, onClick = { expanded = false; onSelect(key) })
+            }
+        }
     }
 }

@@ -16,6 +16,9 @@ data class AniShelfExport(
     val exportedAt: String? = null,
     val entryCount: Int? = null,
     val entries: List<ExportEntry> = emptyList(),
+    val scoreScale: Int? = null,
+    val categories: List<ExportCategory> = emptyList(),
+    val androidNotebookImages: Map<String, String> = emptyMap(),
 )
 
 @Serializable
@@ -37,6 +40,18 @@ data class ExportEntry(
     val favorite: Boolean = false,
     val notes: String = "",
     val episodeNotes: List<ExportEpisodeNote> = emptyList(),
+    val androidCurrentEpisode: Int? = null,
+    val androidSeasonProgress: Map<Int, Int>? = null,
+    val bookmarkedEpisodes: List<ExportAnchor> = emptyList(),
+    val categoryNames: List<String> = emptyList(),
+    val tmdbId: Int? = null,
+    val tmdbSeasonId: Int? = null,
+    val posterPath: String? = null,
+    val backdropPath: String? = null,
+    val totalEpisodes: Int? = null,
+    val androidAirReminder: Boolean? = null,
+    val androidAirReminderMuted: Boolean? = null,
+    val androidAirReminderLeadMinutes: Int? = null,
     val usingCustomPoster: Boolean = false,
     val isRewatching: Boolean = false,
     val rewatchCount: Int = 0,
@@ -55,3 +70,7 @@ data class ExportAnchor(
     val seasonNumber: Int = 0,
     val episodeNumber: Int = 0,
 )
+
+
+@Serializable
+data class ExportCategory(val name: String, val rule: String = "", val colorIndex: Int = 0)

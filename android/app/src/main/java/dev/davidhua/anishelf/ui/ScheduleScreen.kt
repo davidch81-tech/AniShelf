@@ -65,7 +65,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import dev.davidhua.anishelf.data.EpisodeInfo
 import dev.davidhua.anishelf.data.MetadataCodec
 import coil.compose.AsyncImage
-import dev.davidhua.anishelf.data.AiringCodec
+import dev.davidhua.anishelf.data.premiereSchedule
 import dev.davidhua.anishelf.data.EntryEntity
 import java.time.DayOfWeek
 import java.time.Instant
@@ -76,11 +76,6 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
 private val weekLabels = listOf("日", "一", "二", "三", "四", "五", "六")
-
-private fun EntryEntity.airDateTime(): LocalDateTime? =
-    nextAirAtMillis?.let {
-        Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDateTime()
-    }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,7 +106,11 @@ fun ScheduleScreen(
         stripState.scrollToItem((todayIndex - 3).coerceAtLeast(0))
     }
 
-    val slots = remember(entries) { entries.flatMap { it.scheduleSlots() } }
+    val slots = remember(entries, today) {
+        entries.flatMap { it.scheduleSlots(today) }
+            .filter { it.localDate() in days.first()..days.last() }
+            .sortedWith(compareBy<ScheduleSlot> { it.localDate() }.thenBy { it.atMillis ?: Long.MAX_VALUE })
+    }
     val groups = remember(slots, selectedDay) {
         slots
             .map { slot -> slot to slot.localDate() }
@@ -430,7 +429,7 @@ private fun ScheduleRow(
 ) {
     val entry = slot.entry
     val dateTime = slot.localDateTime()
-    val aired = slot.atMillis < System.currentTimeMillis()
+    val aired = slot.hasAired()
     Surface(
         onClick = onClick,
         shape = shape,
@@ -471,7 +470,7 @@ private fun ScheduleRow(
                 Text(
                     text = buildString {
                         append("第 ${slot.number} 集 · ")
-                        append(if (aired) "已播出" else episodeRelative(slot.atMillis))
+                        append(if (aired) "已播出" else slot.atMillis?.let(::episodeRelative) ?: "时间待定")
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -479,7 +478,7 @@ private fun ScheduleRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (!aired) {
+            if (!aired && slot.atMillis != null) {
                 Icon(
                     Icons.Outlined.NotificationsActive,
                     contentDescription = "会提前提醒",
@@ -500,8 +499,7 @@ private fun relativeDayLabel(day: LocalDate, today: LocalDate): String {
     }
 }
 
-private fun episodeRelative(atMillis: Long?): String {
-    if (atMillis == null) return ""
+private fun episodeRelative(atMillis: Long): String {
     val now = System.currentTimeMillis()
     val minutes = ((atMillis - now) / 60_000).toInt()
     return when {
@@ -517,48 +515,26 @@ private data class ScheduleSlot(
     val season: Int,
     val number: Int,
     val title: String?,
-    val atMillis: Long,
+    val date: LocalDate,
+    val atMillis: Long?,
 ) {
-    fun localDateTime(): LocalDateTime =
-        Instant.ofEpochMilli(atMillis).atZone(ZoneId.systemDefault()).toLocalDateTime()
+    fun localDateTime(): LocalDateTime? =
+        atMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDateTime() }
 
-    fun localDate(): LocalDate = localDateTime().toLocalDate()
+    fun localDate(): LocalDate = localDateTime()?.toLocalDate() ?: date
+
+    fun hasAired(): Boolean = atMillis?.let { it < System.currentTimeMillis() } ?: (date < LocalDate.now())
 }
 
-/** 优先使用 TVmaze 排期里的整段未来剧集；老数据退回到“下一集”。 */
-private fun EntryEntity.scheduleSlots(): List<ScheduleSlot> {
-    val upcoming = AiringCodec.decode(upcomingAirJson)
-    if (upcoming.isNotEmpty()) {
-        return upcoming.map { ep ->
-            ScheduleSlot(
-                entry = this,
-                season = ep.season ?: nextAirSeason ?: 1,
-                number = ep.number ?: nextAirEpisode ?: 1,
-                title = ep.name,
-                atMillis = ep.startsAtMillis,
-            )
-        }
+private fun EntryEntity.scheduleSlots(today: LocalDate): List<ScheduleSlot> =
+    premiereSchedule(today).map { premiere ->
+        ScheduleSlot(this, premiere.season, premiere.number, premiere.title, premiere.date, premiere.atMillis)
     }
-    val at = nextAirAtMillis ?: return emptyList()
-    return listOf(
-        ScheduleSlot(
-            entry = this,
-            season = nextAirSeason ?: 1,
-            number = nextAirEpisode ?: 1,
-            title = nextAirTitle,
-            atMillis = at,
-        ),
-    )
-}
 
-private data class SelectedEpisode(
-    val entry: EntryEntity,
-    val season: Int,
-    val number: Int,
-    val title: String?,
-    val atMillis: Long,
-    val info: EpisodeInfo?,
-) {
+private data class SelectedEpisode(val slot: ScheduleSlot, val info: EpisodeInfo?) {
+    val entry get() = slot.entry
+    val season get() = slot.season
+    val number get() = slot.number
     fun key() = ScheduleViewModel.EpisodeKey(entry.id, season, number)
 }
 
@@ -570,10 +546,10 @@ private fun ScheduleSlot.toSelectedEpisode(): SelectedEpisode {
         number = number,
         seasonNumber = season,
         title = title ?: "第 $number 集",
-        airDate = null,
+        airDate = date.toString(),
         overview = null,
     )
-    return SelectedEpisode(entry, season, number, title, atMillis, info)
+    return SelectedEpisode(this, info)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -593,7 +569,7 @@ private fun EpisodeScheduleDetail(
     val entry = selected.entry
     val cached = selected.info
     val info = detail ?: cached
-    val aired = selected.atMillis < System.currentTimeMillis()
+    val aired = selected.slot.hasAired()
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -636,13 +612,10 @@ private fun EpisodeScheduleDetail(
         }
         Text(
             text = buildList {
-                add(
-                    Instant.ofEpochMilli(selected.atMillis)
-                        .atZone(ZoneId.systemDefault())
-                        .toLocalDateTime()
-                        .format(DateTimeFormatter.ofPattern("M月d日 HH:mm")),
-                )
-                add(if (aired) "已播出" else episodeRelative(selected.atMillis))
+                val dateTime = selected.slot.localDateTime()
+                add(dateTime?.format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+                    ?: selected.slot.date.format(DateTimeFormatter.ofPattern("M月d日")))
+                add(if (aired) "已播出" else selected.slot.atMillis?.let(::episodeRelative) ?: "时间待定")
             }.joinToString(" · "),
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,

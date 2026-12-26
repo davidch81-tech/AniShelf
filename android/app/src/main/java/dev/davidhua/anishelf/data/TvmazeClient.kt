@@ -26,6 +26,7 @@ data class AiringEpisode(
     val season: Int?,
     val number: Int?,
     val name: String?,
+    val airDate: String? = null,
 )
 
 /**
@@ -62,28 +63,10 @@ class TvmazeClient {
                     season = o.int("season"),
                     number = o.int("number"),
                     name = o.string("name"),
+                    airDate = o.string("airdate"),
                 )
             }.sortedBy { it.startsAtMillis }
         }.getOrDefault(emptyList())
-    }
-
-    suspend fun nextEpisodeByImdb(imdbId: String?): AiringEpisode? = withContext(Dispatchers.IO) {
-        val imdb = imdbId?.trim().orEmpty()
-        if (!imdb.startsWith("tt")) return@withContext null
-        runCatching {
-            val showId = showIdByImdb(imdb) ?: return@withContext null
-            val show = get("https://api.tvmaze.com/shows/$showId", mapOf("embed[]" to "nextepisode"))
-            val next = show["_embedded"]?.jsonObject?.get("nextepisode")?.jsonObject
-                ?: return@withContext null
-            val stamp = next.string("airstamp") ?: return@withContext null
-            val millis = OffsetDateTime.parse(stamp).toInstant().toEpochMilli()
-            AiringEpisode(
-                startsAtMillis = millis,
-                season = next.int("season"),
-                number = next.int("number"),
-                name = next.string("name"),
-            )
-        }.getOrNull()
     }
 
     private fun showIdByImdb(imdbId: String): Int? {

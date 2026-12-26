@@ -27,11 +27,18 @@ class AppContainer(context: Context) {
         posterLanguageProvider = { prefs.posterLanguage },
         searchLanguageProvider = { prefs.searchLanguage },
     )
-    val repository = LibraryRepository(db, tmdb, TvmazeClient()) { prefs.metadataRefreshDays }
+    val notebookImages = dev.davidhua.anishelf.data.NotebookImages(context)
+    val repository = LibraryRepository(
+        db, tmdb, TvmazeClient(), notebookImages,
+        metadataTtlDaysProvider = { prefs.metadataRefreshDays },
+        airingTimeLookup = { prefs.airingTimeLookup },
+    )
     val ai = AiClient(prefs)
     val hideLandscapeStatusBar = kotlinx.coroutines.flow.MutableStateFlow(prefs.hideLandscapeStatusBar)
 
     // 需要「改完立刻生效」的设置，统一放在这里
+    val defaultLibraryFilter = kotlinx.coroutines.flow.MutableStateFlow(prefs.defaultLibraryFilter)
+    val hideDropped = kotlinx.coroutines.flow.MutableStateFlow(prefs.hideDropped)
     val coverFlowReflection = kotlinx.coroutines.flow.MutableStateFlow(prefs.showCoverFlowReflection)
     val reflectionFraction = kotlinx.coroutines.flow.MutableStateFlow(prefs.reflectionFraction)
     val focusOverviewLines = kotlinx.coroutines.flow.MutableStateFlow(prefs.focusOverviewLines)

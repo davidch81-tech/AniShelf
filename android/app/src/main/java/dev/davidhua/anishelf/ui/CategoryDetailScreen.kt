@@ -15,10 +15,12 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -26,13 +28,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.davidhua.anishelf.data.EntryEntity
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -42,10 +46,19 @@ fun CategoryDetailScreen(
     onOpenEntry: (Long) -> Unit,
 ) {
     val category by vm.category.collectAsStateWithLifecycle()
-    val entries by vm.entries.collectAsStateWithLifecycle()
+    val contents by vm.contents.collectAsStateWithLifecycle()
+    val entries = contents?.members.orEmpty()
+    var showAdd by rememberSaveable { mutableStateOf(false) }
     val haptics = rememberHaptics()
 
     Scaffold(
+        floatingActionButton = {
+            if (category != null) {
+                FloatingActionButton(onClick = { showAdd = true }) {
+                    Icon(Icons.Outlined.Add, "添加作品")
+                }
+            }
+        },
         topBar = {
             TopAppBar(
                 title = { Text(category?.name ?: "分类") },
@@ -57,7 +70,7 @@ fun CategoryDetailScreen(
             )
         },
     ) { padding ->
-        if (entries.isEmpty()) {
+        if (contents != null && entries.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -65,7 +78,7 @@ fun CategoryDetailScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "这个分类下还没有动画。\n去详情页给它打上分类吧。",
+                    text = "这个分类下还没有动画。\n点右下角的加号添加作品。",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -76,7 +89,7 @@ fun CategoryDetailScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
-                contentPadding = PaddingValues(16.dp),
+                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
@@ -112,5 +125,8 @@ fun CategoryDetailScreen(
                 }
             }
         }
+    }
+    if (showAdd && category != null) {
+        AddCategoryEntriesSheet(contents?.available, { showAdd = false }, vm::addEntries)
     }
 }

@@ -38,11 +38,15 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import dev.davidhua.anishelf.ui.theme.ImmersiveMode
 import androidx.compose.foundation.background
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.runtime.derivedStateOf
 import kotlinx.coroutines.flow.distinctUntilChanged
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,13 +70,11 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.Insights
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -108,10 +110,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.layout.boundsInWindow
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -128,13 +126,14 @@ fun LibraryScreen(
     onOpenSettings: () -> Unit,
     onScroll: (Boolean) -> Unit = {},
     onOpenPortraitEntry: (Long) -> Unit = onOpenEntry,
-    onOpenStats: () -> Unit = {},
+    onOpenNotebook: () -> Unit,
+    onOpenUrl: (String) -> Unit,
 ) {
     val entries by vm.visibleEntries.collectAsStateWithLifecycle()
+    var actionEntryId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
     val query by vm.query.collectAsStateWithLifecycle()
     val statusFilters by vm.statusFilters.collectAsStateWithLifecycle()
     val typeFilters by vm.typeFilters.collectAsStateWithLifecycle()
-    val filtersExpanded by vm.filtersExpanded.collectAsStateWithLifecycle()
     val sort by vm.sort.collectAsStateWithLifecycle()
     val viewMode by vm.viewMode.collectAsStateWithLifecycle()
     val coverFlowReflection by vm.coverFlowReflection.collectAsStateWithLifecycle()
@@ -142,7 +141,6 @@ fun LibraryScreen(
     val focusOverviewLines by vm.focusOverviewLines.collectAsStateWithLifecycle()
     val focusShowRating by vm.focusShowRating.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
-    val stats by vm.stats.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
     val selectedCategory by vm.selectedCategory.collectAsStateWithLifecycle()
     val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
@@ -218,7 +216,6 @@ fun LibraryScreen(
                     hasQuery = query.isNotBlank(),
                     hasFilter = statusFilters.isNotEmpty() || typeFilters.isNotEmpty(),
                     onOpenSettings = onOpenSettings,
-                    onOpenStats = onOpenStats,
                 )
             } else if (viewMode == "list") {
                 LazyColumn(
@@ -227,13 +224,18 @@ fun LibraryScreen(
                     contentPadding = PaddingValues(bottom = 120.dp),
                 ) {
                     items(entries, key = { it.id }) { entry ->
-                        ListRow(entry = entry, onClick = { onOpenEntry(entry.id) })
+                        ListRow(
+                            entry = entry,
+                            onClick = { onOpenEntry(entry.id) },
+                            onLongClick = { actionEntryId = entry.id },
+                        )
                     }
                 }
             } else if (viewMode == "cover") {
                 dev.davidhua.anishelf.ui.coverflow.CoverFlow(
                     entries = entries,
                     onOpenEntry = onOpenEntry,
+                    onLongPressEntry = { actionEntryId = it },
                     initialPosition = vm.coverFlowPosition,
                     onPositionChange = { vm.coverFlowPosition = it },
                 )
@@ -247,7 +249,11 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     items(entries, key = { it.id }) { entry ->
-                        PosterCard(entry = entry, onClick = { onOpenEntry(entry.id) })
+                        PosterCard(
+                            entry = entry,
+                            onClick = { onOpenEntry(entry.id) },
+                            onLongClick = { actionEntryId = entry.id },
+                        )
                     }
                 }
             }
@@ -255,7 +261,6 @@ fun LibraryScreen(
 
         if (!fullScreenCover) {
             GlassHeader(
-                total = stats.total,
                 count = entries.size,
                 transparent = immersiveDark,
                 statusFilters = statusFilters,
@@ -266,7 +271,7 @@ fun LibraryScreen(
                 onClear = vm::clearFilters,
                 onSort = vm::onSortChange,
                 onOpenSettings = onOpenSettings,
-                onOpenStats = onOpenStats,
+                onOpenNotebook = onOpenNotebook,
             )
             if (!ImmersiveMode.hideChrome) ViewModeButton(
                 current = viewMode,
@@ -283,6 +288,13 @@ fun LibraryScreen(
             hostState = snackbar,
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding(),
         )
+        LibraryEntryActions(
+            entry = entries.firstOrNull { it.id == actionEntryId },
+            onDismiss = { actionEntryId = null },
+            vm = vm,
+            snackbar = snackbar,
+            onOpenUrl = onOpenUrl,
+        )
     }
 }
 
@@ -290,7 +302,6 @@ fun LibraryScreen(
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun GlassHeader(
-    total: Int,
     count: Int,
     transparent: Boolean = false,
     statusFilters: Set<LibraryFilter>,
@@ -301,15 +312,10 @@ private fun GlassHeader(
     onClear: () -> Unit,
     onSort: (LibrarySort) -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenStats: () -> Unit = {},
+    onOpenNotebook: () -> Unit,
 ) {
     val haptics = rememberHaptics()
-    var filterOpen by remember { mutableStateOf(false) }
-    var filterAnchor by remember { mutableStateOf<Rect?>(null) }
-    val headerDensity = androidx.compose.ui.platform.LocalDensity.current
-    val headerScreenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
-    val headerStatusBarPx = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(headerDensity)
-    val headerBottomPx = headerStatusBarPx + with(headerDensity) { 58.dp.toPx() }
+    var filterOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val active = statusFilters.size + typeFilters.size
     val background = MaterialTheme.colorScheme.background
     val titleColor = if (transparent) Color.White else MaterialTheme.colorScheme.onSurface
@@ -339,7 +345,7 @@ private fun GlassHeader(
                 .padding(start = 16.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(
                     text = "资料库",
                     style = MaterialTheme.typography.titleLarge,
@@ -353,8 +359,6 @@ private fun GlassHeader(
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Spacer(modifier = Modifier.weight(1f))
-
             IconButton(
                 onClick = {
                     haptics.tick()
@@ -363,7 +367,7 @@ private fun GlassHeader(
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Tune,
-                    contentDescription = "筛选",
+                    contentDescription = "筛选与排序",
                     tint = when {
                         transparent -> Color.White
                         active > 0 -> MaterialTheme.colorScheme.primary
@@ -371,9 +375,8 @@ private fun GlassHeader(
                     },
                 )
             }
-            SortMenu(sort = sort, onSort = onSort, tint = iconColor, dark = transparent)
-            IconButton(onClick = onOpenStats) {
-                Icon(Icons.Outlined.Insights, contentDescription = "概况", tint = iconColor)
+            IconButton(onClick = onOpenNotebook) {
+                Icon(Icons.Outlined.AutoStories, contentDescription = "总笔记本", tint = iconColor)
             }
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Outlined.Settings, contentDescription = "设置", tint = iconColor)
@@ -381,39 +384,52 @@ private fun GlassHeader(
         }
     }
 
-    MenuSheet(visible = filterOpen, onDismiss = { filterOpen = false }, title = "筛选") {
-        Text("观看状态", style = MaterialTheme.typography.bodyMedium)
-        androidx.compose.foundation.layout.FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            LibraryFilter.entries.forEach { item ->
-                FilterChip(
-                    selected = statusFilters.contains(item),
-                    onClick = {
-                        haptics.tick()
-                        onStatus(item)
-                    },
-                    label = { Text(item.label) },
-                )
+    MenuSheet(visible = filterOpen, onDismiss = { filterOpen = false }, title = "筛选与排序") {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Text("观看状态", style = MaterialTheme.typography.bodyMedium)
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                LibraryFilter.entries.forEach { item ->
+                    FilterChip(
+                        selected = if (item == LibraryFilter.ALL) statusFilters.isEmpty() else item in statusFilters,
+                        onClick = {
+                            haptics.tick()
+                            onStatus(item)
+                        },
+                        label = { Text(item.label) },
+                    )
+                }
             }
-        }
-        Spacer(modifier = Modifier.height(10.dp))
-        Text("类型", style = MaterialTheme.typography.bodyMedium)
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("series" to "TV 动画", "movie" to "电影").forEach { (key, label) ->
-                FilterChip(
-                    selected = typeFilters.contains(key),
-                    onClick = {
-                        haptics.tick()
-                        onType(key)
-                    },
-                    label = { Text(label) },
-                )
+            Spacer(modifier = Modifier.height(10.dp))
+            Text("类型", style = MaterialTheme.typography.bodyMedium)
+            androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("series" to "TV 动画", "movie" to "电影").forEach { (key, label) ->
+                    FilterChip(
+                        selected = typeFilters.contains(key),
+                        onClick = {
+                            haptics.tick()
+                            onType(key)
+                        },
+                        label = { Text(label) },
+                    )
+                }
             }
-        }
-        if (active > 0) {
-            TextButton(onClick = onClear) { Text("清除筛选") }
+            HorizontalDivider(Modifier.padding(vertical = 12.dp))
+            Text("排序方式", style = MaterialTheme.typography.bodyMedium)
+            ChoiceButtons(
+                choices = LibrarySort.entries.map { it to it.label },
+                selected = sort,
+                onSelect = onSort,
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                TextButton(onClick = onClear, enabled = active > 0) { Text("清除筛选") }
+                androidx.compose.material3.Button(onClick = { filterOpen = false }) { Text("完成") }
+            }
         }
     }
 }
@@ -485,60 +501,16 @@ private fun ViewModeButton(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun SortMenu(
-    sort: LibrarySort,
-    onSort: (LibrarySort) -> Unit,
-    tint: Color = Color.Unspecified,
-    dark: Boolean = false,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    val haptics = rememberHaptics()
-    Box {
-        IconButton(onClick = {
-            haptics.tick()
-            expanded = true
-        }) {
-            Icon(
-                Icons.AutoMirrored.Outlined.Sort,
-                contentDescription = "排序",
-                tint = if (tint == Color.Unspecified) androidx.compose.material3.LocalContentColor.current else tint,
-            )
-        }
-    }
-    MenuSheet(visible = expanded, onDismiss = { expanded = false }, title = "排序") {
-        LibrarySort.entries.forEach { option ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable {
-                        haptics.select()
-                        onSort(option)
-                        expanded = false
-                    }
-                    .padding(vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = option.label,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.weight(1f),
-                )
-                if (option == sort) {
-                    Icon(
-                        imageVector = Icons.Outlined.Check,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PosterCard(entry: EntryEntity, onClick: () -> Unit) {
-    Column(modifier = Modifier.clickable(onClick = onClick)) {
+private fun PosterCard(entry: EntryEntity, onClick: () -> Unit, onLongClick: () -> Unit) {
+    Column(
+        modifier = Modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = "更多操作",
+        ),
+    ) {
         Card(
             shape = RoundedCornerShape(10.dp),
             modifier = Modifier
@@ -563,9 +535,16 @@ private fun PosterCard(entry: EntryEntity, onClick: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ListRow(entry: EntryEntity, onClick: () -> Unit) {
-    Column(modifier = Modifier.clickable(onClick = onClick)) {
+private fun ListRow(entry: EntryEntity, onClick: () -> Unit, onLongClick: () -> Unit) {
+    Column(
+        modifier = Modifier.combinedClickable(
+            onClick = onClick,
+            onLongClick = onLongClick,
+            onLongClickLabel = "更多操作",
+        ),
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -638,7 +617,6 @@ private fun EmptyLibrary(
     hasQuery: Boolean,
     hasFilter: Boolean = false,
     onOpenSettings: () -> Unit,
-    onOpenStats: () -> Unit = {},
 ) {
     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(

@@ -28,6 +28,7 @@ import kotlinx.coroutines.launch
 
 class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewModel(app) {
     private val container = (app as AniShelfApp).container
+    val reduceMotion = container.reduceAnimations
     private val repository = container.repository
     private val ai = container.ai
     private val id: Long = state.get<Long>("id") ?: 0L
@@ -90,8 +91,8 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
     val categories: StateFlow<List<CategoryEntity>> = repository.observeCategories()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    val categoryIds: StateFlow<List<Long>> = repository.observeCategoryIdsForEntry(id)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val categoryIds: StateFlow<List<Long>?> = repository.observeCategoryIdsForEntry(id)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     /** 这条动画所属的分类，以及分类里“其他的”作品（用于详情页底部分类卡）。 */
     data class CategoryRow(
@@ -108,7 +109,7 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
         repository.observeCategoryRefs(),
     ) { cats, mine, all, refs ->
         val byId = all.associateBy { it.id }
-        cats.filter { it.id in mine }.map { category ->
+        cats.filter { it.id in mine.orEmpty() }.map { category ->
             val ids = refs.filter { it.categoryId == category.id }.map { it.entryId }
             val others = ids.filter { it != id }.mapNotNull { byId[it] }
             CategoryRow(category.id, category.name, ids.size, others)
@@ -278,10 +279,8 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
         }
     }
 
-    fun toggleCategory(categoryId: Long) {
-        val assigned = categoryIds.value.contains(categoryId)
-        viewModelScope.launch { repository.setEntryCategory(id, categoryId, !assigned) }
-    }
+    suspend fun updateCategories(added: Set<Long>, removed: Set<Long>) =
+        repository.updateEntryCategories(id, added, removed)
 
     fun setStatus(status: WatchStatus) {
         viewModelScope.launch { repository.setStatus(id, status) }
@@ -325,10 +324,7 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
     }
 
     fun changeSeasonProgress(season: Int, delta: Int) {
-        val current = entry.value ?: return
-        val map = MetadataCodec.seasonProgress(current)
-        val target = ((map[season] ?: 0) + delta).coerceAtLeast(0)
-        viewModelScope.launch { repository.setSeasonProgress(id, season, target) }
+        viewModelScope.launch { repository.changeSeasonProgress(id, season, delta) }
     }
 
     fun setSeasonProgress(season: Int, episode: Int) {

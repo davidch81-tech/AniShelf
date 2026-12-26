@@ -15,7 +15,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         EntryCategoryCrossRef::class,
         EpisodeFavoriteEntity::class,
     ],
-    version = 15,
+    version = 17,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -25,8 +25,19 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun episodeFavoriteDao(): EpisodeFavoriteDao
 
     companion object {
+        internal const val FILE_NAME = "anishelf.db"
         @Volatile
         private var instance: AppDatabase? = null
+
+        private val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE entries ADD COLUMN airReminderMuted INTEGER")
+                db.execSQL("ALTER TABLE entries ADD COLUMN airReminderLeadMinutes INTEGER")
+                db.execSQL("ALTER TABLE entries ADD COLUMN isRewatching INTEGER")
+                db.execSQL("ALTER TABLE entries ADD COLUMN rewatchCount INTEGER")
+                db.execSQL("ALTER TABLE entries ADD COLUMN tmdbSeasonId INTEGER")
+            }
+        }
 
         /** v1 → v2：补 TMDb 详情字段，不动已有数据。 */
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -37,6 +48,12 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE entries ADD COLUMN episodesJson TEXT")
                 db.execSQL("ALTER TABLE entries ADD COLUMN seriesStatus TEXT")
                 db.execSQL("ALTER TABLE entries ADD COLUMN metadataFetchedAt INTEGER")
+            }
+        }
+
+        private val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE entries ADD COLUMN productionCompaniesJson TEXT")
             }
         }
 
@@ -159,9 +176,9 @@ abstract class AppDatabase : RoomDatabase() {
                 instance ?: Room.databaseBuilder(
                     context.applicationContext,
                     AppDatabase::class.java,
-                    "anishelf.db",
+                    FILE_NAME,
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17)
                     .build()
                     .also { instance = it }
             }

@@ -9,7 +9,6 @@ import dev.davidhua.anishelf.data.EpisodeInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -60,10 +59,6 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     val entries: StateFlow<List<EntryEntity>> = repository.observeEntries()
-        .map { list ->
-            list.filter { it.nextAirAtMillis != null }
-                .sortedBy { it.nextAirAtMillis }
-        }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     private val _busy = MutableStateFlow(false)
@@ -80,9 +75,6 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
             _busy.value = true
             runCatching { repository.ensureAirTimes() }
                 .onFailure { _message.value = "刷新播出时间失败：${it.message ?: "网络错误"}" }
-            if (_message.value == null) {
-                _message.value = if (entries.value.isEmpty()) "资料库里还没有可追踪的播出时间" else null
-            }
             _busy.value = false
         }
     }
