@@ -1,5 +1,12 @@
 package dev.davidhua.anishelf.ui
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.consumeWindowInsets
+import dev.davidhua.anishelf.data.SeasonSummary
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.platform.LocalFocusManager
+import kotlinx.coroutines.CancellationException
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,38 +22,25 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Check
-import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.IconButton
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -56,11 +50,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.davidhua.anishelf.ui.theme.GroupedItemSpacing
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.SearchHit
 
@@ -71,27 +64,30 @@ fun SearchHubScreen(
     onBack: () -> Unit,
     onOpenEntry: (Long) -> Unit,
     onAdded: (Long) -> Unit,
+    onOpenTmdbSettings: () -> Unit,
 ) {
     val mode by vm.mode.collectAsStateWithLifecycle()
     val query by vm.query.collectAsStateWithLifecycle()
     val local by vm.localResults.collectAsStateWithLifecycle()
-    val tmdb by vm.tmdbResults.collectAsStateWithLifecycle()
-    val busy by vm.busy.collectAsStateWithLifecycle()
+    val remote by vm.tmdbSearch.collectAsStateWithLifecycle()
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        vm.refreshSearchConfiguration()
+    }
     val libraryIds by vm.libraryTmdbIds.collectAsStateWithLifecycle()
     val libraryTitles by vm.libraryTitles.collectAsStateWithLifecycle()
     val addStates by vm.addStates.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val haptics = rememberHaptics()
     var pendingHit by remember { mutableStateOf<dev.davidhua.anishelf.data.SearchHit?>(null) }
-    var seasonOptions by remember { mutableStateOf<List<dev.davidhua.anishelf.data.SeasonSummary>>(emptyList()) }
-    var loadingSeasons by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
+    val adding by vm.adding.collectAsStateWithLifecycle()
+    val focus = LocalFocusManager.current
 
     LaunchedEffect(Unit) {
         vm.events.collect { snackbar.showSnackbar(it) }
     }
 
     Scaffold(
+        modifier = Modifier.imePadding(),
         topBar = {
             TopAppBar(
                 title = { Text("搜索") },
@@ -105,64 +101,43 @@ fun SearchHubScreen(
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
-        contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
+        snackbarHost = { AppSnackbarHost(snackbar) },
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding),
+                .padding(padding).consumeWindowInsets(padding),
         ) {
-            if (busy) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            LibrarySearchField(
+                query = query,
+                onQueryChange = vm::onQueryChange,
+                hint = if (mode == SearchMode.TMDB) "搜 TMDb，添加新番" else "搜资料库里的动画和电影",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            )
+            Box(Modifier.padding(horizontal = 16.dp)) {
+                ChoiceButtons(
+                    choices = SearchMode.entries.map { it to it.label },
+                    selected = mode,
+                    onSelect = vm::setMode,
+                )
             }
-            TextField(
-                value = query,
-                onValueChange = vm::onQueryChange,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                shape = RoundedCornerShape(28.dp),
-                placeholder = {
-                    Text(if (mode == SearchMode.TMDB) "搜 TMDb，添加新番" else "搜资料库里的动画和电影")
-                },
-                leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null) },
-                trailingIcon = {
-                    if (query.isNotEmpty()) {
-                        IconButton(onClick = { vm.onQueryChange("") }) {
-                            Icon(Icons.Outlined.Close, contentDescription = "清空")
-                        }
-                    }
-                },
-                singleLine = true,
-                colors = TextFieldDefaults.colors(
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent,
-                ),
-            )
-
-            ModeSegmented(
-                current = mode,
-                onSelect = {
-                    haptics.tick()
-                    vm.setMode(it)
-                },
-            )
             Spacer(modifier = Modifier.height(12.dp))
 
             when (mode) {
-                SearchMode.LIBRARY -> LibraryResults(
+                SearchMode.LIBRARY -> if (local == null && query.isNotBlank()) {
+                    ContentState("正在加载资料库", Modifier.fillMaxSize(), loading = true)
+                } else LibraryResults(
                     query = query,
-                    results = local,
+                    results = local.orEmpty(),
                     onOpenEntry = { haptics.tick(); onOpenEntry(it) },
                 )
 
                 SearchMode.TMDB -> TmdbResults(
                     query = query,
-                    results = tmdb,
-                    busy = busy,
+                    result = remote,
+                    onRetry = vm::retrySearch,
+                    onOpenTmdbSettings = onOpenTmdbSettings,
+                    adding = adding,
                     addStateFor = { hit ->
                         addStates[hit.tmdbId] ?: SearchHubViewModel.AddState()
                     },
@@ -171,86 +146,111 @@ fun SearchHubScreen(
                         if (hit.mediaType == "movie") {
                             vm.add(hit, null, onAdded)
                         } else {
+                            focus.clearFocus()
                             pendingHit = hit
-                            seasonOptions = emptyList()
-                            loadingSeasons = true
-                            scope.launch {
-                                seasonOptions = vm.seasons(hit)
-                                loadingSeasons = false
-                            }
                         }
                     },
                 )
             }
 
             pendingHit?.let { hit ->
-                val hitState = addStates[hit.tmdbId] ?: SearchHubViewModel.AddState()
-                ModalBottomSheet(
-                    onDismissRequest = { pendingHit = null },
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp)
-                            .padding(bottom = 28.dp),
-                    ) {
-                        Text("添加「${hit.title}」", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "可以添加整部系列，也可以只添加其中一季。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Spacer(modifier = Modifier.height(10.dp))
-                        AddOptionRow(
-                            title = "动画系列（整部）",
-                            subtitle = "包含全部季度",
-                            shape = RoundedCornerShape(20.dp),
-                            enabled = !hitState.wholeAdded,
-                            trailing = if (hitState.wholeAdded) "已添加" else null,
-                        ) {
-                            vm.add(hit, null) { id ->
-                                pendingHit = null
-                                onAdded(id)
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        if (loadingSeasons) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                                horizontalArrangement = Arrangement.Center,
-                            ) {
-                                CircularProgressIndicator(modifier = Modifier.size(22.dp))
-                            }
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                seasonOptions.forEachIndexed { index, season ->
-                                    val already = season.seasonNumber in hitState.addedSeasons
-                                    AddOptionRow(
-                                        title = "第 ${season.seasonNumber} 季",
-                                        subtitle = if (season.episodeCount > 0) "${season.episodeCount} 集" else "单季",
-                                        shape = groupedItemShape(index, seasonOptions.size),
-                                        enabled = !already,
-                                        trailing = if (already) "已添加" else null,
-                                    ) {
-                                        vm.add(hit, season) { id ->
-                                            pendingHit = null
-                                            onAdded(id)
-                                        }
-                                    }
-                                }
-                            }
-                            if (seasonOptions.isEmpty()) {
-                                Text(
-                                    text = "没查到分季信息，可以直接添加整部系列。",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(top = 8.dp),
-                                )
-                            }
-                        }
+                AddSeasonSheet(
+                    hit = hit,
+                    state = addStates[hit.tmdbId] ?: SearchHubViewModel.AddState(),
+                    adding = adding,
+                    load = { vm.seasons(hit) },
+                    onDismiss = { pendingHit = null },
+                    onAdd = { season, failed ->
+                        vm.add(hit, season, onAdded = { id ->
+                            pendingHit = null
+                            onAdded(id)
+                        }, onFailure = failed)
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddSeasonSheet(
+    hit: SearchHit,
+    state: SearchHubViewModel.AddState,
+    adding: Boolean,
+    load: suspend () -> List<SeasonSummary>,
+    onDismiss: () -> Unit,
+    onAdd: (SeasonSummary?, () -> Unit) -> Unit,
+) {
+    var attempt by remember(hit) { mutableStateOf(0) }
+    var seasons by remember(hit) { mutableStateOf<List<SeasonSummary>?>(null) }
+    var loadFailed by remember(hit) { mutableStateOf(false) }
+    var addFailed by remember(hit) { mutableStateOf(false) }
+    LaunchedEffect(hit, attempt) {
+        loadFailed = false
+        try {
+            seasons = load()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            loadFailed = true
+        }
+    }
+    fun submit(season: SeasonSummary?) {
+        addFailed = false
+        onAdd(season) { addFailed = true }
+    }
+    AppSheet(onDismiss = onDismiss, dismissEnabled = !adding) {
+        if (adding) TaskProgress("正在加入资料库")
+        if (addFailed) {
+            Row(Modifier.padding(horizontal = 20.dp)) {
+                SheetError("添加失败，请重新选择整部或单季再试。")
+            }
+        }
+        val options = seasons
+        LazyColumn(
+            modifier = Modifier.fillMaxWidth().heightIn(max = 560.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(GroupedItemSpacing),
+        ) {
+            item("title") {
+                SheetTitle("添加「${hit.title}」")
+                Text("可以添加整部系列，也可以只添加其中一季。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(10.dp))
+            }
+            item("series") {
+                AddOptionRow(
+                    title = "动画系列（整部）",
+                    subtitle = "包含全部季度",
+                    shape = RoundedCornerShape(20.dp),
+                    enabled = !adding && !state.wholeAdded,
+                    trailing = if (state.wholeAdded) "已添加" else null,
+                ) { submit(null) }
+                Spacer(Modifier.height(10.dp))
+            }
+            when {
+                loadFailed -> item("retry") {
+                    SheetError("分季信息加载失败。仍可添加整部系列。")
+                    TextButton(onClick = { attempt++ }, enabled = !adding) { Text("重试加载分季") }
+                }
+                options == null -> item("loading") {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        ContentLoading("正在加载季度", Modifier.size(36.dp))
                     }
+                }
+                options.isEmpty() -> item("empty") {
+                    Text("没查到分季信息，可以直接添加整部系列。", style = MaterialTheme.typography.bodySmall)
+                }
+                else -> itemsIndexed(options, key = { _, season -> season.seasonNumber }) { index, season ->
+                    val already = season.seasonNumber in state.addedSeasons
+                    AddOptionRow(
+                        title = "第 ${season.seasonNumber} 季",
+                        subtitle = if (season.episodeCount > 0) "${season.episodeCount} 集" else "单季",
+                        shape = groupedItemShape(index, options.size),
+                        enabled = !already && !adding,
+                        trailing = if (already) "已添加" else null,
+                    ) { submit(season) }
                 }
             }
         }
@@ -314,38 +314,6 @@ private fun AddOptionRow(
 }
 
 @Composable
-private fun ModeSegmented(current: SearchMode, onSelect: (SearchMode) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        SearchMode.entries.forEach { mode ->
-            val selected = current == mode
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(if (selected) MaterialTheme.colorScheme.primary else Color.Transparent)
-                    .clickable { onSelect(mode) }
-                    .padding(vertical = 9.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = mode.label,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-@Composable
 private fun LibraryResults(
     query: String,
     results: List<EntryEntity>,
@@ -359,7 +327,7 @@ private fun LibraryResults(
         else -> LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(GroupedItemSpacing),
         ) {
             if (series.isNotEmpty()) {
                 item { SectionHeader("TV 动画", series.size) }
@@ -386,20 +354,29 @@ private fun LibraryResults(
 @Composable
 private fun TmdbResults(
     query: String,
-    results: List<SearchHit>,
-    busy: Boolean,
+    result: SearchHubViewModel.TmdbSearch,
+    onRetry: () -> Unit,
+    onOpenTmdbSettings: () -> Unit,
+    adding: Boolean,
     addStateFor: (SearchHit) -> SearchHubViewModel.AddState,
     onAdd: (SearchHit) -> Unit,
 ) {
+    val results = (result as? SearchHubViewModel.TmdbSearch.Results)?.hits.orEmpty()
     val series = results.filter { it.mediaType == "tv" }
     val movies = results.filter { it.mediaType == "movie" }
     when {
         query.trim().length < 2 -> CenterHint("输入至少 2 个字开始搜索 TMDb")
-        results.isEmpty() && !busy -> CenterHint("没有结果，换个名字试试")
+        result == SearchHubViewModel.TmdbSearch.MissingKey ->
+            ContentState("请先填写 TMDb API Key", Modifier.fillMaxSize(), action = "打开设置", onAction = onOpenTmdbSettings)
+        result is SearchHubViewModel.TmdbSearch.Failure ->
+            ContentState(result.message, Modifier.fillMaxSize(), onAction = onRetry)
+        result !is SearchHubViewModel.TmdbSearch.Results ->
+            ContentState("正在搜索 TMDb", Modifier.fillMaxSize(), loading = true)
+        series.isEmpty() && movies.isEmpty() -> CenterHint("没有结果，换个名字试试")
         else -> LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalArrangement = Arrangement.spacedBy(GroupedItemSpacing),
         ) {
             if (series.isNotEmpty()) {
                 item { SectionHeader("TV 动画", series.size) }
@@ -407,6 +384,7 @@ private fun TmdbResults(
                     TmdbRow(
                         hit = hit,
                         state = addStateFor(hit),
+                        adding = adding,
                         shape = groupedItemShape(index, series.size),
                         onAdd = onAdd,
                     )
@@ -418,6 +396,7 @@ private fun TmdbResults(
                     TmdbRow(
                         hit = hit,
                         state = addStateFor(hit),
+                        adding = adding,
                         shape = groupedItemShape(index, movies.size),
                         onAdd = onAdd,
                     )
@@ -431,6 +410,7 @@ private fun TmdbResults(
 private fun TmdbRow(
     hit: SearchHit,
     state: SearchHubViewModel.AddState,
+    adding: Boolean,
     shape: androidx.compose.ui.graphics.Shape,
     onAdd: (SearchHit) -> Unit,
 ) {
@@ -451,7 +431,7 @@ private fun TmdbRow(
                     .height(84.dp)
                     .clip(RoundedCornerShape(8.dp)),
             ) {
-                TmdbPoster(hit)
+                PosterImage(hit.title, hit.posterPath)
                 if (state.wholeAdded) {
                     Box(
                         modifier = Modifier
@@ -488,24 +468,9 @@ private fun TmdbRow(
                     modifier = Modifier.padding(horizontal = 8.dp),
                 )
             } else {
-                Button(onClick = { onAdd(hit) }) { Text("加入") }
+                Button(enabled = !adding, onClick = { onAdd(hit) }) { Text("加入") }
             }
         }
-    }
-}
-
-@Composable
-private fun TmdbPoster(hit: SearchHit) {
-    val url = posterUrl(hit.posterPath)
-    if (url != null) {
-        AsyncImage(
-            model = url,
-            contentDescription = hit.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize(),
-        )
-    } else {
-        PlaceholderPoster(hit.title, Modifier.fillMaxSize())
     }
 }
 

@@ -1,7 +1,10 @@
-@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 
 package dev.davidhua.anishelf.ui
 
+import kotlinx.coroutines.flow.map
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import dev.davidhua.anishelf.ui.theme.ArtworkColorTheme
 import android.app.Application
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,9 +15,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
-import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,6 +28,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -63,7 +65,9 @@ class NotebookViewModel(app: Application, state: SavedStateHandle) : AndroidView
     private val id = state.get<Long>("id") ?: 0L
     internal val images = container.notebookImages
     internal val reduceMotion = container.reduceAnimations
-    internal val entry = repo.observeEntry(id).stateIn(viewModelScope, SharingStarted.Lazily, null)
+    internal val entryRecord = repo.observeEntry(id).map { LocalRecord(it) }
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+    internal val entry = entryRecord.map { it?.value }.stateIn(viewModelScope, SharingStarted.Lazily, null)
     internal val notes = repo.observeNotes(id).stateIn(viewModelScope, SharingStarted.Lazily, null)
     internal val initialPage = state.get<Int>("number")?.let { number ->
         val season = state.get<Int>("season") ?: 1
@@ -102,8 +106,13 @@ class NotebookViewModel(app: Application, state: SavedStateHandle) : AndroidView
 }
 
 @Composable
-fun NotebookScreen(vm: NotebookViewModel, onBack: () -> Unit) = ExpressivePage {
-    val item by vm.entry.collectAsStateWithLifecycle()
+fun NotebookScreen(
+    vm: NotebookViewModel,
+    onBack: () -> Unit,
+    posterAccent: Color? = null,
+) = ArtworkColorTheme(colors = entryDetailColors(posterAccent)) {
+    val record by vm.entryRecord.collectAsStateWithLifecycle()
+    val item = record?.value
     val notes by vm.notes.collectAsStateWithLifecycle()
     val reduced by vm.reduceMotion.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -224,13 +233,13 @@ fun NotebookScreen(vm: NotebookViewModel, onBack: () -> Unit) = ExpressivePage {
 
     Scaffold(
         modifier = Modifier.imePadding(),
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { AppSnackbarHost(snackbar) },
         topBar = {
             Surface(color = MaterialTheme.colorScheme.surface) {
                 Column {
                     TopAppBar(
                         title = { Text(if (editing) "编辑笔记" else "笔记本") },
-                        navigationIcon = { IconButton(onClick = ::close) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
+                        navigationIcon = { PageBackButton(onClick = ::close) },
                         actions = {
                             if (editing || dirty) TextButton(onClick = { save(editing) }, enabled = dirty && !locked) {
                                 Text(if (vm.saving) "保存中" else "保存")
@@ -302,7 +311,7 @@ fun NotebookScreen(vm: NotebookViewModel, onBack: () -> Unit) = ExpressivePage {
                         icon = { Icon(Icons.Outlined.Edit, null) },
                         text = { Text(if (page != null && page in saved) "编辑笔记" else "写笔记") },
                     )
-                    DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                    AppMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
                         DropdownMenuItem(text = { Text(if (entire in saved) "编辑整部笔记" else "写整部笔记") }, onClick = {
                             addMenu = false
                             openEditor(entire)
@@ -320,7 +329,14 @@ fun NotebookScreen(vm: NotebookViewModel, onBack: () -> Unit) = ExpressivePage {
         },
     ) { padding ->
         if (entry == null || knownNotes == null) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { LoadingIndicator() }
+            val missing = record != null && entry == null
+            ContentState(
+                if (missing) "该作品已不在资料库中" else "正在加载笔记",
+                Modifier.fillMaxSize().padding(padding),
+                loading = !missing,
+                action = "返回",
+                onAction = if (missing) ::close else null,
+            )
         } else if (editing && page != null) {
             Column(Modifier.fillMaxSize().padding(padding).padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -333,19 +349,19 @@ fun NotebookScreen(vm: NotebookViewModel, onBack: () -> Unit) = ExpressivePage {
                             Text(if (notebookHeadingAtCursor(value)) "标题" else "正文")
                             Icon(Icons.Outlined.ExpandMore, "更改文本形式")
                         }
-                        DropdownMenu(expanded = formatMenu, onDismissRequest = { formatMenu = false }) {
+                        AppMenu(expanded = formatMenu, onDismissRequest = { formatMenu = false }) {
                             listOf(true to "标题", false to "正文").forEach { (heading, label) ->
-                                DropdownMenuItem(text = { Text(label) }, onClick = {
+                                ChoiceMenuItem(label, heading == notebookHeadingAtCursor(value)) {
                                     val edited = setNotebookHeading(value, heading)
                                     selection = edited.selection
                                     if (edited.text == stored) vm.drafts.remove(page) else vm.drafts[page] = edited
                                     formatMenu = false
-                                })
+                                }
                             }
                         }
                     }
                 }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     if (!preview) {
                         IconButton(enabled = !locked, onClick = { vm.drafts[page] = wrapSelection(value, "**", "粗体") }) {
                             Icon(Icons.Outlined.FormatBold, "粗体")
@@ -358,13 +374,14 @@ fun NotebookScreen(vm: NotebookViewModel, onBack: () -> Unit) = ExpressivePage {
                             vm.drafts[page] = replaceSelection(value, "\n" + content.ifBlank { "列表项" }.lines().joinToString("\n") { "- $it" })
                         }) { Icon(Icons.AutoMirrored.Outlined.FormatListBulleted, "项目列表") }
                         IconButton(enabled = !locked, onClick = {
-                            picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            launchPicker(onFailure = { report("无法打开图片选择器，草稿已保留") }) {
+                                picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }
                         }) { Icon(Icons.Outlined.AddPhotoAlternate, "插入图片") }
                     }
-                    Spacer(Modifier.weight(1f))
                     TextButton(onClick = { preview = !preview }) { Text(if (preview) "继续编辑" else "预览") }
                 }
-                if (importing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (importing) TaskProgress("正在导入插图")
                 val editor: @Composable (Boolean) -> Unit = { showingPreview ->
                     if (showingPreview) {
                         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
@@ -453,8 +470,14 @@ fun NotebookScreen(vm: NotebookViewModel, onBack: () -> Unit) = ExpressivePage {
         AlertDialog(
             onDismissRequest = { confirmExit = false },
             title = { Text("保存笔记草稿？") },
+            text = { Text("放弃草稿将丢失所有尚未保存的修改。已保存的笔记会保留。") },
             confirmButton = { TextButton(onClick = { confirmExit = false; save(true) }) { Text("保存并返回") } },
-            dismissButton = { TextButton(onClick = { vm.drafts.clear(); confirmExit = false; done() }) { Text("放弃草稿") } },
+            dismissButton = {
+                TextButton(onClick = { confirmExit = false }) { Text("继续编辑") }
+                TextButton(onClick = { vm.drafts.clear(); confirmExit = false; done() }) {
+                    Text("放弃草稿", color = MaterialTheme.colorScheme.error)
+                }
+            },
         )
     }
 }
@@ -481,14 +504,12 @@ private fun <T> NotebookDropdown(
             Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
             Icon(Icons.Outlined.ExpandMore, null)
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false },
-            modifier = Modifier.widthIn(min = 160.dp, max = 300.dp).heightIn(max = 360.dp)) {
+        AppMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             choices.forEach { (key, title) ->
-                DropdownMenuItem(
-                    text = { Text(title, maxLines = 3, overflow = TextOverflow.Ellipsis) },
-                    trailingIcon = if (key == selected) ({ Icon(Icons.Outlined.Check, "当前选项") }) else null,
-                    onClick = { expanded = false; onSelect(key) },
-                )
+                ChoiceMenuItem(title, key == selected) {
+                    expanded = false
+                    onSelect(key)
+                }
             }
         }
     }

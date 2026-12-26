@@ -12,6 +12,12 @@ class ChoiceLayoutTest {
     }
 
     @Test
+    fun connectedSpacingIsPartOfTheMeasuredWidth() {
+        assertEquals(4, choiceColumnCount(4, availablePx = 198, minimumPx = 48, gapPx = 2))
+        assertEquals(2, choiceColumnCount(4, availablePx = 197, minimumPx = 48, gapPx = 2))
+    }
+
+    @Test
     fun oversizedLabelStillGetsOneColumn() {
         assertEquals(1, choiceColumnCount(4, availablePx = 128, minimumPx = 160))
     }

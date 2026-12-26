@@ -10,9 +10,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import dev.davidhua.anishelf.ui.theme.PagePadding
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ColorLens
 import androidx.compose.material.icons.outlined.Image
@@ -48,7 +48,7 @@ val settingsCategories = listOf(
 fun SettingsHubScreen(
     onBack: () -> Unit,
     onOpenSection: (String) -> Unit,
-) = ExpressivePage {
+) {
     val haptics = rememberHaptics()
     val behavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     Scaffold(
@@ -57,9 +57,7 @@ fun SettingsHubScreen(
             LargeTopAppBar(
                 title = { Text("设置", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
-                    }
+                    PageBackButton(onClick = onBack)
                 },
                 scrollBehavior = behavior,
             )
@@ -67,7 +65,7 @@ fun SettingsHubScreen(
     ) { padding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 24.dp),
+            contentPadding = PaddingValues(start = PagePadding, end = PagePadding, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             val groups = listOf(

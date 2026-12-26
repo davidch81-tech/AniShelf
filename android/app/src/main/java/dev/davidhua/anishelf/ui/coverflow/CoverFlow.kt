@@ -1,5 +1,21 @@
 package dev.davidhua.anishelf.ui.coverflow
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import dev.davidhua.anishelf.ui.theme.LocalThemeReducedMotion
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
@@ -15,7 +31,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -51,7 +66,6 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -59,20 +73,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import coil.compose.AsyncImage
 import dev.davidhua.anishelf.data.EntryEntity
 import androidx.compose.foundation.layout.offset
-import androidx.compose.ui.draw.clipToBounds
 import dev.davidhua.anishelf.ui.PosterImage
-import dev.davidhua.anishelf.ui.posterUrl
 import dev.davidhua.anishelf.ui.progressText
 import dev.davidhua.anishelf.ui.rememberHaptics
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private val BACKGROUND = Color(0xFF070707)
-private val FALLBACK_BACKGROUND = Color(0xFF1C1C1C)
 
 /**
  * 经典 CoverFlow：连续浮点位置驱动，中心正面最大，两侧朝中心旋转、缩小、变暗并渐隐。
@@ -103,21 +112,33 @@ fun CoverFlow(
         mutableFloatStateOf(initialPosition.coerceIn(0f, entries.lastIndex.toFloat()))
     }
     val center by remember { derivedStateOf { flow.floatValue.roundToInt() } }
+    var settleJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    val savePosition by rememberUpdatedState(onPositionChange)
+    fun moveTo(target: Float) {
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            settle(flow, target)
+            savePosition(flow.floatValue)
+        }
+    }
     var focusedEntry by remember { mutableStateOf<EntryEntity?>(null) }
+    val reducedMotion = LocalThemeReducedMotion.current
+    BackHandler(enabled = focusedEntry != null) { focusedEntry = null }
 
     LaunchedEffect(entries.size) {
         val last = entries.lastIndex.toFloat()
-        if (flow.floatValue > last) flow.floatValue = last
+        settleJob?.cancel()
+        flow.floatValue = flow.floatValue.coerceIn(0f, last)
     }
     LaunchedEffect(center) { haptics.select() }
     androidx.compose.runtime.DisposableEffect(Unit) {
-        onDispose { onPositionChange(flow.floatValue) }
+        onDispose { savePosition(flow.floatValue) }
     }
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
-            .background(BACKGROUND)
+            .background(MaterialTheme.colorScheme.background)
             .navigationBarsPadding(),
     ) {
         val density = LocalDensity.current
@@ -160,7 +181,7 @@ fun CoverFlow(
                 .pointerInput(entries.size, stridePx) {
                     val tracker = VelocityTracker()
                     detectHorizontalDragGestures(
-                        onDragStart = { tracker.resetTracking() },
+                        onDragStart = { settleJob?.cancel(); tracker.resetTracking() },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             tracker.addPosition(change.uptimeMillis, change.position)
@@ -175,20 +196,31 @@ fun CoverFlow(
                                 stridePx = stridePx,
                                 maxIndex = entries.lastIndex,
                             )
-                            scope.launch {
-                                settle(flow, target)
-                                onPositionChange(flow.floatValue)
-                            }
+                            moveTo(target)
                         },
                         onDragCancel = {
-                            scope.launch {
-                                settle(flow, flow.floatValue.roundToInt().toFloat())
-                                onPositionChange(flow.floatValue)
-                            }
+                            moveTo(flow.floatValue.roundToInt().toFloat())
                         },
                     )
                 }
-                .semantics {
+                .clearAndSetSemantics {
+                    val entry = entries.getOrNull(center) ?: return@clearAndSetSemantics
+                    contentDescription = entry.title
+                    stateDescription = "第 ${center + 1} 部，共 ${entries.size} 部"
+                    onClick(label = "打开作品") {
+                        if (landscape) focusedEntry = entry else currentOnOpenEntry(entry.id)
+                        true
+                    }
+                    customActions = buildList {
+                        if (center > 0) add(CustomAccessibilityAction("上一部") {
+                            moveTo((center - 1).toFloat())
+                            true
+                        })
+                        if (center < entries.lastIndex) add(CustomAccessibilityAction("下一部") {
+                            moveTo((center + 1).toFloat())
+                            true
+                        })
+                    }
                     if (onLongPressEntry != null) {
                         onLongClick(label = "更多操作") {
                             val entry = currentEntries.getOrNull(center) ?: return@onLongClick false
@@ -218,15 +250,14 @@ fun CoverFlow(
                             }
                         },
                         onTap = tap@{ position ->
+                            val posterTop = (size.height - columnHeightPx) / 2f + stageShiftPx
+                            if (!landscape && position.y !in posterTop..(posterTop + posterHeightPx)) return@tap
                             val tapIndex = indexAt(position.x)
                             val entry = currentEntries.getOrNull(tapIndex) ?: return@tap
                             if (tapIndex == center) {
                                 if (landscape) focusedEntry = entry else currentOnOpenEntry(entry.id)
                             } else {
-                                scope.launch {
-                                    settle(flow, tapIndex.toFloat())
-                                    onPositionChange(flow.floatValue)
-                                }
+                                moveTo(tapIndex.toFloat())
                             }
                         },
                     )
@@ -255,22 +286,24 @@ fun CoverFlow(
                 }
             }
 
-            // 标题/集数固定在倒影下方（竖屏为海报下方），与卡片变换分离
-            androidx.compose.animation.AnimatedVisibility(
-                visible = focusedEntry != null,
-                enter = androidx.compose.animation.fadeIn(
-                    androidx.compose.animation.core.tween(180),
-                ) + androidx.compose.animation.scaleIn(
-                    initialScale = 0.96f,
-                    animationSpec = androidx.compose.animation.core.tween(200),
-                ),
-                exit = androidx.compose.animation.fadeOut(
-                    androidx.compose.animation.core.tween(140),
-                ),
-            ) {
-                focusedEntry?.let { focused ->
+            AnimatedContent(
+                targetState = focusedEntry,
+                modifier = Modifier.fillMaxSize().zIndex(1f),
+                contentKey = { it?.id },
+                transitionSpec = {
+                    val enter = when {
+                        reducedMotion || targetState == null -> EnterTransition.None
+                        else -> fadeIn(tween(180)) + scaleIn(initialScale = 0.96f, animationSpec = tween(200))
+                    }
+                    val exit = if (reducedMotion || initialState == null) ExitTransition.None else fadeOut(tween(220))
+                    (enter togetherWith exit).using(null)
+                },
+                label = "landscapeCoverFocus",
+            ) { displayed ->
+                displayed?.let { focused ->
                     LandscapeFocusedView(
                         entry = focused,
+                        active = focusedEntry?.id == focused.id,
                         onExit = { focusedEntry = null },
                         onOpenPortrait = { onOpenPortrait(focused.id) },
                         overviewLines = focusOverviewLines,
@@ -323,20 +356,6 @@ private fun CoverCard(
         modifier = Modifier
             .width(posterWidth)
             .zIndex(zIndex)
-            .then(
-                if (landscape) {
-                    Modifier.drawWithContent {
-                        drawContent()
-                        val d = index - flow.floatValue
-                        val mask = CoverFlowGeometry.landscapeMaskAlpha(d)
-                        if (mask > 0f) {
-                            drawRect(color = Color.Black.copy(alpha = mask))
-                        }
-                    }
-                } else {
-                    Modifier
-                },
-            )
             .graphicsLayer {
                 val d = index - flow.floatValue
                 translationX = CoverFlowGeometry.offsetXPx(
@@ -368,9 +387,9 @@ private fun CoverCard(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(posterShape)
-                    .background(FALLBACK_BACKGROUND),
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
-                PosterImage(entry = entry, modifier = Modifier.fillMaxSize(), width = 780)
+                PosterImage(entry, width = 780, description = entry.title)
             }
         }
         Spacer(modifier = Modifier.height(gap))
@@ -416,7 +435,7 @@ private fun CoverCaption(
         Text(
             text = entry.title,
             style = MaterialTheme.typography.titleMedium,
-            color = Color.White,
+            color = MaterialTheme.colorScheme.onBackground,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
@@ -427,7 +446,7 @@ private fun CoverCaption(
                 progressText(entry),
             ).joinToString(" · "),
             style = MaterialTheme.typography.labelSmall,
-            color = Color.White.copy(alpha = 0.7f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
         )
     }
@@ -478,6 +497,7 @@ private suspend fun settle(flow: androidx.compose.runtime.MutableFloatState, tar
 @Composable
 private fun LandscapeFocusedView(
     entry: EntryEntity,
+    active: Boolean,
     onExit: () -> Unit,
     onOpenPortrait: () -> Unit,
     overviewLines: Int,
@@ -486,14 +506,14 @@ private fun LandscapeFocusedView(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(BACKGROUND)
-            .pointerInput(Unit) { detectTapGestures { onExit() } },
+            .background(MaterialTheme.colorScheme.background)
+            .pointerInput(active) { if (active) detectTapGestures { onExit() } },
     ) {
         androidx.compose.foundation.layout.Row(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 40.dp, vertical = 28.dp)
-                .pointerInput(Unit) { detectTapGestures { onExit() } },
+                .pointerInput(active) { if (active) detectTapGestures { onExit() } },
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(
@@ -503,14 +523,14 @@ private fun LandscapeFocusedView(
                     .clip(RoundedCornerShape(12.dp)),
             ) {
                 // 复用 CoverCard 已加载的同一 URL/尺寸，避免聚焦态二次解码黑一下
-                PosterImage(entry = entry, modifier = Modifier.fillMaxSize(), width = 780)
+                PosterImage(entry, width = 780, description = entry.title)
             }
             Spacer(modifier = Modifier.width(32.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = entry.title,
                     style = MaterialTheme.typography.headlineMedium,
-                    color = Color.White,
+                    color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -527,13 +547,13 @@ private fun LandscapeFocusedView(
                         entry.totalEpisodes?.let { "$it 集" }.takeIf { showRating && entry.animeType != "movie" },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.62f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = entry.overview.orEmpty().ifBlank { "还没有简介。" },
                     style = MaterialTheme.typography.bodyMedium,
-                    color = Color.White.copy(alpha = 0.78f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = if (overviewLines <= 0) Int.MAX_VALUE else overviewLines,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -542,8 +562,9 @@ private fun LandscapeFocusedView(
 
         androidx.compose.material3.Surface(
             onClick = onOpenPortrait,
+            enabled = active,
             shape = androidx.compose.foundation.shape.CircleShape,
-            color = Color(0xFF1D1B19),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
             shadowElevation = 8.dp,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -554,7 +575,7 @@ private fun LandscapeFocusedView(
                 androidx.compose.material3.Icon(
                     imageVector = androidx.compose.material.icons.Icons.AutoMirrored.Rounded.ArrowForward,
                     contentDescription = "竖屏打开详情",
-                    tint = Color.White,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }

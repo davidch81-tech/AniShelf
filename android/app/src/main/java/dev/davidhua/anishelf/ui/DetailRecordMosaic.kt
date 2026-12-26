@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -51,6 +52,7 @@ internal fun DetailRecordMosaic(
 ) {
     var panel by rememberSaveable(item.id) { mutableStateOf<RecordPanel?>(null) }
     var pickStart by remember { mutableStateOf(false) }
+    var confirmRemoveReminder by remember(item.id) { mutableStateOf(false) }
     var pickFinish by remember { mutableStateOf(false) }
     val haptics = rememberHaptics()
     val movie = item.animeType == "movie"
@@ -111,7 +113,8 @@ internal fun DetailRecordMosaic(
                 Text(if (seasons.size > 1) "第 ${season.seasonNumber} 季 · $counts" else counts,
                     style = MaterialTheme.typography.bodyMedium)
                 if (fraction != null) {
-                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth(),
+                    // The adjacent text already announces the watched percentage.
+                    LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().clearAndSetSemantics { },
                         color = colors.primary, trackColor = colors.onPrimaryContainer.copy(alpha = 0.15f))
                     Text("已看 ${(fraction * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
                 }
@@ -170,7 +173,10 @@ internal fun DetailRecordMosaic(
             MosaicTile(Modifier.weight(1f).fillMaxHeight(), middle,
                 if (reminderEnabled) colors.secondaryContainer else colors.surfaceContainer,
                 if (reminderEnabled) colors.onSecondaryContainer else colors.onSurface,
-                enabled = canRemind, onClick = { haptics.tick(); vm.setAirReminder(!reminderEnabled) }) {
+                enabled = canRemind, onClick = {
+                    haptics.tick()
+                    if (reminderEnabled) confirmRemoveReminder = true else vm.setAirReminder(true)
+                }) {
                 UtilityLabel(
                     if (reminderEnabled) Icons.Outlined.NotificationsActive else Icons.Outlined.NotificationsNone,
                     "提醒", when {
@@ -225,6 +231,11 @@ internal fun DetailRecordMosaic(
             }
         }
     }
+    if (confirmRemoveReminder) {
+        RemoveReminderDialog(item.title, onDismiss = { confirmRemoveReminder = false }) {
+            vm.setAirReminder(false)
+        }
+    }
     if (pickStart) DatePickerModal(item.dateStarted, { pickStart = false }, vm::setStartedDate)
     if (pickFinish) DatePickerModal(item.dateFinished, { pickFinish = false }, vm::setFinishedDate)
 }
@@ -275,9 +286,12 @@ private fun SeasonSelector(seasons: List<SeasonSummary>, current: SeasonSummary,
             Text(current.name)
             Icon(Icons.Outlined.ExpandMore, "切换季")
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        AppMenu(expanded = open, onDismissRequest = { open = false }) {
             seasons.forEach { season ->
-                DropdownMenuItem(text = { Text(season.name) }, onClick = { open = false; onSelect(season.seasonNumber) })
+                ChoiceMenuItem(season.name, season.seasonNumber == current.seasonNumber) {
+                    open = false
+                    onSelect(season.seasonNumber)
+                }
             }
         }
     }

@@ -17,8 +17,8 @@ class CategoryDetailViewModel(app: Application, state: SavedStateHandle) : Andro
     private val repository = (app as AniShelfApp).container.repository
     private val categoryId: Long = state.get<Long>("categoryId") ?: 0L
 
-    val category: StateFlow<CategoryEntity?> = repository.observeCategories()
-        .map { list -> list.firstOrNull { it.id == categoryId } }
+    internal val categoryRecord = repository.observeCategories()
+        .map { list -> LocalRecord(list.firstOrNull { it.id == categoryId }) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val contents = combine(repository.observeEntries(), repository.observeCategoryRefs()) { all, refs ->

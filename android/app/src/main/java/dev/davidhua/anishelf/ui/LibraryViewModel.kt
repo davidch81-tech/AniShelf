@@ -15,6 +15,7 @@ import dev.davidhua.anishelf.data.MallibWriter
 import dev.davidhua.anishelf.data.WatchStatus
 import dev.davidhua.anishelf.reminder.ReminderNotifier
 import dev.davidhua.anishelf.reminder.ReminderScheduler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -140,7 +141,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val _hideDropped = container.hideDropped
     val hideDropped: StateFlow<Boolean> = _hideDropped.asStateFlow()
 
-    val categories: StateFlow<List<CategoryEntity>> = repository.observeCategories()
+    internal val categorySnapshot = repository.observeCategories()
+        .map<List<CategoryEntity>, List<CategoryEntity>?> { it }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+    val categories = categorySnapshot.map { it.orEmpty() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     /** 每个分类里最多 4 张海报，用于分类卡右侧的拼贴。 */
@@ -166,7 +170,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         .map { refs -> refs.groupBy({ it.entryId }, { it.categoryId }).mapValues { it.value.toSet() } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    private val entriesWithCategories = combine(entries, categoryRefs) { list, refs -> list to refs }
+    private val entriesWithCategories = combine(repository.observeEntries(), categoryRefs) { list, refs -> list to refs }
 
     private val filterSets = combine(_statusFilters, _typeFilters) { statuses, types ->
         statuses to types
@@ -202,9 +206,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    val visibleEntries: StateFlow<List<EntryEntity>> =
+    val visibleEntries: StateFlow<List<EntryEntity>?> =
         combine(filtered, _sort) { list, sort -> list.sortedWith(LibrarySort.comparator(sort)) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val stats: StateFlow<LibraryStats> = combine(entries, repository.observeEntriesWithEpisodeNotes()) { list, notesCount ->
         var watchedMinutes = 0
@@ -240,6 +244,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _busy = MutableStateFlow<String?>(null)
     val busy: StateFlow<String?> = _busy.asStateFlow()
+
+    private val _importResult = MutableStateFlow<String?>(null)
+    internal val importResult = _importResult.asStateFlow()
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 16)
     val events = _events.asSharedFlow()
@@ -703,8 +710,10 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun importLibrary(uri: Uri) {
+        if (_busy.value != null) return
+        _importResult.value = null
+        _busy.value = "读取导出文件…"
         viewModelScope.launch {
-            _busy.value = "读取导出文件…"
             try {
                 val context = getApplication<Application>()
                 val summary = withContext(Dispatchers.IO) {
@@ -730,14 +739,20 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
-                _events.emit("已导入 ${summary.imported} 条")
-
-                if (prefs.autoPreloadImages) preloadImages()
-            } catch (t: Throwable) {
-                _events.emit(t.message ?: "导入失败")
+                val message = "已导入 ${summary.imported} 条"
+                _importResult.value = message
+                _events.emit(message)
+            } catch (ex: CancellationException) {
+                throw ex
+            } catch (ex: Exception) {
+                val message = ex.message ?: "导入失败"
+                _importResult.value = message
+                _events.emit(message)
+                return@launch
             } finally {
                 _busy.value = null
             }
+            if (prefs.autoPreloadImages) preloadImages()
         }
     }
 

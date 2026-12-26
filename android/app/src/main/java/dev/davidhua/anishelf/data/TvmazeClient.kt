@@ -45,6 +45,7 @@ class TvmazeClient {
         imdbId: String?,
         fromMillis: Long,
         toMillis: Long,
+        reportFailure: Boolean = false,
     ): List<AiringEpisode> = withContext(Dispatchers.IO) {
         val imdb = imdbId?.trim().orEmpty()
         if (!imdb.startsWith("tt")) return@withContext emptyList()
@@ -66,11 +67,14 @@ class TvmazeClient {
                     airDate = o.string("airdate"),
                 )
             }.sortedBy { it.startsAtMillis }
-        }.getOrDefault(emptyList())
+        }.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException || reportFailure) throw it
+            emptyList()
+        }
     }
 
     private fun showIdByImdb(imdbId: String): Int? {
-        val hit = get("https://api.tvmaze.com/lookup/shows", mapOf("imdb" to imdbId))
+        val hit = get("https://api.tvmaze.com/lookup/shows", mapOf("imdb" to imdbId), allowMissing = true)
         return hit.int("id")
     }
 
@@ -86,7 +90,7 @@ class TvmazeClient {
         }
     }
 
-    private fun get(url: String, params: Map<String, String>): JsonObject {
+    private fun get(url: String, params: Map<String, String>, allowMissing: Boolean): JsonObject {
         val builder = url.toHttpUrl().newBuilder()
         params.forEach { (k, v) -> builder.addQueryParameter(k, v) }
         val request = Request.Builder()
@@ -94,6 +98,7 @@ class TvmazeClient {
             .header("Accept", "application/json")
             .build()
         http.newCall(request).execute().use { response ->
+            if (allowMissing && response.code == 404) return JsonObject(emptyMap())
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw IOException("TVmaze 请求失败（HTTP ${response.code}）")
             return json.parseToJsonElement(body).jsonObject

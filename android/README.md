@@ -24,6 +24,17 @@ Windows 使用 `gradlew.bat`。首次构建需要联网获取 Gradle 8.9 和 Mav
 
 ## 数据与外部服务
 
-- 在「设置 → 同步与数据」中导入或导出 JSON。[示例文件](sample/anishelf-export-sample.json) 只包含虚构条目。Android 端使用本地数据库，和 Apple 端通过文件交换数据。
+- 在「设置 → 同步与数据 → 备份与恢复」中导入或导出 `.mallib` 和 AniShelf JSON。[示例文件](sample/anishelf-export-sample.json) 只包含虚构条目。Android 端使用本地数据库，和 Apple 端通过文件交换数据。
 - 在「设置 → 元数据与图片」中输入自己的 TMDb API 密钥。应用使用 TMDb 获取资料和图片，使用 TVmaze 补充播出时间。
 - 「智能功能」支持选配 OpenAI 兼容服务或 Gemini。使用 AI 分类时，分类要求和资料库标题会发送至所配置的服务。请使用可信的 HTTPS 地址。
+
+## 已知问题
+
+- **系统选择器侧栏的「下载」可能看不到备份**（0.1.29）。在 Xiaomi 15 Pro（Android 17）实测，
+  从侧栏「下载」进入 AndroMeld 的传输子目录时，JSON 所在目录显示「无任何文件」。
+  在同一侧栏选「Xiaomi 15 Pro」，依次进入「Download → AndroMeld → 对应传输子目录」可找到文件。
+  系统选择器侧栏未列出 MT 管理器或 Google 文件极客。
+- **导入方法**。在文件极客中进入「内部存储 → Download → AndroMeld」下对应的传输目录，
+  长按一个 `.mallib` 或 AniShelf `.json` 文件，点「分享 → 导入到 AniShelf」，再确认导入。
+  如果 MT 管理器点击「分享」后没有弹出分享面板，可以改用文件极客。
+  导入会合并到本机资料库，并更新匹配的条目。

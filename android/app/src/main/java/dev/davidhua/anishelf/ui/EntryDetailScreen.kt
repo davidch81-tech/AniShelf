@@ -1,12 +1,12 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
-
 package dev.davidhua.anishelf.ui
 
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import dev.davidhua.anishelf.ui.theme.GroupedItemSpacing
+import dev.davidhua.anishelf.ui.theme.ArtworkColorTheme
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
-import androidx.core.graphics.drawable.toBitmap
-import androidx.compose.foundation.background
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,11 +14,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -28,62 +30,59 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
-import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.MoreVert
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material.icons.automirrored.outlined.Label
-import androidx.compose.material.icons.outlined.Bookmark
-import androidx.compose.material.icons.outlined.Description
-import androidx.compose.ui.graphics.vector.ImageVector
-import coil.compose.SubcomposeAsyncImage
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberDatePickerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.EpisodeInfo
 import dev.davidhua.anishelf.data.EpisodeNoteEntity
 import dev.davidhua.anishelf.data.MetadataCodec
 import dev.davidhua.anishelf.data.SeasonSummary
 import dev.davidhua.anishelf.data.progressForSeason
+import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -98,11 +97,13 @@ fun EntryDetailScreen(
     reopenEpisodes: Boolean = false,
     onReopenConsumed: () -> Unit = {},
 ) {
-    val entry by vm.entry.collectAsStateWithLifecycle()
+    val record by vm.entryRecord.collectAsStateWithLifecycle()
+    val entry = record?.value
     val notes by vm.notes.collectAsStateWithLifecycle()
     val credits by vm.credits.collectAsStateWithLifecycle()
     val episodes by vm.episodes.collectAsStateWithLifecycle()
-    val loadingSeason by vm.loadingSeason.collectAsStateWithLifecycle()
+    val loadingSeasons by vm.loadingSeasons.collectAsStateWithLifecycle()
+    val seasonErrors by vm.seasonErrors.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
     val categoryIds by vm.categoryIds.collectAsStateWithLifecycle()
     val categoryRows by vm.categoryRows.collectAsStateWithLifecycle()
@@ -112,9 +113,11 @@ fun EntryDetailScreen(
     val showDetailLogo by vm.showDetailLogo.collectAsStateWithLifecycle()
     val allEntries by vm.allEntries.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
-    var showCategories by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var showCategories by rememberSaveable { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
-    var showEpisodes by remember { mutableStateOf(false) }
+    var showEpisodes by rememberSaveable { mutableStateOf(false) }
+    var returnSeason by rememberSaveable { mutableStateOf<Int?>(null) }
+    val episodeListState = rememberLazyListState()
     LaunchedEffect(reopenEpisodes) {
         if (reopenEpisodes) {
             showEpisodes = true
@@ -127,247 +130,240 @@ fun EntryDetailScreen(
 
     val listState = rememberLazyListState()
     val reduceMotion by vm.reduceMotion.collectAsStateWithLifecycle()
-    val dark = androidx.compose.foundation.isSystemInDarkTheme() ||
-        dev.davidhua.anishelf.ui.theme.ImmersiveMode.forceDark
-    val detailScheme = if (posterAccent != null) {
-        // 整套 Material You 配色都由剧照主色推导（背景、卡片、按钮一起变）
-        dev.davidhua.anishelf.ui.theme.schemeForAccent(posterAccent!!, dark)
-    } else {
-        MaterialTheme.colorScheme
-    }
+    val detailScheme = entryDetailColors(posterAccent)
 
-    ExpressivePage(colors = detailScheme) {
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            val item = entry
-            if (item != null) {
-                DetailTopBar(
-                    item = item, refreshing = refreshing, onBack = onBack,
-                    onRematch = vm::rematch, onRefresh = vm::refreshData, onFavorite = vm::toggleFavorite,
-                    onCategories = { showCategories = true }, onDelete = { showDelete = true },
-                    onOpenUrl = onOpenUrl,
-                )
-            } else {
-                androidx.compose.material3.TopAppBar(
-                    title = { Text("作品详情") },
-                    navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
-                )
-            }
-        },
-    ) { padding ->
-        val item = entry
-        if (item == null) {
-            Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) { LoadingIndicator() }
-        } else {
-            LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize().padding(padding),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                item("identity") { HeroHeader(item, showDetailLogo) }
-                item("record") {
-                    DetailRecordMosaic(
-                        item, vm, notes.size, credits, reduceMotion,
-                        onNotebook = { onOpenNotebook(1, 0) },
-                        onEpisodes = { showEpisodes = true },
-                        onPerson = { personSheet = it },
+    val collapseDistance = with(LocalDensity.current) { 180.dp.toPx() }
+    val scrollProgress by remember(listState, collapseDistance) {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / collapseDistance).coerceIn(0f, 1f)
+        }
+    }
+    var actionPanel by rememberSaveable { mutableStateOf<String?>(null) }
+    BackHandler(enabled = actionPanel != null) { actionPanel = null }
+    val context = LocalContext.current
+
+    ArtworkColorTheme(colors = detailScheme) {
+        Scaffold(
+            snackbarHost = { if (!showEpisodes) AppSnackbarHost(snackbar) },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                if (entry == null) {
+                    TopAppBar(
+                        title = { Text("作品详情") },
+                        navigationIcon = {
+                            PageBackButton(onClick = onBack)
+                        },
                     )
                 }
-                item("overview") { OverviewCard(item, reduceMotion) }
-                if (categoryRows.isNotEmpty()) {
-                    item("categories") { CategorySection(rows = categoryRows, onOpenCategory = onOpenCategory) }
-                }
-                item("attribution") { AttributionFooter() }
-            }
-        }
-    }
-
-    if (showEpisodes && entry != null) {
-        ModalBottomSheet(
-            onDismissRequest = { showEpisodes = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            EpisodesSheet(
-                item = entry!!,
-                episodes = episodes,
-                notes = notes,
-                favorites = favoriteEpisodes,
-                loadingSeason = loadingSeason,
-                onLoadSeason = vm::loadSeason,
-                onOpenEpisode = { season, number ->
-                    showEpisodes = false
-                    onOpenEpisode(season, number)
-                },
-                onRefreshSeasons = vm::refreshSeasons,
-            )
-        }
-    }
-
-    personSheet?.let { personName ->
-        ModalBottomSheet(
-            onDismissRequest = { personSheet = null },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            PersonWorksSheet(
-                personName = personName,
-                entries = vm.entriesFeaturing(personName, allEntries),
-                onOpenEntry = { id ->
-                    personSheet = null
-                    onOpenEntry(id)
-                },
-            )
-        }
-    }
-
-    if (showCategories) {
-        CategoryMembershipSheet(categories, categoryIds, { showCategories = false }, vm::updateCategories)
-    }
-
-    if (showDelete) {
-        AlertDialog(
-            onDismissRequest = { showDelete = false },
-            title = { Text("从资料库删除？") },
-            text = { Text("只删除手机上的这一条记录，不会影响 iPhone 上的数据。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    showDelete = false
-                    vm.delete(onBack)
-                }) { Text("删除") }
             },
-            dismissButton = { TextButton(onClick = { showDelete = false }) { Text("取消") } },
-        )
-    }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun DetailTopBar(
-    item: EntryEntity,
-    refreshing: Boolean,
-    onBack: () -> Unit,
-    onRematch: () -> Unit,
-    onRefresh: () -> Unit,
-    onFavorite: () -> Unit,
-    onCategories: () -> Unit,
-    onDelete: () -> Unit,
-    onOpenUrl: (String) -> Unit,
-) {
-    var menuOpen by remember { mutableStateOf(false) }
-    androidx.compose.material3.TopAppBar(
-        title = { Text(item.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") } },
-        actions = {
-            Box {
-                IconButton(onClick = { menuOpen = true }) { Icon(Icons.Outlined.MoreVert, "更多操作") }
-                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                    DropdownMenuItem(
-                        text = { Text(if (refreshing) "正在刷新…" else "刷新元数据") }, enabled = !refreshing,
-                        onClick = { menuOpen = false; onRefresh() },
-                    )
-                    DropdownMenuItem(
-                        text = { Text("添加到分类") },
-                        onClick = { menuOpen = false; onCategories() },
-                    )
-                    DropdownMenuItem(text = { Text("重新匹配 TMDb") }, onClick = { menuOpen = false; onRematch() })
-                    DropdownMenuItem(
-                        text = { Text(if (item.favorite) "取消收藏" else "收藏") },
-                        leadingIcon = { Icon(if (item.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder, null) },
-                        onClick = { menuOpen = false; onFavorite() },
-                    )
-                    val encoded = java.net.URLEncoder.encode(item.title, "UTF-8")
-                    val links = listOfNotNull(
-                        tmdbPageUrl(item)?.let { "TMDb 专页" to it },
-                        "在 Bilibili 搜索" to "bilibili://search?keyword=$encoded",
-                        "在 YouTube 搜索" to "https://www.youtube.com/results?search_query=$encoded",
-                        "在 Vidhub 搜索" to "vidhub://search?keyword=$encoded",
-                    )
-                    HorizontalDivider()
-                    links.forEach { (label, url) ->
-                        DropdownMenuItem(text = { Text(label) }, onClick = { menuOpen = false; onOpenUrl(url) })
-                    }
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = { Text("从资料库删除", color = MaterialTheme.colorScheme.error) },
-                        onClick = { menuOpen = false; onDelete() },
-                    )
-                }
-            }
-        },
-    )
-}
-
-@Composable
-private fun HeroHeader(item: EntryEntity, showLogo: Boolean) {
-    val still = backdropUrl(item.backdropPath) ?: posterUrl(item.posterPath, 500)
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-            val frame = Modifier.fillMaxWidth().aspectRatio(16f / 9f)
-            if (still != null) {
-                AsyncImage(model = still, contentDescription = "作品剧照", modifier = frame, contentScale = ContentScale.Crop)
+        ) { padding ->
+            val item = entry
+            if (item == null) {
+                ContentState(
+                    if (record == null) "正在加载作品详情" else "该作品已不在资料库中",
+                    Modifier.fillMaxSize().padding(padding),
+                    loading = record == null,
+                    action = "返回",
+                    onAction = if (record == null) null else onBack,
+                )
             } else {
-                Box(frame, contentAlignment = Alignment.Center) {
-                    Icon(Icons.Outlined.Movie, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                Box(Modifier.fillMaxSize().padding(padding).navigationBarsPadding()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(bottom = 24.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        item("artwork") {
+                            DetailHeroArtwork(
+                                item = item,
+                                reduceMotion = reduceMotion,
+                                scrollOffset = { listState.firstVisibleItemScrollOffset },
+                                scrollProgress = { scrollProgress },
+                            )
+                        }
+                        item("identity") { DetailIdentity(item, showDetailLogo) }
+                        item("actions") {
+                            Column(
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                DetailQuickActions(
+                                    isFavorite = item.favorite,
+                                    activePanel = actionPanel,
+                                    onSearchClick = { actionPanel = "search".takeUnless { it == actionPanel } },
+                                    onShareClick = {
+                                        actionPanel = null
+                                        shareTitle(context, item)
+                                    },
+                                    onFavoriteToggle = vm::toggleFavorite,
+                                    onMoreClick = { actionPanel = "more".takeUnless { it == actionPanel } },
+                                )
+                                actionPanel?.let { panel ->
+                                    DetailActionPanel(
+                                        panel = panel,
+                                        item = item,
+                                        refreshing = refreshing,
+                                        onDismiss = { actionPanel = null },
+                                        onOpenUrl = { url ->
+                                            actionPanel = null
+                                            onOpenUrl(url)
+                                        },
+                                        onRefresh = {
+                                            actionPanel = null
+                                            vm.refreshData()
+                                        },
+                                        onAddToCategory = {
+                                            actionPanel = null
+                                            showCategories = true
+                                        },
+                                        onRematch = {
+                                            actionPanel = null
+                                            vm.rematch()
+                                        },
+                                        onDelete = {
+                                            actionPanel = null
+                                            showDelete = true
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                        item("record") {
+                            DetailRecordMosaic(
+                                item, vm, notes.size, credits, reduceMotion,
+                                onNotebook = { onOpenNotebook(1, 0) },
+                                onEpisodes = { showEpisodes = true },
+                                onPerson = { personSheet = it },
+                            )
+                        }
+                        item("overview") { OverviewCard(item, reduceMotion) }
+                        if (categoryRows.isNotEmpty()) {
+                            item("categories") { CategorySection(rows = categoryRows, onOpenCategory = onOpenCategory) }
+                        }
+                        item("attribution") { AttributionFooter() }
+                    }
+                    DetailNavigationBar(item.title, scrollProgress, reduceMotion, onBack)
                 }
             }
         }
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                val logo = item.logoPath
-                if (logo != null && showLogo) {
-                    var paleLogo by remember(logo) { mutableStateOf<Boolean?>(null) }
-                    val plate = when (paleLogo) {
-                        true -> Color(0xFF303035)
-                        false -> Color(0xFFF1EDE8)
-                        null -> MaterialTheme.colorScheme.surfaceContainerLow
-                    }
-                    Surface(shape = RoundedCornerShape(18.dp), color = plate) {
-                        SubcomposeAsyncImage(
-                            model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
-                                .data("https://image.tmdb.org/t/p/w500$logo").allowHardware(false).transformations(TrimTransparentTransformation()).build(),
-                            contentDescription = item.title,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp, max = 76.dp).padding(8.dp),
-                            contentScale = ContentScale.Fit,
-                            onSuccess = { state -> paleLogo = logoUsesLightInk(state.result.drawable) },
-                            loading = { Text(item.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface) },
-                            error = { Text(item.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface) },
-                        )
-                    }
-                } else Text(item.title, style = MaterialTheme.typography.titleLarge)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                val seasons = MetadataCodec.seasons(item).count { it.seasonNumber > 0 }
-                val date = item.releaseDate?.takeIf(String::isNotBlank) ?: item.year?.toString()
-                val production = MetadataCodec.productionCompanies(item).take(2).joinToString("、")
-                val seasonLabel = when {
-                    item.animeType == "movie" -> item.runtimeMinutes?.let { "$it 分钟" }
-                    item.animeType == "season" -> item.seasonNumber?.let { "第 $it 季" }
-                    seasons > 0 -> "共 $seasons 季"
-                    else -> null
-                }
-                val tags = MetadataCodec.genres(item)
-                    .filterNot { it.trim().lowercase() in setOf("动画", "動畫", "animation", "anime", "アニメーション") }
-                val facts = listOfNotNull(
-                    listOfNotNull(date, seriesStatusLabel(item.seriesStatus)).joinToString(" · ").ifBlank { null },
-                    production.ifBlank { null },
-                    listOfNotNull(seasonLabel, item.totalEpisodes?.takeIf { it > 0 && item.animeType != "movie" }?.let { "$it 集" })
-                        .joinToString(" · ").ifBlank { null },
-                    tags.joinToString(" · ").ifBlank { null },
+
+        if (showEpisodes && entry != null) {
+            AppSheet(onDismiss = { showEpisodes = false }) {
+                val refreshingSeasons by vm.refreshingSeasons.collectAsStateWithLifecycle()
+                val refreshFailed by vm.seasonRefreshFailed.collectAsStateWithLifecycle()
+                SnackbarHost(snackbar)
+                EpisodesSheet(
+                    item = entry!!,
+                    listState = episodeListState,
+                    initialSeason = returnSeason,
+                    episodes = episodes,
+                    notes = notes,
+                    favorites = favoriteEpisodes,
+                    loadingSeasons = loadingSeasons,
+                    seasonErrors = seasonErrors,
+                    onLoadSeason = { season ->
+                        returnSeason = season
+                        vm.loadSeason(season)
+                    },
+                    onOpenEpisode = { season, number ->
+                        showEpisodes = false
+                        onOpenEpisode(season, number)
+                    },
+                    refreshing = refreshingSeasons,
+                    refreshFailed = refreshFailed,
+                    onRefreshSeasons = vm::refreshSeasons,
                 )
-                if (facts.isEmpty()) Text("暂无资料", style = MaterialTheme.typography.bodySmall)
-                facts.forEachIndexed { index, text ->
-                    Text(text, style = MaterialTheme.typography.bodySmall,
-                        color = if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+
+        personSheet?.let { personName ->
+            AppSheet(onDismiss = { personSheet = null }) {
+                PersonWorksSheet(
+                    personName = personName,
+                    entries = vm.entriesFeaturing(personName, allEntries),
+                    onOpenEntry = { id ->
+                        personSheet = null
+                        onOpenEntry(id)
+                    },
+                )
+            }
+        }
+
+        if (showCategories) {
+            CategoryMembershipSheet(categories, categoryIds, { showCategories = false }, vm::updateCategories)
+        }
+
+        if (showDelete) {
+            entry?.let { item ->
+                DeleteEntryDialog(item.title, onDismiss = { showDelete = false }) {
+                    vm.delete(onBack)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailIdentity(item: EntryEntity, showLogo: Boolean) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val maxLogoHeight = maxOf(76.dp, with(LocalDensity.current) { 60.sp.toDp() })
+        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            val logo = item.logoPath
+            if (!logo.isNullOrBlank() && showLogo) {
+                var paleLogo by remember(logo) { mutableStateOf<Boolean?>(null) }
+                val plate = when (paleLogo) {
+                    true -> Color(0xFF303035)
+                    false -> Color(0xFFF1EDE8)
+                    null -> MaterialTheme.colorScheme.surfaceContainerLow
+                }
+                Surface(shape = RoundedCornerShape(18.dp), color = plate) {
+                    SubcomposeAsyncImage(
+                        model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                            .data("https://image.tmdb.org/t/p/w500$logo").allowHardware(false).transformations(TrimTransparentTransformation()).build(),
+                        contentDescription = item.title,
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp, max = maxLogoHeight).padding(8.dp),
+                        contentScale = ContentScale.Fit,
+                        onSuccess = { state -> paleLogo = logoUsesLightInk(state.result.drawable) },
+                        loading = { Text(item.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                        error = { Text(item.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    )
+                }
+            } else Text(item.title, style = MaterialTheme.typography.titleLarge)
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            val seasons = MetadataCodec.seasons(item).count { it.seasonNumber > 0 }
+            val releaseDate = remember(item.releaseDate) {
+                item.releaseDate?.trim()?.substringBefore('T')?.let { raw ->
+                    runCatching { LocalDate.parse(raw) }.getOrNull()
+                }
+            }
+            val date = releaseDate?.toString() ?: item.year?.toString()
+            val production = MetadataCodec.productionCompanies(item).take(2).joinToString("、")
+            val seasonLabel = when {
+                item.animeType == "movie" -> item.runtimeMinutes?.let { "$it 分钟" }
+                item.animeType == "season" -> item.seasonNumber?.let { "第 $it 季" }
+                seasons > 0 -> "共 $seasons 季"
+                else -> null
+            }
+            val tags = MetadataCodec.genres(item)
+                .filterNot { it.trim().lowercase() in setOf("动画", "動畫", "animation", "anime", "アニメーション") }
+            val facts = listOfNotNull(
+                listOfNotNull(date, seriesStatusLabel(item.seriesStatus)).joinToString(" · ").ifBlank { null },
+                production.ifBlank { null },
+                listOfNotNull(seasonLabel, item.totalEpisodes?.takeIf { it > 0 && item.animeType != "movie" }?.let { "$it 集" })
+                    .joinToString(" · ").ifBlank { null },
+                tags.joinToString(" · ").ifBlank { null },
+            )
+            if (facts.isEmpty()) Text("暂无资料", style = MaterialTheme.typography.bodySmall)
+            facts.forEachIndexed { index, text ->
+                Text(text, style = MaterialTheme.typography.bodySmall,
+                    color = if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -459,7 +455,7 @@ private fun CategorySection(
     DetailCard {
         SectionTitle(Icons.AutoMirrored.Outlined.Label, "分类")
         Spacer(modifier = Modifier.height(8.dp))
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(GroupedItemSpacing)) {
             rows.forEachIndexed { index, row ->
                 Surface(
                     onClick = { onOpenCategory(row.id) },
@@ -492,16 +488,21 @@ private fun CategorySection(
 @Composable
 private fun EpisodesSheet(
     item: EntryEntity,
+    listState: LazyListState,
+    initialSeason: Int?,
     episodes: List<EpisodeInfo>,
     notes: List<EpisodeNoteEntity>,
     favorites: Set<Pair<Int, Int>>,
-    loadingSeason: Int?,
+    loadingSeasons: Set<Int>,
+    seasonErrors: Map<Int, String>,
     onLoadSeason: (Int) -> Unit,
     onOpenEpisode: (Int, Int) -> Unit,
-    onRefreshSeasons: () -> Unit = {},
+    refreshing: Boolean,
+    refreshFailed: Boolean,
+    onRefreshSeasons: () -> Unit,
 ) {
     val haptics = rememberHaptics()
-    val storedSeasons = MetadataCodec.seasons(item)
+    val storedSeasons = MetadataCodec.seasons(item).distinctBy { it.seasonNumber }
     // 兜底：即使还没拿到 TMDb 的季列表，也从已缓存的分集里推断出每一季
     val episodeSeasons = episodes
         .groupBy { it.seasonNumber }
@@ -521,52 +522,64 @@ private fun EpisodesSheet(
         )
     }
     var expanded by remember {
-        mutableStateOf<Int?>(if (item.animeType == "season") item.seasonNumber ?: 1 else seasons.firstOrNull()?.seasonNumber)
+        val previous = initialSeason?.takeIf { number -> seasons.any { it.seasonNumber == number } }
+        val default = if (item.animeType == "season") item.seasonNumber ?: 1 else seasons.firstOrNull()?.seasonNumber
+        mutableStateOf(previous ?: default)
+    }
+
+    LaunchedEffect(expanded) {
+        expanded?.let(onLoadSeason)
     }
 
     val knownEpisodes = episodes.size
     val expectedEpisodes = item.totalEpisodes ?: 0
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-        Text("剧集", style = MaterialTheme.typography.headlineSmall)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                text = "共 ${seasons.size} 季",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            TextButton(onClick = onRefreshSeasons) { Text("刷新季列表") }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxWidth().heightIn(max = 600.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(GroupedItemSpacing),
+    ) {
+        item("header") {
+            SheetTitle("剧集")
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "共 ${seasons.size} 季",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(enabled = !refreshing, onClick = onRefreshSeasons) {
+                    Text(if (refreshing) "正在刷新…" else if (refreshFailed) "重试刷新" else "刷新季列表")
+                }
+            }
+            if (refreshFailed) SheetError("季列表刷新失败，请检查 TMDb 匹配和网络后重试。")
+            if (expectedEpisodes > knownEpisodes && knownEpisodes > 0) {
+                Text(
+                    text = "已缓存 $knownEpisodes / $expectedEpisodes 集，展开季可加载其余剧集。" +
+                        "季数有误时可重新匹配 TMDb。",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
         }
-        if (expectedEpisodes > knownEpisodes && knownEpisodes > 0) {
-            Text(
-                text = "已缓存 $knownEpisodes / $expectedEpisodes 集，展开季可加载其余剧集。" +
-                    "季数有误时可重新匹配 TMDb。",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Spacer(modifier = Modifier.height(8.dp))
-        LazyColumn(
-            modifier = Modifier.heightIn(max = 460.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            seasons.forEachIndexed { seasonIndex, season ->
-                val open = expanded == season.seasonNumber
-                item(key = "s${season.seasonNumber}") {
-                    Surface(
-                        shape = if (open) groupedItemShape(0, 2) else groupedItemShape(seasonIndex, seasons.size),
-                        color = if (open) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        tonalElevation = 0.dp,
-                        shadowElevation = 0.dp,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
+        seasons.forEachIndexed { seasonIndex, season ->
+            val open = expanded == season.seasonNumber
+            item(key = "s${season.seasonNumber}") {
+                Surface(
+                    shape = if (open) groupedItemShape(0, 2) else groupedItemShape(seasonIndex, seasons.size),
+                    color = if (open) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp,
+                    shadowElevation = 0.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .semantics { stateDescription = if (open) "已展开" else "已收起" }
                             .clickable {
                                 haptics.tick()
                                 expanded = if (open) null else season.seasonNumber
-                                if (!open) onLoadSeason(season.seasonNumber)
                             }
                             .padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -584,62 +597,65 @@ private fun EpisodesSheet(
                             contentDescription = null,
                         )
                     }
-                    }
-                }
-                if (open) {
-                    val seasonEpisodes = episodes.filter { it.seasonNumber == season.seasonNumber }.sortedBy { it.number }
-                    when {
-                        loadingSeason == season.seasonNumber && seasonEpisodes.isEmpty() -> item {
-                            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                                LoadingIndicator(Modifier.size(36.dp))
-                            }
-                        }
-                        seasonEpisodes.isEmpty() -> item {
-                            Text(
-                                text = "这一季还没有分集数据，右上角菜单里刷新试试。",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(vertical = 8.dp),
-                            )
-                        }
-                        else -> itemsIndexed(
-                            seasonEpisodes,
-                            key = { _, episode -> "e${episode.seasonNumber}-${episode.number}" },
-                        ) { episodeIndex, episode ->
-                            Surface(
-                                shape = groupedItemShape(episodeIndex + 1, seasonEpisodes.size + 1),
-                                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                                tonalElevation = 0.dp,
-                                shadowElevation = 0.dp,
-                            ) {
-                                EpisodeRow(
-                                    episode = episode,
-                                    watched = item.progressForSeason(episode.seasonNumber) >= episode.number,
-                                    favorite = (episode.seasonNumber to episode.number) in favorites,
-                                    onClick = { onOpenEpisode(episode.seasonNumber, episode.number) },
-                                )
-                            }
-                        }
-                    }
                 }
             }
-            if (notes.isNotEmpty()) {
-                item(key = "notes") {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 12.dp),
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                    )
-                    Text(
-                        "分集笔记（${notes.size}）",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    notes.forEach { note -> EpisodeNoteRow(note) }
+            if (open) {
+                val watchedThrough = item.progressForSeason(season.seasonNumber)
+                val seasonEpisodes = episodes.filter { it.seasonNumber == season.seasonNumber }.sortedBy { it.number }
+                when {
+                    season.seasonNumber in loadingSeasons && seasonEpisodes.isEmpty() -> item {
+                        Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                            ContentLoading("正在加载分集", Modifier.size(36.dp))
+                        }
+                    }
+                    season.seasonNumber in seasonErrors && seasonEpisodes.isEmpty() -> item {
+                        RetryNotice(seasonErrors.getValue(season.seasonNumber)) { onLoadSeason(season.seasonNumber) }
+                    }
+                    seasonEpisodes.isEmpty() -> item {
+                        Text(
+                            text = "暂时没有可显示的分集。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                        TextButton(onClick = { onLoadSeason(season.seasonNumber) }) { Text("重新加载分集") }
+                    }
+                    else -> itemsIndexed(
+                        seasonEpisodes,
+                        key = { _, episode -> "e${episode.seasonNumber}-${episode.number}" },
+                    ) { episodeIndex, episode ->
+                        Surface(
+                            shape = groupedItemShape(episodeIndex + 1, seasonEpisodes.size + 1),
+                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                            tonalElevation = 0.dp,
+                            shadowElevation = 0.dp,
+                        ) {
+                            EpisodeRow(
+                                episode = episode,
+                                watched = watchedThrough >= episode.number,
+                                favorite = (episode.seasonNumber to episode.number) in favorites,
+                                onClick = { onOpenEpisode(episode.seasonNumber, episode.number) },
+                            )
+                        }
+                    }
                 }
             }
         }
-        Spacer(modifier = Modifier.height(24.dp))
+        if (notes.isNotEmpty()) {
+            item(key = "notes") {
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 12.dp),
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                )
+                Text(
+                    "分集笔记（${notes.size}）",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+            }
+            items(notes) { note -> EpisodeNoteRow(note) }
+        }
     }
 }
 
@@ -649,40 +665,42 @@ private fun PersonWorksSheet(
     entries: List<EntryEntity>,
     onOpenEntry: (Long) -> Unit,
 ) {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-        Text(personName, style = MaterialTheme.typography.titleMedium)
-        Text(
-            text = if (entries.isEmpty()) "资料库里没有其他参演作品" else "资料库里的其他作品（${entries.size}）",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        LazyColumn(modifier = Modifier.heightIn(max = 480.dp)) {
-            items(entries, key = { it.id }) { entry ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenEntry(entry.id) }
-                        .padding(vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Card(shape = RoundedCornerShape(6.dp), modifier = Modifier.width(44.dp).aspectRatio(2f / 3f)) {
-                        PosterImage(entry = entry)
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(entry.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            listOfNotNull(entry.year?.toString(), progressText(entry)).joinToString(" · "),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
+    LazyColumn(
+        modifier = Modifier.fillMaxWidth().heightIn(max = 540.dp),
+        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
+    ) {
+        item("header") {
+            SheetTitle(personName)
+            Text(
+                text = if (entries.isEmpty()) "资料库里没有其他参演作品" else "资料库里的其他作品（${entries.size}）",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+        items(entries, key = { it.id }) { entry ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenEntry(entry.id) }
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Card(shape = RoundedCornerShape(6.dp), modifier = Modifier.width(44.dp).aspectRatio(2f / 3f)) {
+                    PosterImage(entry = entry)
                 }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(entry.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        listOfNotNull(entry.year?.toString(), progressText(entry)).joinToString(" · "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, contentDescription = null)
             }
         }
-        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
@@ -713,7 +731,7 @@ internal fun DatePickerModal(raw: String?, onDismiss: () -> Unit, onPick: (Strin
     DatePickerDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = state.selectedDateMillis != null, onClick = {
                 val millis = state.selectedDateMillis
                 if (millis != null) {
                     val date = java.time.Instant.ofEpochMilli(millis)
@@ -741,20 +759,10 @@ private fun EpisodeRow(
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (episode.stillPath != null) {
-            AsyncImage(
-                model = "https://image.tmdb.org/t/p/w300${episode.stillPath}",
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.size(width = 88.dp, height = 50.dp).clip(RoundedCornerShape(8.dp)),
-            )
-        } else {
-            Box(
-                modifier = Modifier.size(width = 88.dp, height = 50.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-            )
-        }
+        Artwork(
+            url = posterUrl(episode.stillPath, 300),
+            modifier = Modifier.size(width = 88.dp, height = 50.dp).clip(RoundedCornerShape(8.dp)),
+        )
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(

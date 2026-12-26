@@ -1,5 +1,9 @@
 package dev.davidhua.anishelf.ui
 
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material3.Surface
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -33,17 +36,14 @@ import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -53,38 +53,64 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.EpisodeCredits
 import dev.davidhua.anishelf.data.EpisodeInfo
 import dev.davidhua.anishelf.data.EpisodeNoteEntity
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun EpisodeDetailScreen(
     vm: EpisodeDetailViewModel,
     onBack: () -> Unit,
     onOpenNotebook: (Int) -> Unit,
-) = ExpressivePage {
-    val entry by vm.entry.collectAsStateWithLifecycle()
+) {
+    val record by vm.entryRecord.collectAsStateWithLifecycle()
+    val entry = record?.value
+    val loading by vm.loadingEpisodes.collectAsStateWithLifecycle()
+    val failure by vm.episodeError.collectAsStateWithLifecycle()
     val episodes by vm.episodes.collectAsStateWithLifecycle()
     val notes by vm.notes.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val credits by vm.credits.collectAsStateWithLifecycle()
     val haptics = rememberHaptics()
     val snackbar = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {
         vm.events.collect { snackbar.showSnackbar(it) }
     }
 
+    val initialPage = episodes.indexOfFirst { it.number == vm.number }.coerceAtLeast(0)
+    val pagerState = if (episodes.isEmpty() || entry == null) null
+        else rememberPagerState(initialPage = initialPage, pageCount = { episodes.size })
+    val currentEpisode = pagerState?.let { episodes.getOrNull(it.currentPage) }
+
     Scaffold(
+        topBar = {
+            androidx.compose.material3.TopAppBar(
+                title = { Text("分集记录") },
+                navigationIcon = { PageBackButton(onClick = onBack) },
+                actions = {
+                    currentEpisode?.let { episode ->
+                        val isFavorite = episode.number in favorites
+                        IconButton(onClick = { haptics.tick(); vm.toggleFavorite(episode.number) }) {
+                            Icon(
+                                if (isFavorite) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
+                                if (isFavorite) "取消收藏本集" else "收藏本集",
+                                tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                },
+            )
+        },
         containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { AppSnackbarHost(snackbar) },
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
     ) { padding ->
         Column(
@@ -92,20 +118,19 @@ fun EpisodeDetailScreen(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            if (episodes.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    IconButton(onClick = onBack, modifier = Modifier.align(Alignment.TopStart).statusBarsPadding()) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
-                    }
-                    Text(
-                        text = "这一季还没有分集数据",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+            if (pagerState == null) {
+                val panel = Modifier.fillMaxSize().navigationBarsPadding()
+                when {
+                    record == null -> ContentState("正在加载作品", panel, loading = true)
+                    entry == null -> ContentState("该作品已不在资料库中", panel, action = "返回", onAction = onBack)
+                    loading -> ContentState("正在加载分集", panel, loading = true)
+                    failure != null -> ContentState(failure.orEmpty(), panel, onAction = vm::loadEpisodes)
+                    else -> ContentState("本季还没有分集资料", panel)
                 }
             } else {
-                val initialPage = episodes.indexOfFirst { it.number == vm.number }.coerceAtLeast(0)
-                val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { episodes.size })
+                failure?.let { message ->
+                    Column(Modifier.padding(horizontal = 16.dp)) { RetryNotice(message, vm::loadEpisodes) }
+                }
 
                 LaunchedEffect(pagerState.currentPage) {
                     episodes.getOrNull(pagerState.currentPage)?.let { vm.loadCredits(it.number) }
@@ -125,9 +150,6 @@ fun EpisodeDetailScreen(
                         season = vm.season,
                         note = note,
                         credits = credits[episode.number],
-                        isFavorite = episode.number in favorites,
-                        onToggleFavorite = { vm.toggleFavorite(episode.number) },
-                        onBack = onBack,
                         onOpenNotebook = { onOpenNotebook(episode.number) },
                     )
                 }
@@ -136,6 +158,8 @@ fun EpisodeDetailScreen(
                 val current = episodes[pageIndex]
                 EpisodeProgressFooter(
                     pageLabel = "${pageIndex + 1} / ${episodes.size}",
+                    onPrevious = if (pageIndex > 0) ({ scope.launch { pagerState.animateScrollToPage(pageIndex - 1) }; Unit }) else null,
+                    onNext = if (pageIndex < episodes.lastIndex) ({ scope.launch { pagerState.animateScrollToPage(pageIndex + 1) }; Unit }) else null,
                     episodeNumber = current.number,
                     watched = vm.episodeWatched(entry, current.number),
                     onMarkWatched = {
@@ -160,30 +184,12 @@ private fun EpisodePage(
     season: Int,
     note: EpisodeNoteEntity?,
     credits: EpisodeCredits?,
-    isFavorite: Boolean,
-    onToggleFavorite: () -> Unit,
-    onBack: () -> Unit,
     onOpenNotebook: () -> Unit,
 ) {
     val haptics = rememberHaptics()
     Column(
         modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
     ) {
-        Row(
-            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回") }
-            Text("分集记录", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-            IconButton(onClick = { haptics.tick(); onToggleFavorite() }) {
-                Icon(
-                    if (isFavorite) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
-                    if (isFavorite) "取消收藏本集" else "收藏本集",
-                    tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
-
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
             Text(
                 text = "${entry?.title.orEmpty()}  ›  第 $season 季",
@@ -245,11 +251,10 @@ private fun EpisodePage(
 
             if (episode.stillPath != null) {
                 Spacer(Modifier.height(18.dp))
-                AsyncImage(
-                    model = "https://image.tmdb.org/t/p/w780${episode.stillPath}",
-                    contentDescription = "本集剧照",
+                Artwork(
+                    url = backdropUrl(episode.stillPath),
+                    description = "本集剧照",
                     modifier = Modifier.fillMaxWidth().height(176.dp).clip(RoundedCornerShape(24.dp)),
-                    contentScale = ContentScale.Crop,
                 )
             }
             Spacer(Modifier.height(16.dp))
@@ -324,9 +329,12 @@ private fun EpisodePage(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EpisodeProgressFooter(
     pageLabel: String,
+    onPrevious: (() -> Unit)?,
+    onNext: (() -> Unit)?,
     episodeNumber: Int,
     watched: Boolean,
     onMarkWatched: () -> Unit,
@@ -334,17 +342,19 @@ private fun EpisodeProgressFooter(
 ) {
     var confirmRewind by rememberSaveable(episodeNumber) { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Row(
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        FlowRow(
+            modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                pageLabel,
-                modifier = Modifier.weight(1f),
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { onPrevious?.invoke() }, enabled = onPrevious != null) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一集")
+                }
+                Text(pageLabel, style = MaterialTheme.typography.labelMedium)
+                IconButton(onClick = { onNext?.invoke() }, enabled = onNext != null) {
+                    Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下一集")
+                }
+            }
             if (watched) {
                 FilledTonalButton(onClick = { confirmRewind = true }) {
                     Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -357,17 +367,12 @@ private fun EpisodeProgressFooter(
         }
     }
     if (confirmRewind) {
-        AlertDialog(
-            onDismissRequest = { confirmRewind = false },
-            title = { Text("退回本季进度？") },
-            text = { Text("本季将记录为已看 ${episodeNumber - 1} 集。这集及之后的集数将显示为未看。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    confirmRewind = false
-                    onMarkUnwatched()
-                }) { Text("退回进度") }
-            },
-            dismissButton = { TextButton(onClick = { confirmRewind = false }) { Text("取消") } },
+        ConfirmAction(
+            title = "退回本季进度？",
+            message = "本季将记录为已看 ${episodeNumber - 1} 集。这集及之后的集数将显示为未看。",
+            action = "退回进度",
+            onDismiss = { confirmRewind = false },
+            onConfirm = onMarkUnwatched,
         )
     }
 }

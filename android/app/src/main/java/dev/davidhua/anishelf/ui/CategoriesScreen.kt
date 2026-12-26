@@ -1,6 +1,8 @@
 package dev.davidhua.anishelf.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.draw.clip
@@ -18,22 +20,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.Edit
-import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import coil.compose.AsyncImage
-import androidx.compose.ui.layout.ContentScale
 import dev.davidhua.anishelf.ui.posterUrl
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,11 +35,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -56,19 +47,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.davidhua.anishelf.ui.theme.GroupedItemSpacing
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidhua.anishelf.data.CategoryEntity
 
 @OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-fun CategoriesScreen(
+internal fun CategoriesScreen(
     vm: LibraryViewModel,
     onOpenCategory: (Long) -> Unit,
     onOpenSettings: () -> Unit,
+    backdrop: LibraryBackdrop? = null,
 ) {
-    val categories by vm.categories.collectAsStateWithLifecycle()
+    val snapshot by vm.categorySnapshot.collectAsStateWithLifecycle()
+    val categories = snapshot.orEmpty()
     val counts by vm.categoryCounts.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
@@ -78,6 +73,7 @@ fun CategoriesScreen(
     var showAi by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
     var aiPrompt by remember { mutableStateOf("") }
+    var deleting by remember { mutableStateOf<CategoryEntity?>(null) }
     var editing by remember { mutableStateOf<CategoryEntity?>(null) }
     var editingName by remember { mutableStateOf("") }
     var showCreateOptions by remember { mutableStateOf(false) }
@@ -87,6 +83,9 @@ fun CategoriesScreen(
         vm.events.collect { snackbar.showSnackbar(it) }
     }
 
+    androidx.compose.runtime.DisposableEffect(backdrop) {
+        onDispose { backdrop?.origin = null }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -98,26 +97,30 @@ fun CategoriesScreen(
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { AppSnackbarHost(snackbar, aboveNavigation = true) },
         contentWindowInsets = androidx.compose.foundation.layout.WindowInsets(0, 0, 0, 0),
     ) { padding ->
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
         LazyColumn(
-            modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 120.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            modifier = backdrop?.source(Modifier.fillMaxSize()) ?: Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = floatingContentPadding() + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
+            verticalArrangement = Arrangement.spacedBy(GroupedItemSpacing),
         ) {
             if (busy != null) {
                 item {
+                    TaskProgress(busy.orEmpty())
                     Text(
                         text = busy.orEmpty(),
+                        modifier = Modifier.clearAndSetSemantics { },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
 
-            if (categories.isEmpty()) {
+            if (snapshot == null) {
+                item { ContentState("正在加载分类", Modifier.fillMaxWidth(), loading = true) }
+            } else if (categories.isEmpty()) {
                 item {
                     Text(
                         text = "还没有分类。可以手动新建，也可以用一句话让 AI 帮你分：「把运动社团相关的挑出来」这种。",
@@ -174,9 +177,10 @@ fun CategoriesScreen(
                             CategoryPosterStrip(posters[category.id].orEmpty())
                         }
                     }
-                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    AppMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
                             text = { Text("按规则重新匹配") },
+                            enabled = busy == null,
                             onClick = {
                                 menuOpen = false
                                 vm.rematchCategory(category)
@@ -194,7 +198,7 @@ fun CategoriesScreen(
                             text = { Text("删除分类", color = MaterialTheme.colorScheme.error) },
                             onClick = {
                                 menuOpen = false
-                                vm.deleteCategory(category.id)
+                                deleting = category
                             },
                         )
                     }
@@ -202,43 +206,31 @@ fun CategoriesScreen(
             }
         }
 
-        Surface(
-            shape = androidx.compose.foundation.shape.CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 3.dp,
-            shadowElevation = 8.dp,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .navigationBarsPadding()
-                .padding(start = 16.dp, bottom = 10.dp)
-                .size(56.dp)
-                .clickable {
-                    haptics.tick()
-                    showCreateOptions = true
-                },
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Outlined.Add, contentDescription = "新建分类")
-            }
-        }
+        FloatingPageAction(
+            icon = Icons.Outlined.Add,
+            label = "新建分类",
+            modifier = Modifier.align(Alignment.BottomStart).navigationBarsPadding()
+                .padding(start = 12.dp, bottom = floatingSideOffset()),
+            onClick = { haptics.tick(); showCreateOptions = true },
+        )
         }
     }
 
-    MenuSheet(visible = showCreateOptions, onDismiss = { showCreateOptions = false }) {
+    MenuSheet(visible = showCreateOptions, onDismiss = { showCreateOptions = false }, title = "选择创建方式") {
         CategoryOptionRow(
             title = "新建分类",
             subtitle = "手动起名，再自己挑条目",
-            shape = RoundedCornerShape(14.dp),
+            shape = groupedItemShape(0, 2),
         ) {
             showCreateOptions = false
             newName = ""
             showCreate = true
         }
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(GroupedItemSpacing))
         CategoryOptionRow(
             title = "AI 建分类",
             subtitle = "用一句话描述，让 AI 从资料库里挑",
-            shape = RoundedCornerShape(14.dp),
+            shape = groupedItemShape(1, 2),
         ) {
             showCreateOptions = false
             aiPrompt = ""
@@ -246,78 +238,73 @@ fun CategoriesScreen(
         }
     }
 
+    deleting?.let { category ->
+        ConfirmAction(
+            title = "删除分类？",
+            message = "将删除分类「${category.name}」及其与作品的关联。作品、观看进度和笔记仍保留在资料库中。此操作无法撤销。",
+            action = "删除分类",
+            onDismiss = { deleting = null },
+            enabled = busy == null,
+        ) { vm.deleteCategory(category.id) }
+    }
+
     if (showCreate) {
-        AlertDialog(
-            onDismissRequest = { showCreate = false },
-            title = { Text("新建分类") },
-            text = {
-                OutlinedTextField(
-                    value = newName,
-                    onValueChange = { newName = it },
-                    label = { Text("分类名") },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.createCategory(newName)
-                    showCreate = false
-                }) { Text("创建") }
-            },
-            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("取消") } },
-        )
+        InputDialog(
+            title = "新建分类",
+            action = "创建",
+            enabled = newName.isNotBlank() && busy == null,
+            onDismiss = { showCreate = false },
+            onConfirm = { vm.createCategory(newName) },
+        ) {
+            OutlinedTextField(
+                value = newName,
+                onValueChange = { newName = it },
+                label = { Text("分类名") },
+                singleLine = true,
+            )
+        }
     }
 
     if (showAi) {
-        AlertDialog(
-            onDismissRequest = { showAi = false },
-            title = { Text("用 AI 建分类") },
-            text = {
-                Column {
-                    Text(
-                        text = "描述你想怎么分，AI 会从你的资料库里挑标题。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    OutlinedTextField(
-                        value = aiPrompt,
-                        onValueChange = { aiPrompt = it },
-                        label = { Text("比如：运动社团、热血竞技类") },
-                        minLines = 2,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.createCategoryWithAi(aiPrompt)
-                    showAi = false
-                }) { Text("生成") }
-            },
-            dismissButton = { TextButton(onClick = { showAi = false }) { Text("取消") } },
-        )
+        InputDialog(
+            title = "用 AI 建分类",
+            action = "生成",
+            enabled = aiPrompt.isNotBlank() && busy == null,
+            onDismiss = { showAi = false },
+            onConfirm = { vm.createCategoryWithAi(aiPrompt) },
+        ) {
+            Column {
+                Text(
+                    text = "描述你想怎么分，AI 会从你的资料库里挑标题。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = aiPrompt,
+                    onValueChange = { aiPrompt = it },
+                    label = { Text("比如：运动社团、热血竞技类") },
+                    minLines = 2,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
     }
 
     editing?.let { category ->
-        AlertDialog(
-            onDismissRequest = { editing = null },
-            title = { Text("重命名分类") },
-            text = {
-                OutlinedTextField(
-                    value = editingName,
-                    onValueChange = { editingName = it },
-                    label = { Text("分类名") },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    vm.renameCategory(category.id, editingName)
-                    editing = null
-                }) { Text("保存") }
-            },
-            dismissButton = { TextButton(onClick = { editing = null }) { Text("取消") } },
-        )
+        InputDialog(
+            title = "重命名分类",
+            action = "保存",
+            enabled = editingName.isNotBlank() && busy == null,
+            onDismiss = { editing = null },
+            onConfirm = { vm.renameCategory(category.id, editingName) },
+        ) {
+            OutlinedTextField(
+                value = editingName,
+                onValueChange = { editingName = it },
+                label = { Text("分类名") },
+                singleLine = true,
+            )
+        }
     }
 }
 
@@ -364,10 +351,8 @@ internal fun CategoryPosterStrip(paths: List<String>) {
         horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         paths.take(4).forEach { path ->
-            AsyncImage(
-                model = posterUrl(path, 200),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
+            Artwork(
+                url = posterUrl(path, 200),
                 modifier = Modifier.weight(1f).fillMaxHeight(),
             )
         }

@@ -70,16 +70,6 @@ class CoverFlowGeometryTest {
     }
 
     @Test
-    fun landscapeMaskGrowsOutwards() {
-        assertEquals(0f, CoverFlowGeometry.landscapeMaskAlpha(0f), 0.001f)
-        assertEquals(0.12f, CoverFlowGeometry.landscapeMaskAlpha(1f), 0.001f)
-        assertEquals(0.17f, CoverFlowGeometry.landscapeMaskAlpha(2f), 0.001f)
-        assertEquals(0.40f, CoverFlowGeometry.landscapeMaskAlpha(20f), 0.001f)
-        // 中心半格内几乎透明，避免滑动时中间出现黑块
-        assertTrue(CoverFlowGeometry.landscapeMaskAlpha(0.5f) < 0.04f)
-    }
-
-    @Test
     fun outermostCardsFadeInAndOut() {
         assertEquals(1f, CoverFlowGeometry.landscapeEdgeFade(0f), 0.001f)
         assertEquals(1f, CoverFlowGeometry.landscapeEdgeFade(4f), 0.001f)

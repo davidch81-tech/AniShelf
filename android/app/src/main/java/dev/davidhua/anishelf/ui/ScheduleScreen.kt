@@ -1,22 +1,27 @@
 package dev.davidhua.anishelf.ui
 
-import androidx.compose.foundation.background
+import dev.davidhua.anishelf.data.wantsAiringReminder
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -28,14 +33,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Bookmark
 import androidx.compose.material.icons.outlined.BookmarkBorder
 import androidx.compose.material.icons.outlined.EventBusy
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -58,16 +61,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.davidhua.anishelf.ui.theme.GroupedItemSpacing
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import dev.davidhua.anishelf.data.EpisodeInfo
 import dev.davidhua.anishelf.data.MetadataCodec
-import coil.compose.AsyncImage
 import dev.davidhua.anishelf.data.premiereSchedule
 import dev.davidhua.anishelf.data.EntryEntity
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -79,19 +79,22 @@ private val weekLabels = listOf("日", "一", "二", "三", "四", "五", "六")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScheduleScreen(
+internal fun ScheduleScreen(
     vm: ScheduleViewModel,
     onBack: () -> Unit,
     onOpenEntry: (Long) -> Unit,
     showBack: Boolean = true,
+    backdrop: LibraryBackdrop? = null,
 ) {
-    val entries by vm.entries.collectAsStateWithLifecycle()
+    val observedEntries by vm.entries.collectAsStateWithLifecycle()
+    val entries = observedEntries.orEmpty()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val message by vm.message.collectAsStateWithLifecycle()
     val translations by vm.translations.collectAsStateWithLifecycle()
     val translatingKeys by vm.translating.collectAsStateWithLifecycle()
     val episodeDetails by vm.episodeDetails.collectAsStateWithLifecycle()
     val loadingEpisodes by vm.loadingEpisode.collectAsStateWithLifecycle()
+    val episodeErrors by vm.episodeErrors.collectAsStateWithLifecycle()
     val translationErrors by vm.translationErrors.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val today = remember { LocalDate.now() }
@@ -135,15 +138,16 @@ fun ScheduleScreen(
         }
     }
 
+    androidx.compose.runtime.DisposableEffect(backdrop) {
+        onDispose { backdrop?.origin = null }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text("最近播出", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     if (showBack) {
-                        IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
-                        }
+                        PageBackButton(onClick = onBack)
                     }
                 },
                 actions = {
@@ -157,7 +161,7 @@ fun ScheduleScreen(
                     }
                     IconButton(onClick = { vm.refresh() }, enabled = !busy) {
                         if (busy) {
-                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            InlineProgress("正在刷新播出时间")
                         } else {
                             Icon(Icons.Outlined.Refresh, contentDescription = "刷新")
                         }
@@ -170,10 +174,9 @@ fun ScheduleScreen(
         },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
+        val body = Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            modifier = backdrop?.source(body) ?: body,
         ) {
             WeekStrip(
                 days = days,
@@ -183,7 +186,15 @@ fun ScheduleScreen(
                 onSelect = { day -> selectedDay = day },
             )
             Spacer(modifier = Modifier.height(6.dp))
-            if (empty) {
+            val refreshFailure = message
+            if (refreshFailure != null && !empty) {
+                Column(Modifier.padding(horizontal = 20.dp)) { RetryNotice(refreshFailure, vm::refresh) }
+            }
+            if (refreshFailure != null && empty) {
+                ContentState(refreshFailure, Modifier.fillMaxSize(), onAction = vm::refresh)
+            } else if (observedEntries == null || (busy && empty)) {
+                ContentState("正在加载播出时间", Modifier.fillMaxSize(), loading = true)
+            } else if (empty) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -254,9 +265,9 @@ fun ScheduleScreen(
                         .fillMaxSize()
                         .navigationBarsPadding(),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                        start = 20.dp, end = 20.dp, top = 4.dp, bottom = 120.dp,
+                        start = 20.dp, end = 20.dp, top = 4.dp, bottom = if (showBack) 16.dp else floatingContentPadding(),
                     ),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalArrangement = Arrangement.spacedBy(GroupedItemSpacing),
                 ) {
                     groups.forEach { (date, items) ->
                         item(key = "h${date}") {
@@ -288,16 +299,13 @@ fun ScheduleScreen(
     }
 
     selectedEpisode?.let { selected ->
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { selectedEpisode = null },
-            sheetState = sheetState,
-            containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        ) {
+        AppSheet(onDismiss = { selectedEpisode = null }) {
             EpisodeScheduleDetail(
                 selected = selected,
                 detail = episodeDetails[selected.key()],
                 loadingDetail = selected.key() in loadingEpisodes,
+                detailError = episodeErrors[selected.key()],
+                onRetry = { vm.loadEpisode(selected.entry.id, selected.season, selected.number) },
                 isFavorite = favorites[selected.key()] == true,
                 onToggleFavorite = { vm.toggleFavorite(selected.key()) },
                 translation = translations[selected.key()],
@@ -314,17 +322,6 @@ fun ScheduleScreen(
             )
         }
     }
-
-    message?.let { text ->
-        androidx.compose.material3.Snackbar(
-            modifier = Modifier
-                .statusBarsPadding()
-                .padding(16.dp),
-            action = {
-                androidx.compose.material3.TextButton(onClick = { vm.consumeMessage() }) { Text("知道了") }
-            },
-        ) { Text(text) }
-    }
 }
 
 @Composable
@@ -338,6 +335,7 @@ private fun WeekStrip(
     LazyRow(
         state = state,
         modifier = Modifier
+            .selectableGroup()
             .fillMaxWidth()
             .padding(vertical = 6.dp),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
@@ -351,7 +349,12 @@ private fun WeekStrip(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
                     .clip(RoundedCornerShape(16.dp))
-                    .clickable { onSelect(day) }
+                    .selectable(isSelected, role = Role.RadioButton) { onSelect(day) }
+                    .clearAndSetSemantics {
+                        val date = day.format(DateTimeFormatter.ofPattern("yyyy年M月d日"))
+                        val week = weekLabels[day.dayOfWeek.value % 7]
+                        contentDescription = "$date 星期$week，" + if (hasDot) "有播出" else "无播出"
+                    }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
                 Text(
@@ -373,7 +376,7 @@ private fun WeekStrip(
                         else MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                         modifier = Modifier
-                            .width(34.dp)
+                            .widthIn(min = 34.dp)
                             .padding(vertical = 4.dp),
                     )
                 }
@@ -448,12 +451,11 @@ private fun ScheduleRow(
                 fontWeight = FontWeight.SemiBold,
                 color = if (aired) MaterialTheme.colorScheme.onSurfaceVariant
                 else MaterialTheme.colorScheme.primary,
-                modifier = Modifier.width(52.dp),
+                modifier = Modifier.widthIn(min = 52.dp).padding(end = 4.dp),
             )
-            AsyncImage(
-                model = posterUrl(entry.posterPath, 200),
-                contentDescription = entry.title,
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            PosterImage(
+                entry = entry,
+                width = 200,
                 modifier = Modifier
                     .width(40.dp)
                     .height(56.dp)
@@ -478,10 +480,10 @@ private fun ScheduleRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (!aired && slot.atMillis != null) {
+            if (!aired && slot.atMillis != null && entry.wantsAiringReminder()) {
                 Icon(
                     Icons.Outlined.NotificationsActive,
-                    contentDescription = "会提前提醒",
+                    contentDescription = "此作品已订阅播出提醒",
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(18.dp),
                 )
@@ -560,6 +562,8 @@ private fun EpisodeScheduleDetail(
     onToggleFavorite: () -> Unit,
     detail: EpisodeInfo?,
     loadingDetail: Boolean,
+    detailError: String?,
+    onRetry: () -> Unit,
     translation: String?,
     translationError: String?,
     translating: Boolean,
@@ -573,8 +577,8 @@ private fun EpisodeScheduleDetail(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 20.dp)
-            .navigationBarsPadding(),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -603,12 +607,9 @@ private fun EpisodeScheduleDetail(
                 modifier = Modifier.padding(top = 2.dp),
             )
         }
+        detailError?.let { RetryNotice(it, onRetry) }
         if (loadingDetail && detail == null) {
-            androidx.compose.material3.LinearProgressIndicator(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-            )
+            TaskProgress("正在加载分集详情", Modifier.padding(top = 8.dp))
         }
         Text(
             text = buildList {
@@ -623,10 +624,9 @@ private fun EpisodeScheduleDetail(
         )
         Spacer(modifier = Modifier.height(14.dp))
         detail?.stillPath?.let { still ->
-            AsyncImage(
-                model = backdropUrl(still),
-                contentDescription = "本集剧照",
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+            Artwork(
+                url = backdropUrl(still),
+                description = "本集剧照",
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(160.dp)
@@ -639,7 +639,13 @@ private fun EpisodeScheduleDetail(
         val overview = info?.overview.orEmpty()
         val shown = translation ?: overview
         Text(
-            text = shown.ifBlank { "这一集还没有简介。" },
+            text = shown.ifBlank {
+                when {
+                    loadingDetail -> "正在加载简介…"
+                    detailError != null -> "暂时无法取得简介。"
+                    else -> "这一集还没有简介。"
+                }
+            },
             style = MaterialTheme.typography.bodyMedium,
             color = if (shown.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
             else MaterialTheme.colorScheme.onSurface,
@@ -661,21 +667,14 @@ private fun EpisodeScheduleDetail(
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 if (translating) {
-                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    InlineProgress()
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("正在翻译…")
                 } else {
                     Text("翻译成本地语言")
                 }
             }
-            translationError?.let { error ->
-                Text(
-                    text = "翻译失败：$error",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 6.dp),
-                )
-            }
+            translationError?.let { SheetError("翻译失败：$it") }
         }
         Spacer(modifier = Modifier.height(10.dp))
         TextButton(onClick = onOpenEntry, modifier = Modifier.fillMaxWidth()) {

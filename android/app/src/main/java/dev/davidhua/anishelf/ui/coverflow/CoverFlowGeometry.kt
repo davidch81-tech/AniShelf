@@ -62,15 +62,6 @@ object CoverFlowGeometry {
     fun landscapeScale(d: Float): Float =
         max(0.62f, 1f - 0.14f * near(d) - 0.04f * far(d))
 
-    /**
-     * 横屏侧海报的黑色遮罩：近侧 0.12，每张 +0.05，上限 0.40。
-     * 中心附近为 0（near² 衰减），滑动过程中不会在正中间出现黑色块。
-     */
-    fun landscapeMaskAlpha(d: Float): Float {
-        val n = near(d)
-        return (0.12f * n * n + 0.05f * far(d)).coerceIn(0f, 0.40f)
-    }
-
     /** 最外两张卡片的淡入淡出：靠近屏幕边缘时逐渐透明，避免突然出现/消失。 */
     fun landscapeEdgeFade(d: Float): Float {
         val a = abs(d)

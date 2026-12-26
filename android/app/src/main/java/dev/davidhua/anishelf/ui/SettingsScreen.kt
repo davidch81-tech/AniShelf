@@ -1,5 +1,9 @@
 package dev.davidhua.anishelf.ui
 
+import dev.davidhua.anishelf.data.EntryEntity
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import android.Manifest
@@ -7,7 +11,6 @@ import android.content.Intent
 import android.provider.Settings
 import androidx.compose.material.icons.outlined.KeyboardArrowDown
 import androidx.compose.material.icons.outlined.NotificationsOff
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -26,7 +29,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import dev.davidhua.anishelf.ui.theme.accentColors
 import dev.davidhua.anishelf.ui.theme.accentNames
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -40,8 +42,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -50,19 +50,17 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material3.Surface
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.ui.Alignment
 import androidx.compose.material3.Text
@@ -80,6 +78,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.unit.dp
+import dev.davidhua.anishelf.ui.theme.PagePadding
+import dev.davidhua.anishelf.ui.theme.PanelShape
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 private val languageOptions = listOf(
@@ -104,7 +104,8 @@ fun SettingsScreen(
     section: String? = null,
     firstRunStep: FirstRunStep? = null,
     onSetupNext: () -> Unit = {},
-) = ExpressivePage {
+    aboutTools: @Composable () -> Unit = {},
+) {
     val activeSection = firstRunStep?.section ?: section
     val show = { key: String -> activeSection == null || activeSection == key }
     val apiKey by vm.apiKey.collectAsStateWithLifecycle()
@@ -120,6 +121,7 @@ fun SettingsScreen(
     val defaultNewStatus by vm.defaultNewStatus.collectAsStateWithLifecycle()
     val defaultLibraryFilter by vm.defaultLibraryFilter.collectAsStateWithLifecycle()
     val airingTimeLookup by vm.airingTimeLookup.collectAsStateWithLifecycle()
+    var removeReminder by remember { mutableStateOf<EntryEntity?>(null) }
     var clearReminders by rememberSaveable { mutableStateOf(false) }
     val reminderLeadMinutes by vm.reminderLeadMinutes.collectAsStateWithLifecycle()
     val hideLandscapeStatusBar by vm.hideLandscapeStatusBar.collectAsStateWithLifecycle()
@@ -146,16 +148,20 @@ fun SettingsScreen(
     var cacheInfo by remember { mutableStateOf<String?>(null) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val haptics = rememberHaptics()
+    val context = LocalContext.current
+    var notificationsAvailable by remember { mutableStateOf(androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+        notificationsAvailable = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
     val notificationPermission = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
-    ) { }
+    ) { granted -> notificationsAvailable = granted }
     val snackbar = remember { SnackbarHostState() }
     var keyDraft by remember(apiKey) { mutableStateOf(apiKey) }
     var aiProviderDraft by remember(aiProvider) { mutableStateOf(aiProvider) }
     var aiBaseDraft by remember(aiBaseUrl) { mutableStateOf(aiBaseUrl) }
     var aiKeyDraft by remember(aiKey) { mutableStateOf(aiKey) }
     var aiModelDraft by remember(aiModel) { mutableStateOf(aiModel) }
-    val context = LocalContext.current
     val hasAicore = remember {
         runCatching {
             context.packageManager.getPackageInfo("com.google.android.aicore", 0)
@@ -165,8 +171,10 @@ fun SettingsScreen(
     var showClearConfirm by remember { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
 
-    val pickLibrary = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) vm.importLibrary(uri)
+    val pickLibrary = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == android.app.Activity.RESULT_OK) {
+            result.data?.data?.let(vm::importLibrary)
+        }
     }
     var exportFormat by rememberSaveable { mutableStateOf(LibraryExportFormat.JsonFile) }
     val exportLibrary = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -176,11 +184,13 @@ fun SettingsScreen(
     }
     val launchExport: (LibraryExportFormat) -> Unit = { format ->
         exportFormat = format
-        exportLibrary.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-            type = format.mime
-            addCategory(Intent.CATEGORY_OPENABLE)
-            putExtra(Intent.EXTRA_TITLE, "AniShelf-${LocalDate.now()}.${format.extension}")
-        })
+        launchPicker(onFailure = { scope.launch { snackbar.showSnackbar("无法打开文件保存位置") } }) {
+            exportLibrary.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                type = format.mime
+                addCategory(Intent.CATEGORY_OPENABLE)
+                putExtra(Intent.EXTRA_TITLE, "AniShelf-${LocalDate.now()}.${format.extension}")
+            })
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -222,22 +232,19 @@ fun SettingsScreen(
                 scrollBehavior = behavior,
                 navigationIcon = {
                     if (firstRunStep != FirstRunStep.Language) {
-                        IconButton(onClick = goBack, enabled = canGoBack) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = "返回")
-                        }
+                        PageBackButton(onClick = goBack, enabled = canGoBack)
                     }
                 },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
+        snackbarHost = { AppSnackbarHost(snackbar) },
         bottomBar = {
             if (firstRunStep != null) {
                 val keyReady = apiKey.isNotBlank() && keyDraft.trim() == apiKey
                 Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Row(
+                    FlowRow(
                         Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                        verticalAlignment = Alignment.CenterVertically,
                     ) {
                         when (firstRunStep) {
                             FirstRunStep.Tmdb -> {
@@ -283,17 +290,17 @@ fun SettingsScreen(
                 .padding(padding),
         ) {
             if (busy != null) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                TaskProgress(busy.orEmpty())
                 Text(
                     text = busy.orEmpty(),
                     style = MaterialTheme.typography.labelMedium,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp).clearAndSetSemantics { },
                 )
             }
 
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                contentPadding = PaddingValues(start = PagePadding, end = PagePadding, top = 8.dp, bottom = 32.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 if (show("apikey-legacy")) {
@@ -302,18 +309,18 @@ fun SettingsScreen(
                             if (firstRunStep != null) {
                                 Hint("使用 TMDb 查找动画并获取海报、简介和分集信息。已有备份时，可以先跳过并导入。")
                             }
-                            OutlinedTextField(
+                            ApiKeyField(
                                 value = keyDraft, onValueChange = { keyDraft = it },
-                                enabled = busy == null,
-                                modifier = Modifier.fillMaxWidth(), singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                                label = { Text("API Key") }, placeholder = { Text("粘贴 v3 API Key") },
+                                enabled = busy == null, placeholder = "粘贴 v3 API Key",
                             )
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (firstRunStep == null) {
-                                    Button(onClick = { haptics.select(); vm.saveApiKey(keyDraft) }) { Text("保存并验证") }
+                                    Button(enabled = busy == null, onClick = { haptics.select(); vm.saveApiKey(keyDraft) }) { Text("保存并验证") }
                                 }
-                                TextButton(onClick = { uriHandler.openUri("https://www.themoviedb.org/settings/api") }) { Text("去 TMDb 申请密钥") }
+                                TextButton(onClick = {
+                                    runCatching { uriHandler.openUri("https://www.themoviedb.org/settings/api") }
+                                        .onFailure { scope.launch { snackbar.showSnackbar("无法打开 TMDb，请检查浏览器") } }
+                                }) { Text("去 TMDb 申请密钥") }
                             }
                             if (firstRunStep != null) {
                                 if (apiKey.isNotBlank() && keyDraft.trim() == apiKey) Hint("TMDb 密钥已验证")
@@ -344,7 +351,7 @@ fun SettingsScreen(
                             ChoiceButtons(listOf("system" to "跟随系统", "custom" to "自定义", "mono" to "黑白"),
                                 themeMode, vm::setThemeMode)
                             if (themeMode == "custom") {
-                                FlowRow {
+                                FlowRow(Modifier.selectableGroup()) {
                                     accentColors.forEachIndexed { index, color ->
                                         val selected = accentIndex == index
                                         Box(
@@ -397,12 +404,18 @@ fun SettingsScreen(
                 if (show("library")) {
                     item {
                         SettingsCard("默认设置") {
-                            SettingMenu("新条目默认状态", defaultNewStatus.label, WatchStatus.entries.map { it to it.label }, onSelect = vm::setDefaultNewStatus)
+                            SettingMenu(
+                                "新条目默认状态", defaultNewStatus.label,
+                                WatchStatus.entries.map { it to it.label },
+                                isSelected = { it == defaultNewStatus },
+                                onSelect = vm::setDefaultNewStatus,
+                            )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             SettingMenu(
                                 "默认筛选",
                                 LibraryFilter.entries.firstOrNull { it.name == defaultLibraryFilter }?.label ?: "全部",
                                 LibraryFilter.entries.map { it.name to it.label },
+                                isSelected = { it == defaultLibraryFilter },
                                 onSelect = vm::setDefaultLibraryFilter,
                             )
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
@@ -433,10 +446,25 @@ fun SettingsScreen(
                                 }
                                 vm.setReminders(enabled)
                             }
+                            if (remindersEnabled && !notificationsAvailable) {
+                                Hint("已开启提醒偏好，但系统通知未开启。")
+                                TextButton(onClick = {
+                                    launchPicker(onFailure = {
+                                        scope.launch { snackbar.showSnackbar("请在系统设置中开启 AniShelf 通知") }
+                                    }) {
+                                        context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+                                    }
+                                }) { Text("打开通知设置") }
+                            }
                             SettingMenu(
                                 "默认提醒时间",
                                 leadLabel(reminderLeadMinutes),
                                 reminderLeadOptions.map { it to leadLabel(it) } + listOf(-1 to "自定义"),
+                                isSelected = { option ->
+                                    if (option == -1) reminderLeadMinutes !in reminderLeadOptions
+                                    else option == reminderLeadMinutes
+                                },
                             ) { minutes ->
                                 if (minutes < 0) {
                                     leadDraft = reminderLeadMinutes.toString()
@@ -479,8 +507,9 @@ fun SettingsScreen(
                                     MenuValue(
                                         entry.airReminderLeadMinutes?.let(::leadLabel) ?: "默认",
                                         listOf(null to "使用默认设置") + reminderLeadOptions.map { it to leadLabel(it) },
+                                        isSelected = { it == entry.airReminderLeadMinutes },
                                     ) { vm.setEntryReminderLead(entry.id, it) }
-                                    IconButton(onClick = { vm.removeReminder(entry.id) }) {
+                                    IconButton(onClick = { removeReminder = entry }) {
                                         Icon(Icons.Outlined.NotificationsOff, "移除 ${entry.title} 的提醒")
                                     }
                                 }
@@ -492,17 +521,17 @@ fun SettingsScreen(
                     item {
                         SettingsCard("TMDb 连接") {
                             SettingSwitchRow("使用 TMDb 代理", "直连不稳定时可开启", useTmdbProxy, vm::setUseTmdbProxy)
-                            SettingAction("API 密钥", "更改密钥") { keyDraft = apiKey; showKeyDialog = true }
+                            SettingAction("API 密钥", "更改密钥", enabled = busy == null) { keyDraft = apiKey; showKeyDialog = true }
                         }
                     }
                     item {
                         SettingsCard("图片") {
                             SettingSwitchRow("自动预加载图片", "添加条目或导入备份时加载", autoPreloadImages, vm::setAutoPreloadImages)
-                            SettingAction("只缓存海报与剧照", "预加载图片", onClick = vm::preloadImages)
+                            SettingAction("只缓存海报与剧照", "预加载图片", enabled = busy == null, onClick = vm::preloadImages)
                             SettingAction(cacheInfo ?: "图片缓存", "查看大小") {
                                 scope.launch { cacheInfo = "已占用约 ${vm.imageCacheSizeMb()} MB" }
                             }
-                            SettingAction("全部条目的元数据", "刷新信息", onClick = vm::refreshMetadata)
+                            SettingAction("全部条目的元数据", "刷新信息", enabled = busy == null, onClick = vm::refreshMetadata)
                         }
                     }
                     item {
@@ -522,31 +551,35 @@ fun SettingsScreen(
                         SettingsCard("AI 服务") {
                             if (firstRunStep != null) Hint("为 AI 分类配置服务，也可以稍后在设置中添加。")
                             Hint("支持 OpenAI 兼容接口和 Gemini。HTTP 会明文传输密钥，公网请使用 HTTPS。")
-                            ChoiceButtons(listOf("openai" to "OpenAI 兼容", "gemini" to "Google Gemini"), aiProviderDraft) {
-                                aiProviderDraft = it
-                            }
+                            ChoiceButtons(
+                                choices = listOf("openai" to "OpenAI 兼容", "gemini" to "Google Gemini"),
+                                selected = aiProviderDraft,
+                                onSelect = { aiProviderDraft = it },
+                                enabled = busy == null,
+                            )
                             val gemini = aiProviderDraft == "gemini"
                             OutlinedTextField(
                                 value = aiBaseDraft, onValueChange = { aiBaseDraft = it },
+                                enabled = busy == null,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                                 modifier = Modifier.fillMaxWidth(), singleLine = true,
                                 label = { Text("Base URL（留空使用默认值）") },
                                 placeholder = { Text(if (gemini) "https://generativelanguage.googleapis.com/v1beta" else "https://api.openai.com/v1") },
                             )
-                            OutlinedTextField(
+                            ApiKeyField(
                                 value = aiKeyDraft, onValueChange = { aiKeyDraft = it },
-                                modifier = Modifier.fillMaxWidth(), singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                                label = { Text("API Key") },
+                                enabled = busy == null,
                             )
                             OutlinedTextField(
                                 value = aiModelDraft, onValueChange = { aiModelDraft = it },
+                                enabled = busy == null,
                                 modifier = Modifier.fillMaxWidth(), singleLine = true,
                                 label = { Text("模型") },
                                 placeholder = { Text(if (gemini) "gemini-2.5-flash" else "gpt-4o-mini") },
                             )
                             Button(
                                 onClick = { vm.saveAiSettings(aiProviderDraft, aiBaseDraft, aiKeyDraft, aiModelDraft) },
-                                enabled = firstRunStep == null || (busy == null && aiKeyDraft.isNotBlank()),
+                                enabled = busy == null && (firstRunStep == null || aiKeyDraft.isNotBlank()),
                             ) { Text("保存并测试") }
                             if (firstRunStep == null) {
                                 Hint(if (hasAicore) "已检测到 AICore，端侧 Gemini 还需机型支持 ML Kit GenAI。"
@@ -575,8 +608,14 @@ fun SettingsScreen(
                         SettingsCard("备份与恢复") {
                             SettingAction("导入 Apple 的 .mallib 或 AniShelf JSON", "选择文件", enabled = busy == null) {
                                 haptics.tick()
-                                pickLibrary.launch(arrayOf("*/*"))
+                                launchPicker(onFailure = { scope.launch { snackbar.showSnackbar("无法打开文件选择器") } }) {
+                                    pickLibrary.launch(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                                        type = "*/*"
+                                        addCategory(Intent.CATEGORY_OPENABLE)
+                                    })
+                                }
                             }
+                            Hint("系统找不到备份时，在文件管理器里长按文件，选择「分享 → 导入到 AniShelf」。")
                             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                             SettingMenu(
                                 "将资料库保存为文件",
@@ -587,7 +626,7 @@ fun SettingsScreen(
                             )
                             Hint("共 ${entries.size} 部。备份可保留安卓笔记插图，文件导出不含 API 密钥。")
                             if (firstRunStep == null) {
-                                SettingAction("更新已导入条目的元数据", "补全资料", onClick = vm::refreshMetadata)
+                                SettingAction("更新已导入条目的元数据", "补全资料", enabled = busy == null, onClick = vm::refreshMetadata)
                             }
                         }
                     }
@@ -608,6 +647,7 @@ fun SettingsScreen(
                             Hint("原项目 © Samuel He，采用 Apache License 2.0。本应用为个人自用的非官方安卓移植，与原作者无关。对外分发请改名并保留许可证与版权声明。")
                             Hint("This product uses the TMDB API but is not endorsed or certified by TMDB.")
                             Hint("评分、进度与笔记保存在本机。卸载会删除数据，请提前导出备份。")
+                            aboutTools()
                         }
                     }
                 }
@@ -616,83 +656,63 @@ fun SettingsScreen(
     }
 
     if (showKeyDialog) {
-        AlertDialog(
-            onDismissRequest = { showKeyDialog = false },
-            title = { Text("更改 TMDb API 密钥") },
-            text = {
-                OutlinedTextField(
-                    value = keyDraft,
-                    onValueChange = { keyDraft = it },
-                    modifier = Modifier.fillMaxWidth(),
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    label = { Text("API Key") },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    showKeyDialog = false
-                    vm.saveApiKey(keyDraft)
-                }) { Text("保存") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showKeyDialog = false }) { Text("取消") }
-            },
-        )
+        InputDialog(
+            title = "更改 TMDb API 密钥",
+            action = "保存",
+            enabled = busy == null,
+            onDismiss = { showKeyDialog = false },
+            onConfirm = { vm.saveApiKey(keyDraft) },
+        ) {
+            ApiKeyField(keyDraft, { keyDraft = it }, enabled = busy == null)
+        }
     }
 
     if (showLeadDialog) {
-        AlertDialog(
-            onDismissRequest = { showLeadDialog = false },
-            title = { Text("自定义提醒时间") },
-            text = {
-                OutlinedTextField(
-                    value = leadDraft,
-                    onValueChange = { leadDraft = it.filter { c -> c.isDigit() } },
-                    label = { Text("开播前多少分钟（0–120）") },
-                    singleLine = true,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val minutes = leadDraft.toIntOrNull() ?: 15
-                    vm.setReminderLeadMinutes(minutes.coerceIn(0, 120))
-                    showLeadDialog = false
-                }) { Text("保存") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showLeadDialog = false }) { Text("取消") }
-            },
-        )
+        val minutes = parseReminderMinutes(leadDraft)
+        InputDialog(
+            title = "自定义提醒时间",
+            action = "保存",
+            enabled = minutes != null,
+            onDismiss = { showLeadDialog = false },
+            onConfirm = { minutes?.let(vm::setReminderLeadMinutes) },
+        ) {
+            OutlinedTextField(
+                value = leadDraft,
+                onValueChange = { leadDraft = it },
+                label = { Text("开播前多少分钟") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                isError = minutes == null,
+                supportingText = { Text(if (minutes == null) "请输入 0–120 的整数" else leadLabel(minutes)) },
+                singleLine = true,
+            )
+        }
+    }
+
+    removeReminder?.let { entry ->
+        RemoveReminderDialog(entry.title, onDismiss = { removeReminder = null }) {
+            vm.removeReminder(entry.id)
+        }
     }
 
     if (clearReminders) {
-        AlertDialog(
-            onDismissRequest = { clearReminders = false },
-            title = { Text("移除全部播出提醒？") },
-            confirmButton = {
-                TextButton(onClick = { clearReminders = false; vm.clearReminders() }) { Text("全部移除") }
-            },
-            dismissButton = { TextButton(onClick = { clearReminders = false }) { Text("取消") } },
+        ConfirmAction(
+            title = "移除全部播出提醒？",
+            message = "将移除已订阅作品的播出提醒和单独设置的提前时间。作品与观看进度会保留。需要时可重新订阅。",
+            action = "全部移除",
+            onDismiss = { clearReminders = false },
+            enabled = busy == null,
+            onConfirm = vm::clearReminders,
         )
     }
 
     if (showClearConfirm) {
-        AlertDialog(
-            onDismissRequest = { showClearConfirm = false },
-            title = { Text("删除所有已保存动画？") },
-            text = { Text("将删除本机 ${entries.size} 部动画及其进度、笔记和提醒。分类文件夹会保留为空。此操作需要从备份才能恢复。") },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        showClearConfirm = false
-                        vm.deleteAll()
-                    },
-                ) { Text("删除全部", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showClearConfirm = false }) { Text("取消") }
-            },
+        ConfirmAction(
+            title = "删除所有已保存动画？",
+            message = "将删除本机 ${entries.size} 部作品及其评分、观看进度、笔记和插图、分集收藏与提醒。分类文件夹会保留为空。只能从已有备份恢复。",
+            action = "删除全部",
+            onDismiss = { showClearConfirm = false },
+            enabled = busy == null && entries.isNotEmpty(),
+            onConfirm = vm::deleteAll,
         )
     }
 }
@@ -702,8 +722,8 @@ private fun SettingsCard(title: String, content: @Composable () -> Unit) {
     Column {
         Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
             modifier = Modifier.padding(start = 16.dp, bottom = 8.dp))
-        Surface(Modifier.fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.surfaceContainer) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
+        Surface(Modifier.fillMaxWidth(), PanelShape, MaterialTheme.colorScheme.surfaceContainer) {
+            Column(Modifier.padding(PagePadding), verticalArrangement = Arrangement.spacedBy(10.dp)) { content() }
         }
     }
 }
@@ -721,6 +741,8 @@ private fun SettingAction(label: String, action: String, enabled: Boolean = true
     }
 }
 
+internal fun parseReminderMinutes(input: String): Int? =
+    input.takeIf { it.all(Char::isDigit) }?.toIntOrNull()?.takeIf { it in 0..120 }
 
 private val reminderLeadOptions = listOf(0, 5, 15, 30, 60, 120)
 
@@ -731,12 +753,13 @@ private fun <T> SettingMenu(
     label: String,
     value: String,
     options: List<Pair<T, String>>,
+    isSelected: ((T) -> Boolean)? = null,
     enabled: Boolean = true,
     onSelect: (T) -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
-        MenuValue(value, options, enabled = enabled, onSelect = onSelect)
+        MenuValue(value, options, isSelected, enabled, onSelect)
     }
 }
 
@@ -744,6 +767,7 @@ private fun <T> SettingMenu(
 private fun <T> MenuValue(
     value: String,
     options: List<Pair<T, String>>,
+    isSelected: ((T) -> Boolean)? = null,
     enabled: Boolean = true,
     onSelect: (T) -> Unit,
 ) {
@@ -753,9 +777,17 @@ private fun <T> MenuValue(
             Text(value)
             Icon(Icons.Outlined.KeyboardArrowDown, contentDescription = null)
         }
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+        AppMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { (key, label) ->
-                DropdownMenuItem(text = { Text(label) }, onClick = { expanded = false; onSelect(key) })
+                val choose = {
+                    expanded = false
+                    onSelect(key)
+                }
+                if (isSelected == null) {
+                    DropdownMenuItem(text = { Text(label) }, onClick = choose)
+                } else {
+                    ChoiceMenuItem(label, isSelected(key), choose)
+                }
             }
         }
     }

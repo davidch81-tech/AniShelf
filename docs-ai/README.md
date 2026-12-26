@@ -73,6 +73,8 @@ historical runtime scenario was rerun. Entry 010 remains an unimplemented propos
 | 058 | 2026-12-16 | [Haptic feedback semantics](058-haptic-semantics/000-plan.md) | Implemented (retrospective) | [Action](058-haptic-semantics/001-action.md) |
 | 059 | 2026-12-18 | [On-demand metadata and airing checks](059-on-demand-metadata/000-plan.md) | Implemented | [Action](059-on-demand-metadata/001-action.md) |
 | 060 | 2026-12-23 | [Android port in the personal fork](060-android-port/000-plan.md) | Implemented | [Action](060-android-port/001-action.md) |
+| 061 | 2026-12-26 | [Android Expressive theme](061-android-expressive-theme/000-plan.md) | Implemented | [Action](061-android-expressive-theme/001-action.md) |
+| 062 | 2026-12-27 | [Android backup picker](062-android-backup-picker/000-plan.md) | Implemented, system picker limitation remains | [Action](062-android-backup-picker/001-action.md), [Direct sharing](062-android-backup-picker/002-direct-share.md) |
 
 ## Find a contract or source
 

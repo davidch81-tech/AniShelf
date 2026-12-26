@@ -12,7 +12,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -41,6 +43,7 @@ class LibraryRepository(
     private val notes = db.episodeNoteDao()
     private val categories = db.categoryDao()
     private val favorites = db.episodeFavoriteDao()
+    private val backupImportMutex = Mutex()
     // encodeDefaults：导出 JSON 时把空列表/false/0 也写出来，保证和 iOS 格式一致
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
 
@@ -220,13 +223,17 @@ class LibraryRepository(
     // ---------------------------------------------------------------- 播出提醒
 
     /** TVmaze supplies a clock time only for a matching TMDb premiere. */
-    private suspend fun refreshAirTime(entry: EntryEntity, today: LocalDate, now: Long) {
+    private suspend fun refreshAirTime(entry: EntryEntity, today: LocalDate, now: Long, reportFailure: Boolean = false) {
         val tmdbId = entry.tmdbId ?: return
-        val imdb = runCatching { tmdb.externalImdbId(tmdbId) }.getOrNull()
+        val imdb = runCatching { tmdb.externalImdbId(tmdbId) }.getOrElse {
+            if (it is kotlinx.coroutines.CancellationException || reportFailure) throw it
+            null
+        }
         val fetched = tvmaze.upcomingEpisodes(
             imdbId = imdb,
             fromMillis = now - 7L * 24 * 60 * 60 * 1000,
             toMillis = now + 35L * 24 * 60 * 60 * 1000,
+            reportFailure = reportFailure,
         )
         db.withTransaction {
             val current = entries.getById(entry.id) ?: return@withTransaction
@@ -331,6 +338,7 @@ class LibraryRepository(
         entryId: Long,
         seasonNumber: Int,
         requiredEpisodes: Set<Int> = emptySet(),
+        reportFailure: Boolean = false,
     ) = withContext(Dispatchers.IO) {
         val entry = entries.getById(entryId) ?: return@withContext
         val tmdbId = entry.tmdbId ?: return@withContext
@@ -340,7 +348,8 @@ class LibraryRepository(
             tmdb.seasonEpisodes(tmdbId, seasonNumber)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (error: Exception) {
+            if (reportFailure) throw error
             return@withContext
         }
         if (fresh.isEmpty()) return@withContext
@@ -384,7 +393,7 @@ class LibraryRepository(
             )
         }
 
-    suspend fun ensureAirTimes(): List<EntryEntity> = withContext(Dispatchers.IO) {
+    suspend fun ensureAirTimes(reportFailure: Boolean = false): List<EntryEntity> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val today = LocalDate.now()
         val candidates = if (!airingTimeLookup()) emptyList() else entries.getAllOnce()
@@ -396,7 +405,7 @@ class LibraryRepository(
         coroutineScope {
             val permits = Semaphore(3)
             candidates.map { entry ->
-                async { permits.withPermit { refreshAirTime(entry, today, now) } }
+                async { permits.withPermit { refreshAirTime(entry, today, now, reportFailure) } }
             }.awaitAll()
         }
         categories.entriesWithAirTimes().filter { it.confirmedAlarmPremiere(today) != null }
@@ -465,6 +474,13 @@ class LibraryRepository(
         payload: AniShelfExport,
         onProgress: suspend (String) -> Unit = {},
     ): ImportSummary = withContext(Dispatchers.IO) {
+        backupImportMutex.withLock { mergeBackup(payload, onProgress) }
+    }
+
+    private suspend fun mergeBackup(
+        payload: AniShelfExport,
+        onProgress: suspend (String) -> Unit,
+    ): ImportSummary {
         val list = payload.entries
         require(list.all { it.title.isNotBlank() && it.animeType in setOf("movie", "series", "season") }) {
             "备份中存在无法识别的条目"
@@ -549,7 +565,7 @@ class LibraryRepository(
                 if (index % 20 == 0) onProgress("导入 ${index + 1} / ${list.size}")
             }
         }
-        ImportSummary(imported = list.size, total = list.size)
+        return ImportSummary(imported = list.size, total = list.size)
     }
 
     // ---------------------------------------------------------------- 元数据补全

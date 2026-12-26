@@ -27,7 +27,10 @@ class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : Androi
     val season: Int = state.get<Int>("season") ?: 1
     val number: Int = state.get<Int>("number") ?: 1
 
-    val entry: StateFlow<EntryEntity?> = repository.observeEntry(entryId)
+    internal val entryRecord = repository.observeEntry(entryId).map { LocalRecord(it) }
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+
+    val entry = entryRecord.map { it?.value }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val episodes: StateFlow<List<EpisodeInfo>> = entry
@@ -59,10 +62,34 @@ class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : Androi
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
 
+    private val _loadingEpisodes = MutableStateFlow(true)
+    val loadingEpisodes = _loadingEpisodes.asStateFlow()
+    private val _episodeError = MutableStateFlow<String?>(null)
+    val episodeError = _episodeError.asStateFlow()
+    private var episodeJob: kotlinx.coroutines.Job? = null
+
     init {
         viewModelScope.launch { repository.enrich(entryId) }
-        viewModelScope.launch { repository.loadSeasonEpisodes(entryId, season) }
+        loadEpisodes()
         loadCredits(number)
+    }
+
+    fun loadEpisodes() {
+        if (episodeJob?.isActive == true) return
+        _loadingEpisodes.value = true
+        _episodeError.value = null
+        episodeJob = viewModelScope.launch {
+            try {
+                repository.loadSeasonEpisodes(entryId, season, setOf(number), reportFailure = true)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _episodeError.value = getApplication<Application>()
+                    .networkFailure("无法加载分集，请检查网络或 TMDb 配置。")
+            } finally {
+                _loadingEpisodes.value = false
+            }
+        }
     }
 
     fun loadCredits(episodeNumber: Int) {

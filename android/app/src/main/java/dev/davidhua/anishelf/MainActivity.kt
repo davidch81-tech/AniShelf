@@ -1,5 +1,24 @@
 package dev.davidhua.anishelf
 
+import dev.davidhua.anishelf.ui.theme.contrastRatio
+import dev.davidhua.anishelf.ui.LibraryBackdrop
+import dev.davidhua.anishelf.ui.rememberLibraryBackdrop
+import dev.davidhua.anishelf.ui.libraryGlass
+import dev.davidhua.anishelf.ui.rememberTouchExploration
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import dev.davidhua.anishelf.ui.FloatingPageAction
+import dev.davidhua.anishelf.ui.floatingSideOffset
+import dev.davidhua.anishelf.ui.showFloatingTabLabel
+import dev.davidhua.anishelf.ui.theme.ImmersiveMode
+import androidx.core.net.toUri
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -8,21 +27,17 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -45,7 +60,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.graphicsLayer
 import dev.davidhua.anishelf.ui.SettingsHubScreen
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -55,6 +69,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import dev.davidhua.anishelf.ui.installVariantDestinations
+import dev.davidhua.anishelf.ui.VariantAboutTools
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -88,10 +104,6 @@ class MainActivity : ComponentActivity() {
             val container = (application as AniShelfApp).container
             val mode by container.theme.mode.collectAsStateWithLifecycle()
             val accent by container.theme.accent.collectAsStateWithLifecycle()
-            val forceDark = dev.davidhua.anishelf.ui.theme.ImmersiveMode.forceDark
-    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-    // 深色主题下所有页面都用浅色状态栏图标（之前只看 CoverFlow 的 forceDark，分类/概况会是黑图标）
-    val darkChrome = forceDark || systemDark
             val hideLandscapeStatusBar by container.hideLandscapeStatusBar.collectAsStateWithLifecycle()
             val reduceAnimations by container.reduceAnimations.collectAsStateWithLifecycle()
             val landscapeNow = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
@@ -108,21 +120,21 @@ class MainActivity : ComponentActivity() {
                     controller.show(androidx.core.view.WindowInsetsCompat.Type.statusBars())
                 }
             }
-            androidx.compose.runtime.SideEffect {
-                val window = (this as? android.app.Activity)?.window
-                if (window != null) {
-                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-                        .isAppearanceLightStatusBars = !darkChrome
-                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-                        .isAppearanceLightNavigationBars = !darkChrome
-                }
-            }
             AniShelfTheme(
                 mode = mode,
                 accentIndex = accent,
-                darkTheme = forceDark || androidx.compose.foundation.isSystemInDarkTheme(),
+                darkTheme = androidx.compose.foundation.isSystemInDarkTheme(),
                 reducedMotion = reduceAnimations,
             ) {
+                val scheme = MaterialTheme.colorScheme
+                val darkStatusIcons = contrastRatio(scheme.surface, Color.Black) >= contrastRatio(scheme.surface, Color.White)
+                val darkNavigationIcons = contrastRatio(scheme.background, Color.Black) >= contrastRatio(scheme.background, Color.White)
+                androidx.compose.runtime.SideEffect {
+                    androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = darkStatusIcons
+                        isAppearanceLightNavigationBars = darkNavigationIcons
+                    }
+                }
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background,
@@ -145,7 +157,7 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     } else {
-                        AppRoot()
+                        AppRoot(reduceAnimations)
                     }
                 }
             }
@@ -168,20 +180,28 @@ private val tabs = listOf(
 private val topLevelRoutes = tabs.map { it.route }.toSet()
 
 @Composable
-private fun AppRoot() {
+private fun AppRoot(reduceAnimations: Boolean) {
     val nav = rememberNavController()
     val backStackEntry by nav.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
     val context = LocalContext.current
     var barVisible by remember { mutableStateOf(true) }
-    val forceDark = dev.davidhua.anishelf.ui.theme.ImmersiveMode.forceDark
-    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-    // 深色主题下所有页面都用浅色状态栏图标（之前只看 CoverFlow 的 forceDark，分类/概况会是黑图标）
-    val darkChrome = forceDark || systemDark
     val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
         android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
     LaunchedEffect(route) { barVisible = true }
+    val touchExploration = rememberTouchExploration()
+    val showChrome = route in topLevelRoutes && !ImmersiveMode.hideChrome
+    val sideOffset = floatingSideOffset()
+    val libraryBackdrop = rememberLibraryBackdrop()
+    val categoriesBackdrop = rememberLibraryBackdrop()
+    val scheduleBackdrop = rememberLibraryBackdrop()
+    val visibleBackdrop = when (route) {
+        "library" -> libraryBackdrop
+        "categories" -> categoriesBackdrop
+        "schedule" -> scheduleBackdrop
+        else -> null
+    }
 
     // 只允许资料库的 CoverFlow 横屏，其它页面锁定竖屏
     LaunchedEffect(route, dev.davidhua.anishelf.ui.theme.OrientationPolicy.coverFlowActive) {
@@ -203,25 +223,43 @@ private fun AppRoot() {
             startDestination = "library",
             modifier = Modifier.fillMaxSize(),
             enterTransition = {
-                slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Left,
-                    tween(300),
-                ) + fadeIn(tween(200))
+                when {
+                    reduceAnimations -> EnterTransition.None
+                    initialState.destination.route == "library" && targetState.destination.route == "entry/{id}" &&
+                        dev.davidhua.anishelf.ui.theme.OrientationPolicy.coverFlowActive -> fadeIn(tween(320))
+                    else -> slideIntoContainer(
+                        AnimatedContentTransitionScope.SlideDirection.Left,
+                        tween(300),
+                    ) + fadeIn(tween(200))
+                }
             },
             exitTransition = {
-                slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Left,
-                    tween(300),
-                ) + fadeOut(tween(200))
+                when {
+                    reduceAnimations -> ExitTransition.None
+                    initialState.destination.route == "library" && targetState.destination.route == "entry/{id}" &&
+                        dev.davidhua.anishelf.ui.theme.OrientationPolicy.coverFlowActive -> fadeOut(tween(320))
+                    else -> slideOutOfContainer(
+                        AnimatedContentTransitionScope.SlideDirection.Left,
+                        tween(300),
+                    ) + fadeOut(tween(200))
+                }
             },
             popEnterTransition = {
-                slideIntoContainer(
+                if (reduceAnimations) EnterTransition.None
+                else if (targetState.destination.route == "library" &&
+                    initialState.savedStateHandle.get<Boolean>("fromCoverFlow") == true
+                ) fadeIn(tween(260))
+                else slideIntoContainer(
                     AnimatedContentTransitionScope.SlideDirection.Right,
                     tween(300),
                 ) + fadeIn(tween(200))
             },
             popExitTransition = {
-                slideOutOfContainer(
+                if (reduceAnimations) ExitTransition.None
+                else if (targetState.destination.route == "library" &&
+                    initialState.savedStateHandle.get<Boolean>("fromCoverFlow") == true
+                ) fadeOut(tween(260))
+                else slideOutOfContainer(
                     AnimatedContentTransitionScope.SlideDirection.Right,
                     tween(300),
                 ) + fadeOut(tween(200))
@@ -229,14 +267,20 @@ private fun AppRoot() {
         ) {
             composable("library") {
                 val vm: LibraryViewModel = viewModel()
+                val openLibraryEntry: (Long) -> Unit = { id ->
+                    val fromCoverFlow = dev.davidhua.anishelf.ui.theme.OrientationPolicy.coverFlowActive
+                    nav.navigate("entry/$id")
+                    nav.currentBackStackEntry?.savedStateHandle?.set("fromCoverFlow", fromCoverFlow)
+                }
                 LibraryScreen(
                     vm = vm,
-                    onOpenEntry = { id -> nav.navigate("entry/$id") },
+                    onOpenEntry = openLibraryEntry,
                     onOpenSettings = { nav.navigate("settings") },
                     onScroll = { visible -> barVisible = visible },
                     onOpenNotebook = { nav.navigate("library-notebook") },
                     onOpenUrl = { url -> openExternal(context, url) },
-                    onOpenPortraitEntry = { id -> nav.navigate("entry/$id") },
+                    onOpenPortraitEntry = openLibraryEntry,
+                    backdrop = libraryBackdrop,
                 )
             }
 
@@ -245,6 +289,7 @@ private fun AppRoot() {
                 CategoriesScreen(
                     vm = vm,
                     onOpenCategory = { id -> nav.navigate("category/$id") },
+                    backdrop = categoriesBackdrop,
                     onOpenSettings = { nav.navigate("settings") },
                 )
             }
@@ -257,6 +302,7 @@ private fun AppRoot() {
                     onBack = { nav.popBackStack() },
                     onOpenEntry = { id -> nav.navigate("entry/$id") },
                     showBack = false,
+                    backdrop = scheduleBackdrop,
                 )
             }
 
@@ -276,6 +322,7 @@ private fun AppRoot() {
                 val vm: SearchHubViewModel = viewModel()
                 SearchHubScreen(
                     vm = vm,
+                    onOpenTmdbSettings = { nav.navigate("settings/metadata") },
                     onBack = { nav.popBackStack() },
                     onOpenEntry = { id -> nav.navigate("entry/$id") },
                     onAdded = { id ->
@@ -324,7 +371,12 @@ private fun AppRoot() {
                 if (section == "overview") {
                     StatsScreen(vm = vm, onBack = { nav.popBackStack() })
                 } else {
-                    SettingsScreen(vm = vm, onBack = { nav.popBackStack() }, section = section)
+                    SettingsScreen(
+                        vm = vm,
+                        onBack = { nav.popBackStack() },
+                        section = section,
+                        aboutTools = { VariantAboutTools(nav) },
+                    )
                 }
             }
 
@@ -333,7 +385,7 @@ private fun AppRoot() {
                 val entryId = entry.arguments?.getLong("id") ?: 0L
                 val reopenEpisodes by entry.savedStateHandle
                     .getStateFlow("reopenEpisodes", false)
-                    .collectAsStateWithLifecycle()
+                    .collectAsStateWithLifecycle(minActiveState = androidx.lifecycle.Lifecycle.State.RESUMED)
                 EntryDetailScreen(
                     vm = vm,
                     onBack = { nav.popBackStack() },
@@ -357,9 +409,24 @@ private fun AppRoot() {
                     navArgument("season") { type = NavType.IntType },
                     navArgument("number") { type = NavType.IntType },
                 ),
-            ) {
+            ) { notebook ->
                 val vm: dev.davidhua.anishelf.ui.NotebookViewModel = viewModel()
-                dev.davidhua.anishelf.ui.NotebookScreen(vm, onBack = { nav.popBackStack() })
+                val detailEntry = remember(notebook) {
+                    nav.previousBackStackEntry?.takeIf {
+                        it.destination.route == "entry/{id}" &&
+                            it.arguments?.getLong("id") == notebook.arguments?.getLong("id")
+                    }
+                }
+                val posterAccent = if (detailEntry != null) {
+                    val detailVm: DetailViewModel = viewModel(viewModelStoreOwner = detailEntry)
+                    val accent by detailVm.posterAccent.collectAsStateWithLifecycle()
+                    accent
+                } else null
+                dev.davidhua.anishelf.ui.NotebookScreen(
+                    vm,
+                    onBack = { nav.popBackStack() },
+                    posterAccent = posterAccent,
+                )
             }
 
             composable(
@@ -380,161 +447,114 @@ private fun AppRoot() {
                     },
                 )
             }
+            installVariantDestinations(nav)
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = 10.dp)
-                .fillMaxSize(),
-        ) {
-            FloatingTabBar(
-                route = route,
-                dark = forceDark,
-                visible = route in topLevelRoutes && barVisible &&
-                    !dev.davidhua.anishelf.ui.theme.ImmersiveMode.hideChrome,
-                onSelect = { target ->
-                    nav.navigate(target) {
-                        popUpTo("library") { saveState = true }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                },
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
-            AnimatedVisibility(
-                visible = route in topLevelRoutes &&
-                    !dev.davidhua.anishelf.ui.theme.ImmersiveMode.hideChrome,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 16.dp),
-                enter = slideInVertically(tween(240)) { it + 40 } + fadeIn(tween(180)),
-                exit = slideOutVertically(tween(200)) { it + 40 } + fadeOut(tween(120)),
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(30.dp),
-                    color = if (forceDark) Color(0xFF1D1B19) else MaterialTheme.colorScheme.surfaceContainerHigh,
-                    tonalElevation = 3.dp,
-                    shadowElevation = 10.dp,
-                    modifier = Modifier.clickable { nav.navigate("search") },
-                ) {
-                    Box(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            Icons.Outlined.Search,
-                            contentDescription = "搜索",
-                            tint = if (forceDark) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
+        val showTabs = showChrome && (route != "library" || barVisible || touchExploration)
+        FloatingTabBar(
+            route = route,
+            reducedMotion = reduceAnimations,
+            backdrop = visibleBackdrop,
+            visible = showTabs,
+            onSelect = { target ->
+                if (target != route) nav.navigate(target) {
+                    popUpTo("library") { saveState = true }
+                    launchSingleTop = true
+                    restoreState = true
                 }
-            }
-        }
-    }
-}
-
-/** Google 相册风格的浮动 Tab：默认只有图标，选中项展开文字。 */
-/**
- * 打开外部链接。B 站链接优先交给已安装的 PiliPlus（包名固定），
- * 没有客户端时才回退浏览器。菜单里仍叫「Bilibili」。
- */
-private fun openExternal(context: android.content.Context, url: String) {
-    if (url.startsWith("vidhub://", ignoreCase = true) || url.startsWith("open-vidhub://", ignoreCase = true)) {
-        openVidHub(context, url)
-        return
-    }
-    if (url.startsWith("bilibili://", ignoreCase = true)) {
-        val pm = context.packageManager
-        val uri = Uri.parse(url)
-        // 1) 明确交给 PiliPlus
-        val pili = Intent(Intent.ACTION_VIEW, uri).setPackage("com.example.piliplus")
-        if (pili.resolveActivity(pm) != null) {
-            runCatching { context.startActivity(pili) }
-            return
-        }
-        // 2) 其它已安装的 B 站客户端（官方 / 第三方）
-        val anyClient = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
-        if (anyClient.resolveActivity(pm) != null) {
-            runCatching { context.startActivity(anyClient) }
-            return
-        }
-        // 3) 没有客户端：浏览器搜索
-        val keyword = uri.getQueryParameter("keyword").orEmpty()
-        val fallback = "https://search.bilibili.com/all?keyword=" + java.net.URLEncoder.encode(keyword, "UTF-8")
-        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(fallback))) }
-        return
-    }
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-}
-
-/**
- * VidHub：安卓包名固定；它没有公开的「按标题搜索」深链，所以把标题写进剪贴板，
- * 再一步打开 App（没装则去官网）。菜单文案仍然是 VidHub。
- */
-private fun openVidHub(context: android.content.Context, url: String) {
-    val keyword = runCatching { Uri.parse(url).getQueryParameter("keyword") }.getOrNull().orEmpty()
-    if (keyword.isNotBlank()) {
-        val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-            as android.content.ClipboardManager
-        clipboard.setPrimaryClip(android.content.ClipData.newPlainText("AniShelf", keyword))
-    }
-    val pm = context.packageManager
-    // 1) 安卓版 VidHub
-    val launch = pm.getLaunchIntentForPackage("com.oumi.utility.media.hub")
-        ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (launch != null) {
-        runCatching { context.startActivity(launch) }
-        android.widget.Toast.makeText(
-            context,
-            if (keyword.isNotBlank()) "已复制「$keyword」，可在 VidHub 里搜索" else "已打开 VidHub",
-            android.widget.Toast.LENGTH_SHORT,
-        ).show()
-        return
-    }
-    // 2) 其它平台客户端注册过的 scheme
-    for (candidate in listOf(
-        "open-vidhub://x-callback-url/open",
-        "vidhub://",
-    )) {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(candidate)).addCategory(Intent.CATEGORY_BROWSABLE)
-        if (intent.resolveActivity(pm) != null) {
-            runCatching { context.startActivity(intent) }
-            return
-        }
-    }
-    // 3) 没装：去官网
-    runCatching {
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW, Uri.parse("https://okaapps.com/product/1659622164")),
+            },
+            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
         )
+        if (showChrome) {
+            FloatingPageAction(
+                icon = Icons.Outlined.Search,
+                label = "搜索",
+                backdrop = visibleBackdrop,
+                onClick = { nav.navigate("search") { launchSingleTop = true } },
+                modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding()
+                    .padding(end = 12.dp, bottom = sideOffset),
+            )
+        }
     }
+}
+
+private fun android.content.Context.tryOpen(intent: Intent): Boolean = try {
+    startActivity(intent)
+    true
+} catch (_: android.content.ActivityNotFoundException) {
+    false
+} catch (_: SecurityException) {
+    false
+}
+
+private fun openExternal(context: android.content.Context, url: String) {
+    val uri = url.toUri()
+    val opened = when (uri.scheme?.lowercase()) {
+        "vidhub", "open-vidhub" -> openVidHub(context, uri)
+        "bilibili" -> {
+            val pili = Intent(Intent.ACTION_VIEW, uri).setPackage("com.example.piliplus")
+            val client = Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)
+            val keyword = Uri.encode(uri.getQueryParameter("keyword").orEmpty())
+            val fallback = "https://search.bilibili.com/all?keyword=$keyword".toUri()
+            context.tryOpen(pili) || context.tryOpen(client) || context.tryOpen(Intent(Intent.ACTION_VIEW, fallback))
+        }
+        else -> context.tryOpen(Intent(Intent.ACTION_VIEW, uri))
+    }
+    if (!opened) {
+        android.widget.Toast.makeText(context, "无法打开链接，请检查可用的应用或浏览器", android.widget.Toast.LENGTH_SHORT).show()
+    }
+}
+
+// VidHub has no public title-search route. Keep the existing clipboard handoff.
+private fun openVidHub(context: android.content.Context, uri: Uri): Boolean {
+    val keyword = uri.getQueryParameter("keyword").orEmpty()
+    val copied = keyword.isNotBlank() && runCatching {
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+        checkNotNull(clipboard).setPrimaryClip(android.content.ClipData.newPlainText("AniShelf", keyword))
+    }.isSuccess
+    val launch = context.packageManager.getLaunchIntentForPackage("com.oumi.utility.media.hub")
+        ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    val opened = (launch != null && context.tryOpen(launch)) ||
+        listOf("open-vidhub://x-callback-url/open", "vidhub://").any { candidate ->
+            context.tryOpen(Intent(Intent.ACTION_VIEW, candidate.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
+        }
+    if (!opened) {
+        return context.tryOpen(Intent(Intent.ACTION_VIEW, "https://okaapps.com/product/1659622164".toUri()))
+    }
+    val message = when {
+        copied -> "已复制「$keyword」，可在 VidHub 里搜索"
+        keyword.isNotBlank() -> "未能复制标题，请在 VidHub 中手动输入"
+        else -> "已打开 VidHub"
+    }
+    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
+    return true
 }
 
 @Composable
-private fun FloatingTabBar(
+internal fun FloatingTabBar(
     route: String?,
     visible: Boolean,
     onSelect: (String) -> Unit,
     modifier: Modifier = Modifier,
-    dark: Boolean = false,
+    reducedMotion: Boolean,
+    backdrop: LibraryBackdrop?,
 ) {
     AnimatedVisibility(
         visible = visible,
         modifier = modifier,
-        enter = slideInVertically(tween(240)) { it + 40 } + fadeIn(tween(180)),
-        exit = slideOutVertically(tween(200)) { it + 40 } + fadeOut(tween(120)),
+        enter = if (reducedMotion) EnterTransition.None else slideInVertically(tween(240)) { it + 40 } + fadeIn(tween(180)),
+        exit = if (reducedMotion) ExitTransition.None else slideOutVertically(tween(200)) { it + 40 } + fadeOut(tween(120)),
     ) {
+        val shape = RoundedCornerShape(30.dp)
+        val tint = MaterialTheme.colorScheme.surface
         Surface(
-            shape = RoundedCornerShape(30.dp),
-            color = if (dark) Color(0xFF1D1B19) else MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 3.dp,
-            shadowElevation = 10.dp,
+            shape = shape,
+            color = if (backdrop != null) Color.Transparent else tint,
+            shadowElevation = 2.dp,
         ) {
+            val glass = if (backdrop != null) Modifier.libraryGlass(backdrop, tint, opacity = 0.72f) else Modifier
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                modifier = glass.selectableGroup().padding(4.dp),
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 tabs.forEach { tab ->
@@ -543,35 +563,32 @@ private fun FloatingTabBar(
                         modifier = Modifier
                             .clip(RoundedCornerShape(24.dp))
                             .background(
-                                when {
-                                    selected && dark -> Color.White.copy(alpha = 0.16f)
-                                    selected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
-                                    dark -> Color(0xFF1D1B19)
-                                    else -> MaterialTheme.colorScheme.surfaceContainerHigh
-                                },
+                                if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
+                                else Color.Transparent,
                             )
-                            .clickable { onSelect(tab.route) }
-                            .padding(horizontal = if (selected) 14.dp else 12.dp, vertical = 10.dp)
-                            .animateContentSize(),
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .selectable(selected, role = Role.Tab) { onSelect(tab.route) }
+                            .semantics { contentDescription = tab.label }
+                            .padding(horizontal = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
                             imageVector = tab.icon,
-                            contentDescription = tab.label,
+                            contentDescription = null,
                             tint = when {
-                                selected && dark -> Color.White
                                 selected -> MaterialTheme.colorScheme.primary
-                                dark -> Color.White.copy(alpha = 0.65f)
                                 else -> MaterialTheme.colorScheme.onSurfaceVariant
                             },
                             modifier = Modifier.size(22.dp),
                         )
-                        if (selected) {
+                        if (selected && showFloatingTabLabel()) {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = tab.label,
+                                modifier = Modifier.clearAndSetSemantics { },
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (dark) Color.White else MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.primary,
                             )
                         }
                     }

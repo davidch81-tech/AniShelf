@@ -1,6 +1,6 @@
 package dev.davidhua.anishelf.ui
 
-import android.content.Intent
+import androidx.compose.runtime.LaunchedEffect
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -14,23 +14,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.outlined.OpenInNew
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -63,7 +58,6 @@ private enum class EntryAction(val label: String, val icon: androidx.compose.ui.
     Search("搜索", Icons.Outlined.Search),
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryEntryActions(
     entry: EntryEntity?,
@@ -77,6 +71,7 @@ internal fun LibraryEntryActions(
     val scope = rememberCoroutineScope()
     var pendingPoster by rememberSaveable { mutableStateOf<String?>(null) }
     var categoryEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deleteTitle by rememberSaveable { mutableStateOf("") }
     var deleteId by rememberSaveable { mutableStateOf<Long?>(null) }
     val savePoster = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri ->
         val url = pendingPoster
@@ -104,11 +99,11 @@ internal fun LibraryEntryActions(
 
     if (entry != null) {
         val poster = posterUrl(entry.posterPath, 780)
-        ModalBottomSheet(
-            onDismissRequest = onDismiss,
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+        AppSheet(onDismiss = onDismiss) {
+            androidx.activity.compose.BackHandler(enabled = showProviders) { showProviders = false }
+            val menuScroll = rememberScrollState()
+            LaunchedEffect(showProviders) { menuScroll.scrollTo(0) }
+            Column(Modifier.fillMaxWidth().verticalScroll(menuScroll).padding(bottom = 12.dp)) {
                 if (showProviders) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 24.dp, bottom = 4.dp),
@@ -117,7 +112,7 @@ internal fun LibraryEntryActions(
                         IconButton(onClick = { showProviders = false }) {
                             Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回作品操作")
                         }
-                        Text("搜索平台", style = MaterialTheme.typography.headlineSmall)
+                        SheetTitle("搜索平台")
                     }
                     Text(
                         entry.title,
@@ -136,7 +131,7 @@ internal fun LibraryEntryActions(
                     providers.forEach { (name, url) ->
                         DropdownMenuItem(
                             text = { Text(name) },
-                            trailingIcon = { Icon(Icons.Outlined.OpenInNew, null) },
+                            trailingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
                             onClick = {
                                 showProviders = false
                                 onDismiss()
@@ -147,14 +142,17 @@ internal fun LibraryEntryActions(
                 } else {
                     Text(
                         text = entry.title,
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
                     )
                     EntryAction.entries.forEach { action ->
                         DropdownMenuItem(
-                            text = { Text(action.label) },
+                            text = {
+                                if (action == EntryAction.Delete) Text(action.label, color = MaterialTheme.colorScheme.error)
+                                else Text(action.label)
+                            },
                             leadingIcon = { Icon(action.icon, contentDescription = null) },
                             enabled = action != EntryAction.Poster || poster != null,
                             onClick = {
@@ -164,21 +162,22 @@ internal fun LibraryEntryActions(
                                     onDismiss()
                                 }
                                 when (action) {
-                                    EntryAction.Share -> {
-                                        val shareText = listOfNotNull(entry.title, tmdbPageUrl(entry)).joinToString("\n")
-                                        val intent = Intent(Intent.ACTION_SEND)
-                                            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, shareText)
-                                        context.startActivity(Intent.createChooser(intent, null))
-                                    }
+                                    EntryAction.Share -> shareTitle(context, entry)
                                     EntryAction.Categories -> categoryEntryId = entry.id
                                     EntryAction.Poster -> {
                                         pendingPoster = poster
                                         val name = entry.title.map { char ->
                                             if (char.isISOControl() || char in "\\/:*?\"<>|") '_' else char
                                         }.joinToString("").trim().take(100).ifBlank { "AniShelf" }
-                                        savePoster.launch("$name.jpg")
+                                        launchPicker(onFailure = {
+                                            pendingPoster = null
+                                            scope.launch { snackbar.showSnackbar("无法打开海报保存位置") }
+                                        }) { savePoster.launch("$name.jpg") }
                                     }
-                                    EntryAction.Delete -> deleteId = entry.id
+                                    EntryAction.Delete -> {
+                                        deleteTitle = entry.title
+                                        deleteId = entry.id
+                                    }
                                     EntryAction.Refresh -> vm.refreshEntryMetadata(entry.id)
                                     EntryAction.Search -> Unit
                                 }
@@ -202,17 +201,6 @@ internal fun LibraryEntryActions(
     }
 
     deleteId?.let { id ->
-        AlertDialog(
-            onDismissRequest = { deleteId = null },
-            title = { Text("从资料库删除？") },
-            text = { Text("这条记录的观看进度、笔记和分类归属也会从本机删除。") },
-            confirmButton = {
-                TextButton(onClick = {
-                    deleteId = null
-                    vm.deleteEntry(id)
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { deleteId = null }) { Text("取消") } },
-        )
+        DeleteEntryDialog(deleteTitle, onDismiss = { deleteId = null }) { vm.deleteEntry(id) }
     }
 }

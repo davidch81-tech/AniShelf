@@ -1,5 +1,8 @@
 package dev.davidhua.anishelf.ui
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -43,23 +46,45 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
     private val _translationErrors = MutableStateFlow<Map<EpisodeKey, String>>(emptyMap())
     val translationErrors: StateFlow<Map<EpisodeKey, String>> = _translationErrors
 
+    private val _episodeErrors = MutableStateFlow<Map<EpisodeKey, String>>(emptyMap())
+    val episodeErrors = _episodeErrors.asStateFlow()
+    private val completedEpisodes = mutableSetOf<EpisodeKey>()
+
     fun loadEpisode(entryId: Long, season: Int, number: Int) {
         val key = EpisodeKey(entryId, season, number)
-        if (key in _episodeDetails.value || key in _loadingEpisode.value) return
+        if (key in completedEpisodes || key in _loadingEpisode.value) return
+        _loadingEpisode.value = _loadingEpisode.value + key
+        _episodeErrors.value = _episodeErrors.value - key
         viewModelScope.launch {
-            _loadingEpisode.value = _loadingEpisode.value + key
-            runCatching { repository.episodeDetails(entryId, season, number) }
-                .getOrNull()
-                ?.let { _episodeDetails.value = _episodeDetails.value + (key to it) }
-            runCatching { repository.isEpisodeFavorite(entryId, season, number) }
-                .getOrNull()
-                ?.let { _favorites.value = _favorites.value + (key to it) }
-            _loadingEpisode.value = _loadingEpisode.value - key
+            try {
+                repository.episodeDetails(entryId, season, number)?.let {
+                    _episodeDetails.value = _episodeDetails.value + (key to it)
+                }
+                completedEpisodes.add(key)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _episodeErrors.value = _episodeErrors.value + (key to getApplication<Application>()
+                    .networkFailure("无法加载远程分集详情。"))
+            } finally {
+                _loadingEpisode.value = _loadingEpisode.value - key
+            }
+        }
+        viewModelScope.launch {
+            try {
+                val favorite = repository.isEpisodeFavorite(entryId, season, number)
+                if (key !in _favorites.value) _favorites.value = _favorites.value + (key to favorite)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Favorite state can be read again when the sheet is reopened.
+            }
         }
     }
 
-    val entries: StateFlow<List<EntryEntity>> = repository.observeEntries()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+    val entries = repository.observeEntries()
+        .map<List<EntryEntity>, List<EntryEntity>?> { it }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy
@@ -70,16 +95,20 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
     init { refresh() }
 
     fun refresh() {
-        if (_busy.value) return
+        if (!_busy.compareAndSet(false, true)) return
+        _message.value = null
         viewModelScope.launch {
-            _busy.value = true
-            runCatching { repository.ensureAirTimes() }
-                .onFailure { _message.value = "刷新播出时间失败：${it.message ?: "网络错误"}" }
-            _busy.value = false
+            try {
+                repository.ensureAirTimes(reportFailure = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _message.value = getApplication<Application>().networkFailure("刷新播出时间失败。")
+            } finally {
+                _busy.value = false
+            }
         }
     }
-
-    fun consumeMessage() { _message.value = null }
 
     fun translateEpisode(key: EpisodeKey, animeTitle: String, text: String) {
         if (text.isBlank()) {
@@ -89,9 +118,10 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
         if (key in _translating.value) return
         viewModelScope.launch {
             if (!ai.isConfigured) {
-                _message.value = "先在设置里配置 AI 后端（Base URL / Key / 模型）"
+                _translationErrors.value = _translationErrors.value + (key to "请先在设置中配置 AI 服务、密钥和模型。")
                 return@launch
             }
+            _translationErrors.value = _translationErrors.value - key
             _translating.value = _translating.value + key
             runCatching {
                 ai.complete(
@@ -103,7 +133,7 @@ class ScheduleViewModel(app: Application) : AndroidViewModel(app) {
                 _translations.value = _translations.value + (key to result.trim())
                 _translationErrors.value = _translationErrors.value - key
             }.onFailure {
-                _translationErrors.value = _translationErrors.value + (key to (it.message ?: "翻译失败"))
+                _translationErrors.value = _translationErrors.value + (key to getApplication<Application>().networkFailure("翻译失败，请检查 AI 服务配置或重试。"))
             }
             _translating.value = _translating.value - key
         }

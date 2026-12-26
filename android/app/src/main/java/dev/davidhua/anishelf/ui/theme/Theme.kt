@@ -1,8 +1,14 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3ExpressiveApi::class)
+
 package dev.davidhua.anishelf.ui.theme
 
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialExpressiveTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -10,11 +16,16 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.ColorScheme
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+
 
 /** 强调色候选：Material You 之外的“单独调整”。 */
 val accentColors = listOf(
@@ -51,34 +62,6 @@ private val neutralDarkSurfaces = listOf(
     "surfaceContainerHighest" to Color(0xFF322E2A),
     "outlineVariant" to Color(0xFF3A3734),
 )
-
-private fun lightWithAccent(accent: Color) = lightColorScheme(
-    primary = accent,
-    onPrimary = Color.White,
-    primaryContainer = accent.copy(alpha = 0.18f),
-    onPrimaryContainer = Color(0xFF10201A),
-    secondary = accent,
-    onSecondary = Color.White,
-    secondaryContainer = accent.copy(alpha = 0.16f),
-    onSecondaryContainer = Color(0xFF10201A),
-    tertiary = accent,
-    tertiaryContainer = accent.copy(alpha = 0.16f),
-    onTertiaryContainer = Color(0xFF10201A),
-).withSurfaces(neutralLightSurfaces)
-
-private fun darkWithAccent(accent: Color) = darkColorScheme(
-    primary = accent.copy(alpha = 0.92f),
-    onPrimary = Color(0xFF10140F),
-    primaryContainer = accent.copy(alpha = 0.38f),
-    onPrimaryContainer = Color.White,
-    secondary = accent.copy(alpha = 0.92f),
-    onSecondary = Color(0xFF10140F),
-    secondaryContainer = accent.copy(alpha = 0.32f),
-    onSecondaryContainer = Color.White,
-    tertiary = accent.copy(alpha = 0.92f),
-    tertiaryContainer = accent.copy(alpha = 0.32f),
-    onTertiaryContainer = Color.White,
-).withSurfaces(neutralDarkSurfaces)
 
 private fun androidx.compose.material3.ColorScheme.withSurfaces(surfaces: List<Pair<String, Color>>): androidx.compose.material3.ColorScheme {
     var scheme = this
@@ -149,9 +132,92 @@ private val monoDark = darkColorScheme(
     ),
 )
 
-/** 由主色生成一套完整的 Monel 风格配色（详情页跟随剧照时使用）。 */
-fun schemeForAccent(accent: Color, dark: Boolean): androidx.compose.material3.ColorScheme =
-    if (dark) darkWithAccent(accent) else lightWithAccent(accent)
+/** Resolve an artwork or user accent against the surfaces that actually display it. */
+internal fun schemeForAccent(accent: Color, dark: Boolean): ColorScheme {
+    val base = if (dark) {
+        darkColorScheme().withSurfaces(neutralDarkSurfaces)
+    } else {
+        lightColorScheme().withSurfaces(neutralLightSurfaces)
+    }
+    val seed = accent.copy(alpha = 1f)
+    val extreme = if (dark) Color.White else Color.Black
+    // This neutral container is the closest in luminance to the accent ink.
+    val accentInk = ensureContrast(seed, base.surfaceContainerHighest, extreme)
+    val foreground = readableForeground(accentInk, if (dark) base.surface else Color.White)
+    val strongContainer = seed.copy(alpha = if (dark) 0.38f else 0.18f).compositeOver(base.surface)
+    val softContainer = seed.copy(alpha = if (dark) 0.32f else 0.16f).compositeOver(base.surface)
+    val inversePrimary = ensureContrast(seed, base.inverseSurface, if (dark) Color.Black else Color.White)
+    return base.copy(
+        primary = accentInk,
+        onPrimary = foreground,
+        primaryContainer = strongContainer,
+        onPrimaryContainer = readableForeground(strongContainer, base.onSurface),
+        inversePrimary = inversePrimary,
+        secondary = accentInk,
+        onSecondary = foreground,
+        secondaryContainer = softContainer,
+        onSecondaryContainer = readableForeground(softContainer, base.onSurface),
+        tertiary = accentInk,
+        onTertiary = foreground,
+        tertiaryContainer = softContainer,
+        onTertiaryContainer = readableForeground(softContainer, base.onSurface),
+        surfaceTint = accentInk,
+    )
+}
+
+internal fun contrastRatio(first: Color, second: Color): Float {
+    val firstLuminance = first.luminance()
+    val secondLuminance = second.luminance()
+    return (maxOf(firstLuminance, secondLuminance) + 0.05f) /
+        (minOf(firstLuminance, secondLuminance) + 0.05f)
+}
+
+private fun readableForeground(background: Color, preferred: Color): Color {
+    if (contrastRatio(background, preferred) >= 4.5f) return preferred
+    return if (contrastRatio(background, Color.White) >= contrastRatio(background, Color.Black)) {
+        Color.White
+    } else {
+        Color.Black
+    }
+}
+
+private fun ensureContrast(seed: Color, background: Color, target: Color): Color {
+    val seedIsOnTargetSide = (seed.luminance() >= background.luminance()) == (target == Color.White)
+    if (seedIsOnTargetSide && contrastRatio(seed, background) >= 4.5f) return seed
+    var low = 0f
+    var high = 1f
+    var result = target
+    repeat(14) {
+        val fraction = (low + high) / 2
+        val color = lerp(seed, target, fraction)
+        val onTargetSide = (color.luminance() >= background.luminance()) == (target == Color.White)
+        if (onTargetSide && contrastRatio(color, background) >= 4.5f) {
+            high = fraction
+            result = color
+        } else {
+            low = fraction
+        }
+    }
+    return result
+}
+
+@Composable
+internal fun ArtworkColorTheme(colors: ColorScheme?, content: @Composable () -> Unit) {
+    if (colors == null) {
+        content()
+    } else {
+        MaterialExpressiveTheme(
+            colorScheme = colors,
+            motionScheme = MaterialTheme.motionScheme,
+            shapes = MaterialTheme.shapes,
+            typography = MaterialTheme.typography,
+            content = content,
+        )
+    }
+}
+
+internal val LocalThemeDarkFraction = staticCompositionLocalOf { 0f }
+internal val LocalThemeReducedMotion = staticCompositionLocalOf { false }
 
 @Composable
 fun AniShelfTheme(
@@ -159,64 +225,78 @@ fun AniShelfTheme(
     accentIndex: Int = 0,
     darkTheme: Boolean = isSystemInDarkTheme(),
     reducedMotion: Boolean = false,
+    useDynamicColors: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
     val accent = accentColors[accentIndex.coerceIn(accentColors.indices)]
 
     fun scheme(dark: Boolean): ColorScheme = when (mode) {
         "mono" -> if (dark) monoDark else monoLight
-        "custom" -> if (dark) darkWithAccent(accent) else lightWithAccent(accent)
+        "custom" -> schemeForAccent(accent, dark)
         else -> when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dark -> dynamicDarkColorScheme(context)
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> dynamicLightColorScheme(context)
+            useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && dark -> dynamicDarkColorScheme(context)
+            useDynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> dynamicLightColorScheme(context)
             dark -> darkColorScheme()
             else -> lightColorScheme()
         }
     }
 
-    // CoverFlow 之类会临时切暗色；用颜色插值让"变亮/变暗"有 320ms 过渡而不是闪一下
+    // Interpolate when system appearance or the Debug palette changes.
     val progress by animateFloatAsState(
         targetValue = if (darkTheme) 1f else 0f,
         animationSpec = tween(durationMillis = if (reducedMotion) 0 else 320),
         label = "themeBlend",
     )
-    val colors = blendSchemes(scheme(false), scheme(true), progress)
-    MaterialTheme(colorScheme = colors, content = content)
+    val light = remember(mode, accent, context, configuration, useDynamicColors) { scheme(false) }
+    val dark = remember(mode, accent, context, configuration, useDynamicColors) { scheme(true) }
+    val colors = remember(light, dark, progress) { blendSchemes(light, dark, progress) }
+    val motion = remember(reducedMotion) {
+        if (reducedMotion) MotionScheme.standard() else MotionScheme.expressive()
+    }
+    CompositionLocalProvider(
+        LocalThemeDarkFraction provides progress,
+        LocalThemeReducedMotion provides reducedMotion,
+    ) {
+        MaterialExpressiveTheme(colorScheme = colors, motionScheme = motion, content = content)
+    }
 }
 
 /** 在浅色/深色两套 scheme 之间按 t (0..1) 插值。 */
-private fun blendSchemes(light: ColorScheme, dark: ColorScheme, t: Float): ColorScheme {
+internal fun blendSchemes(light: ColorScheme, dark: ColorScheme, t: Float): ColorScheme {
     if (t <= 0f) return light
     if (t >= 1f) return dark
     fun m(l: Color, d: Color): Color = lerp(l, d, t)
+    val surface = m(light.surface, dark.surface)
+    val primary = readableForeground(surface, m(light.primary, dark.primary))
     return dark.copy(
-        primary = m(light.primary, dark.primary),
-        onPrimary = m(light.onPrimary, dark.onPrimary),
+        primary = primary,
+        onPrimary = readableForeground(primary, m(light.onPrimary, dark.onPrimary)),
         primaryContainer = m(light.primaryContainer, dark.primaryContainer),
-        onPrimaryContainer = m(light.onPrimaryContainer, dark.onPrimaryContainer),
+        onPrimaryContainer = readableForeground(m(light.primaryContainer, dark.primaryContainer), m(light.onPrimaryContainer, dark.onPrimaryContainer)),
         inversePrimary = m(light.inversePrimary, dark.inversePrimary),
         secondary = m(light.secondary, dark.secondary),
-        onSecondary = m(light.onSecondary, dark.onSecondary),
+        onSecondary = readableForeground(m(light.secondary, dark.secondary), m(light.onSecondary, dark.onSecondary)),
         secondaryContainer = m(light.secondaryContainer, dark.secondaryContainer),
-        onSecondaryContainer = m(light.onSecondaryContainer, dark.onSecondaryContainer),
+        onSecondaryContainer = readableForeground(m(light.secondaryContainer, dark.secondaryContainer), m(light.onSecondaryContainer, dark.onSecondaryContainer)),
         tertiary = m(light.tertiary, dark.tertiary),
-        onTertiary = m(light.onTertiary, dark.onTertiary),
+        onTertiary = readableForeground(m(light.tertiary, dark.tertiary), m(light.onTertiary, dark.onTertiary)),
         tertiaryContainer = m(light.tertiaryContainer, dark.tertiaryContainer),
-        onTertiaryContainer = m(light.onTertiaryContainer, dark.onTertiaryContainer),
+        onTertiaryContainer = readableForeground(m(light.tertiaryContainer, dark.tertiaryContainer), m(light.onTertiaryContainer, dark.onTertiaryContainer)),
         background = m(light.background, dark.background),
-        onBackground = m(light.onBackground, dark.onBackground),
-        surface = m(light.surface, dark.surface),
-        onSurface = m(light.onSurface, dark.onSurface),
+        onBackground = readableForeground(m(light.background, dark.background), m(light.onBackground, dark.onBackground)),
+        surface = surface,
+        onSurface = readableForeground(m(light.surface, dark.surface), m(light.onSurface, dark.onSurface)),
         surfaceVariant = m(light.surfaceVariant, dark.surfaceVariant),
-        onSurfaceVariant = m(light.onSurfaceVariant, dark.onSurfaceVariant),
+        onSurfaceVariant = readableForeground(m(light.surfaceVariant, dark.surfaceVariant), m(light.onSurfaceVariant, dark.onSurfaceVariant)),
         surfaceTint = m(light.surfaceTint, dark.surfaceTint),
         inverseSurface = m(light.inverseSurface, dark.inverseSurface),
-        inverseOnSurface = m(light.inverseOnSurface, dark.inverseOnSurface),
+        inverseOnSurface = readableForeground(m(light.inverseSurface, dark.inverseSurface), m(light.inverseOnSurface, dark.inverseOnSurface)),
         error = m(light.error, dark.error),
-        onError = m(light.onError, dark.onError),
+        onError = readableForeground(m(light.error, dark.error), m(light.onError, dark.onError)),
         errorContainer = m(light.errorContainer, dark.errorContainer),
-        onErrorContainer = m(light.onErrorContainer, dark.onErrorContainer),
+        onErrorContainer = readableForeground(m(light.errorContainer, dark.errorContainer), m(light.onErrorContainer, dark.onErrorContainer)),
         outline = m(light.outline, dark.outline),
         outlineVariant = m(light.outlineVariant, dark.outlineVariant),
         scrim = m(light.scrim, dark.scrim),

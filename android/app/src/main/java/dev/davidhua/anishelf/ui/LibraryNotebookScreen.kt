@@ -18,17 +18,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
-import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -44,7 +41,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,7 +48,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
-import coil.compose.AsyncImage
 import dev.davidhua.anishelf.AniShelfApp
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.LibraryNote
@@ -114,14 +109,14 @@ class LibraryNotebookEntryViewModel(app: Application, state: SavedStateHandle) :
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryNotebookScreen(
     vm: LibraryNotebookViewModel,
     onBack: () -> Unit,
     onOpenEntry: (Long) -> Unit,
     onOpenNote: (Long, Int, Int) -> Unit,
-) = ExpressivePage {
+) {
     val notes by vm.notes.collectAsStateWithLifecycle()
     val currentNotes = notes
     val groupedEntries = remember(currentNotes) {
@@ -141,9 +136,7 @@ fun LibraryNotebookScreen(
             LargeTopAppBar(
                 title = { Text("总笔记本", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
-                    }
+                    PageBackButton(onClick = onBack)
                 },
                 scrollBehavior = behavior,
             )
@@ -189,14 +182,14 @@ fun LibraryNotebookScreen(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryNotebookEntryScreen(
     vm: LibraryNotebookEntryViewModel,
     onBack: () -> Unit,
     onOpenNote: (Int, Int) -> Unit,
     onWriteNote: () -> Unit,
-) = ExpressivePage {
+) {
     val state by vm.uiState.collectAsStateWithLifecycle()
     val current = state
     val behavior = TopAppBarDefaults.pinnedScrollBehavior()
@@ -207,9 +200,7 @@ fun LibraryNotebookEntryScreen(
             TopAppBar(
                 title = { Text("剧集笔记", fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
-                    }
+                    PageBackButton(onClick = onBack)
                 },
                 actions = {
                     if (current?.entry != null) {
@@ -225,15 +216,18 @@ fun LibraryNotebookEntryScreen(
         when {
             current == null -> {
                 Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.Center) {
-                    LoadingIndicator()
+                    ContentLoading("正在加载笔记")
                 }
+            }
+            current.entry == null -> {
+                ContentState("该作品已不在资料库中", Modifier.fillMaxSize().padding(padding), action = "返回", onAction = onBack)
             }
             current.notes.isEmpty() -> {
                 NotebookEmptyState(
                     loading = false,
                     title = "还没有笔记",
                     subtitle = "点击下方按钮为这部作品记录第一条笔记",
-                    actionLabel = if (current.entry != null) "写笔记" else null,
+                    actionLabel = "写笔记",
                     onAction = onWriteNote,
                     modifier = Modifier.fillMaxSize().padding(padding),
                 )
@@ -268,7 +262,6 @@ fun LibraryNotebookEntryScreen(
 
 private fun LibraryNote.listKey() = "note/$entryId/$seasonNumber/$episodeNumber"
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun NotebookEmptyState(
     loading: Boolean,
@@ -280,7 +273,7 @@ private fun NotebookEmptyState(
 ) {
     Box(modifier, contentAlignment = Alignment.Center) {
         if (loading) {
-            LoadingIndicator()
+            ContentLoading("正在加载笔记")
         } else {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -305,26 +298,6 @@ private fun NotebookEmptyState(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun NotePoster(
-    title: String,
-    posterPath: String?,
-    modifier: Modifier = Modifier,
-    width: Int = 342,
-) {
-    val url = posterUrl(posterPath, width)
-    if (url == null) {
-        PlaceholderPoster(title, modifier)
-    } else {
-        AsyncImage(
-            model = url,
-            contentDescription = title,
-            contentScale = ContentScale.Crop,
-            modifier = modifier.fillMaxSize(),
-        )
     }
 }
 
@@ -355,7 +328,7 @@ private fun NotebookEntrySummaryRow(
                     .width(54.dp)
                     .aspectRatio(2f / 3f),
             ) {
-                NotePoster(title = title, posterPath = posterPath)
+                PosterImage(title = title, posterPath = posterPath)
             }
             Column(
                 modifier = Modifier.weight(1f),
@@ -406,7 +379,7 @@ private fun NotebookEntryHeaderCard(
                 .width(64.dp)
                 .aspectRatio(2f / 3f),
         ) {
-            NotePoster(title = title, posterPath = posterPath)
+            PosterImage(title = title, posterPath = posterPath)
         }
         Column(
             modifier = Modifier.weight(1f),
@@ -530,7 +503,7 @@ private fun FlatLibraryNoteRow(
                     .width(44.dp)
                     .aspectRatio(2f / 3f),
             ) {
-                NotePoster(title = note.entryTitle, posterPath = note.posterPath)
+                PosterImage(title = note.entryTitle, posterPath = note.posterPath)
             }
             Column(
                 modifier = Modifier.weight(1f),

@@ -33,7 +33,10 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
     private val ai = container.ai
     private val id: Long = state.get<Long>("id") ?: 0L
 
-    val entry: StateFlow<EntryEntity?> = repository.observeEntry(id)
+    internal val entryRecord = repository.observeEntry(id).map { LocalRecord(it) }
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+
+    val entry = entryRecord.map { it?.value }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     val notes: StateFlow<List<EpisodeNoteEntity>> = repository.observeNotes(id)
@@ -116,8 +119,8 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    private val _loadingSeason = MutableStateFlow<Int?>(null)
-    val loadingSeason: StateFlow<Int?> = _loadingSeason.asStateFlow()
+    private val _loadingSeasons = MutableStateFlow<Set<Int>>(emptySet())
+    val loadingSeasons = _loadingSeasons.asStateFlow()
 
     private val _refreshing = MutableStateFlow(false)
     val refreshing: StateFlow<Boolean> = _refreshing.asStateFlow()
@@ -216,21 +219,44 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
         return androidx.compose.ui.graphics.Color(cr, cg, cb)
     }
 
+    private val _seasonErrors = MutableStateFlow<Map<Int, String>>(emptyMap())
+    val seasonErrors = _seasonErrors.asStateFlow()
+    private val seasonJobs = mutableMapOf<Int, kotlinx.coroutines.Job>()
+
     fun loadSeason(seasonNumber: Int) {
-        if (_loadingSeason.value == seasonNumber) return
-        viewModelScope.launch {
-            _loadingSeason.value = seasonNumber
-            runCatching { repository.loadSeasonEpisodes(id, seasonNumber) }
-            _loadingSeason.value = null
+        if (seasonJobs[seasonNumber]?.isActive == true) return
+        _seasonErrors.value = _seasonErrors.value - seasonNumber
+        seasonJobs[seasonNumber] = viewModelScope.launch {
+            _loadingSeasons.value = _loadingSeasons.value + seasonNumber
+            try {
+                repository.loadSeasonEpisodes(id, seasonNumber, reportFailure = true)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                _seasonErrors.value = _seasonErrors.value + (seasonNumber to getApplication<Application>()
+                    .networkFailure("分集加载失败，请检查网络或 TMDb 配置。"))
+            } finally {
+                _loadingSeasons.value = _loadingSeasons.value - seasonNumber
+            }
         }
     }
 
+    private val _refreshingSeasons = MutableStateFlow(false)
+    val refreshingSeasons = _refreshingSeasons.asStateFlow()
+    private val _seasonRefreshFailed = MutableStateFlow(false)
+    val seasonRefreshFailed = _seasonRefreshFailed.asStateFlow()
+
     fun refreshSeasons() {
+        if (!_refreshingSeasons.compareAndSet(false, true)) return
+        _seasonRefreshFailed.value = false
         viewModelScope.launch {
-            _events.emit("正在获取季列表…")
-            repository.ensureSeasons(id, force = true)
-                .onSuccess { count -> _events.emit("季列表已更新：共 $count 季") }
-                .onFailure { e -> _events.emit("季列表获取失败：${e.message ?: "未知错误"}") }
+            try {
+                repository.ensureSeasons(id, force = true)
+                    .onSuccess { count -> _events.emit("季列表已更新：共 $count 季") }
+                    .onFailure { _seasonRefreshFailed.value = true }
+            } finally {
+                _refreshingSeasons.value = false
+            }
         }
     }
 
