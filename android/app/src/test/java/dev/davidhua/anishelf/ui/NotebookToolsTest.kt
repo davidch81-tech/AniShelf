@@ -1,10 +1,55 @@
 package dev.davidhua.anishelf.ui
 
+import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.NotebookImageOptions
+import java.nio.file.Files
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class NotebookToolsTest {
+    @Test
+    fun directEditorRequiresBothTheEntryAndItsInitialNotes() {
+        val work = EntryEntity(dedupeKey = "A", title = "A", notes = "已有总评")
+        assertFalse(notebookReadyToEdit(null, null))
+        assertFalse(notebookReadyToEdit(null, emptyList()))
+        assertFalse(notebookReadyToEdit(work, null))
+        assertTrue(notebookReadyToEdit(work, emptyList()))
+    }
+
+    @Test
+    fun closingPreviewRemovesItsFileAndKeepsRecentSharesUntilExpiry() = runBlocking {
+        val cache = Files.createTempDirectory("notebook-cache").toFile()
+        try {
+            val shared = cache.resolve("notebook-share/note-sent.png")
+            val job = launch(start = CoroutineStart.UNDISPATCHED) {
+                withNotebookPreview(cache) { preview ->
+                    preview.parentFile!!.mkdirs()
+                    preview.writeText("preview")
+                    preview.copyTo(shared)
+                    awaitCancellation()
+                }
+            }
+            val preview = cache.resolve("notebook-preview").listFiles()!!.single()
+            job.cancelAndJoin()
+            assertFalse(preview.exists())
+            assertEquals("preview", shared.readText())
+            preview.writeText("interrupted")
+            val start = maxOf(shared.lastModified(), preview.lastModified()) + 1000L
+            cleanNotebookCache(cache, start)
+            assertFalse(preview.exists())
+            assertTrue(shared.exists())
+            cleanNotebookCache(cache, start + 86_400_000L)
+            assertFalse(shared.exists())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
     @Test
     fun textOnlyExportNeverPassesAttachmentIdsOrLabelsToTheRenderer() {
         val id = "0123456789abcdef0123456789abcdef"

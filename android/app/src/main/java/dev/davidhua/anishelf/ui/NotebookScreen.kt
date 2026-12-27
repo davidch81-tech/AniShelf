@@ -56,6 +56,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import dev.davidhua.anishelf.AniShelfApp
+import dev.davidhua.anishelf.data.EntryEntity
+import dev.davidhua.anishelf.data.EpisodeNoteEntity
 import dev.davidhua.anishelf.data.MetadataCodec
 import dev.davidhua.anishelf.data.LibraryNote
 import dev.davidhua.anishelf.data.notebookImagePattern
@@ -65,6 +67,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 private const val ENTIRE_NOTE_FILTER = Int.MIN_VALUE
+
+internal fun notebookReadyToEdit(entry: EntryEntity?, notes: List<EpisodeNoteEntity>?): Boolean =
+    entry != null && notes != null
 
 private fun notebookSeasonLabel(season: Int): String = if (season == 0) "特别篇" else "第 $season 季"
 
@@ -92,11 +97,31 @@ class NotebookViewModel(app: Application, state: SavedStateHandle) : AndroidView
     }
     internal suspend fun loadSeason(season: Int, required: Set<Int>) = repo.loadSeasonEpisodes(id, season, required)
     internal val drafts = mutableStateMapOf<NotePage, TextFieldValue>()
+    private var draftOwner: Any? = null
+
+    private fun imageOwner(): Any = draftOwner ?: Any().also { draftOwner = it }
+
+    internal suspend fun addImage(uri: android.net.Uri) = repo.addDraftImage(imageOwner(), uri)
+
+    internal fun retainImages(text: String) {
+        if ("anishelf-image:" in text) repo.retainDraftImages(imageOwner(), text)
+    }
+
+    internal fun finishDraft() {
+        draftOwner?.let(repo::scheduleImageCleanup)
+        draftOwner = null
+    }
+
+    override fun onCleared() {
+        finishDraft()
+        super.onCleared()
+    }
+
     internal var saving by mutableStateOf(false)
         private set
 
     internal fun save(onResult: (Boolean) -> Unit) {
-        if (saving) return
+        if (saving || !notebookReadyToEdit(entryRecord.value?.value, notes.value)) return
         val snapshot = drafts.toMap()
         saving = true
         viewModelScope.launch {
@@ -145,9 +170,11 @@ fun NotebookScreen(
     var importing by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
     val dirty = vm.drafts.isNotEmpty()
-    val locked = vm.saving || importing
+    val busy = vm.saving || importing
     val entry = item
     val knownNotes = notes
+    val ready = notebookReadyToEdit(entry, knownNotes)
+    val locked = busy || !ready
     val entire = NotePage()
     val page = when {
         season == ENTIRE_NOTE_FILTER -> entire
@@ -225,6 +252,8 @@ fun NotebookScreen(
     }
 
     fun done() {
+        vm.finishDraft()
+        history.clear()
         focusManager.clearFocus()
         if (editing && !vm.writeDirectly) {
             editing = false
@@ -233,14 +262,19 @@ fun NotebookScreen(
         } else onBack()
     }
     fun close() {
-        if (locked) return
+        if (busy) return
         when {
             dirty -> confirmExit = true
             else -> done()
         }
     }
     fun updateDraft(target: NotePage, updated: TextFieldValue, recordUndo: Boolean = true) {
+        if (!ready) return
         val previous = vm.drafts[target] ?: TextFieldValue(saved[target].orEmpty(), selection)
+        if (updated.text != previous.text) {
+            vm.retainImages(previous.text)
+            vm.retainImages(updated.text)
+        }
         if (recordUndo && updated.text != previous.text && previous.composition == null) {
             history[target] = (history[target].orEmpty() + previous).takeLast(50)
         }
@@ -254,14 +288,14 @@ fun NotebookScreen(
         else report(if (success) "笔记已保存" else "保存中断，剩余草稿仍可重试")
     }
 
-    BackHandler(enabled = editing || dirty || locked, onBack = ::close)
+    BackHandler(enabled = editing || dirty || busy, onBack = ::close)
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         val target = page
-        if (uri != null && target != null) {
+        if (ready && uri != null && target != null) {
             importing = true
             scope.launch {
                 try {
-                    val id = vm.images.add(uri)
+                    val id = vm.addImage(uri)
                     val current = vm.drafts[target] ?: value
                     updateDraft(target, insertNotebookBlock(current, "![插图](anishelf-image:$id)"))
                 } catch (e: CancellationException) {
@@ -352,7 +386,7 @@ fun NotebookScreen(
                 },
                 navigationIcon = { PageBackButton(onClick = ::close) },
                 actions = {
-                    if (editing) Box {
+                    if (editing && ready) Box {
                         IconButton(enabled = !locked, onClick = { editorMenu = true }) {
                             Icon(Icons.Outlined.MoreVert, "更多编辑选项")
                         }
@@ -364,7 +398,7 @@ fun NotebookScreen(
                             )
                         }
                     }
-                    if (editing || dirty) TextButton(
+                    if (ready && (editing || dirty)) TextButton(
                         onClick = { save(editing) },
                         enabled = dirty && !locked,
                     ) { Text(if (vm.saving) "保存中" else "保存") }
@@ -372,7 +406,7 @@ fun NotebookScreen(
             )
         },
         bottomBar = {
-            if (editing && page != null) {
+            if (ready && editing && page != null) {
                 Box(
                     Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
                     contentAlignment = Alignment.Center,
@@ -596,10 +630,10 @@ fun NotebookScreen(
             onDismissRequest = { confirmExit = false },
             title = { Text("保存笔记草稿？") },
             text = { Text("放弃草稿将丢失所有尚未保存的修改。已保存的笔记会保留。") },
-            confirmButton = { TextButton(onClick = { confirmExit = false; save(true) }) { Text("保存并返回") } },
+            confirmButton = { TextButton(enabled = !locked, onClick = { confirmExit = false; save(true) }) { Text("保存并返回") } },
             dismissButton = {
                 TextButton(onClick = { confirmExit = false }) { Text("继续编辑") }
-                TextButton(onClick = { vm.drafts.clear(); history.clear(); confirmExit = false; done() }) {
+                TextButton(onClick = { vm.drafts.clear(); confirmExit = false; done() }) {
                     Text("放弃草稿", color = MaterialTheme.colorScheme.error)
                 }
             },

@@ -53,9 +53,15 @@ interface EntryDao {
 @Dao
 interface EpisodeNoteDao {
     // Read each season cache only once, even if the work has hundreds of notes.
-    @Query("SELECT id, episodesJson FROM entries WHERE id IN (SELECT entryId FROM episode_notes)")
+    @Query("SELECT id, episodesJson FROM entries WHERE id IN (SELECT entryId FROM episode_notes WHERE text != '')")
     fun observeNotebookMetadata(): Flow<List<NotebookMetadata>>
 
+    @Query("""
+        SELECT notes FROM entries WHERE instr(notes, 'anishelf-image:') > 0
+        UNION ALL
+        SELECT text FROM episode_notes WHERE instr(text, 'anishelf-image:') > 0
+    """)
+    suspend fun textsWithImages(): List<String>
 
     @Query("""
         SELECT id AS entryId, title AS entryTitle, 0 AS seasonNumber, 0 AS episodeNumber, notes AS text, posterPath, notesEditedAt AS editedAt, backdropPath
@@ -68,7 +74,7 @@ interface EpisodeNoteDao {
     """)
     fun observeLibraryNotes(): Flow<List<LibraryNote>>
 
-    @Query("SELECT * FROM episode_notes WHERE entryId = :entryId ORDER BY seasonNumber, episodeNumber")
+    @Query("SELECT * FROM episode_notes WHERE entryId = :entryId AND text != '' ORDER BY seasonNumber, episodeNumber")
     fun observeFor(entryId: Long): Flow<List<EpisodeNoteEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -83,8 +89,12 @@ interface EpisodeNoteDao {
     @Query("DELETE FROM episode_notes WHERE entryId = :entryId")
     suspend fun deleteFor(entryId: Long)
 
-    @Query("DELETE FROM episode_notes WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber = :episode")
-    suspend fun deleteOne(entryId: Long, season: Int, episode: Int)
+    // Keep the deletion time so merging an older backup cannot resurrect this note.
+    @Query("""
+        UPDATE episode_notes SET text = '', updatedAt = MAX(updatedAt, :time)
+        WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber = :episode AND text != ''
+    """)
+    suspend fun markDeleted(entryId: Long, season: Int, episode: Int, time: Long)
 
     @Query("DELETE FROM episode_notes")
     suspend fun deleteAll()

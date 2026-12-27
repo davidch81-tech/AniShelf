@@ -8,6 +8,49 @@ import org.junit.Test
 
 class NotebookDataTest {
     @Test
+    fun deletingANoteOnlyReleasesPhotosAfterTheirLastSavedOrDraftReference() {
+        val shared = "1".repeat(32)
+        val picked = "2".repeat(32)
+        val orphan = "3".repeat(32)
+        val stored = setOf(shared, picked, orphan)
+        val saved = notebookImageIds(sequenceOf("![图](anishelf-image:$shared)"))
+        val drafts = DraftImages()
+        val first = Any()
+        val second = Any()
+        drafts.retain(first, setOf(shared, picked))
+        drafts.retain(second, setOf(picked))
+        drafts.release(first)
+        assertEquals(setOf(orphan), drafts.unused(stored, saved))
+        drafts.release(second)
+        assertEquals(setOf(orphan, picked), drafts.unused(stored, saved))
+        assertEquals(stored, drafts.unused(stored, emptySet()))
+    }
+
+    @Test
+    fun episodeDeletionSurvivesBackupMergeUntilANewerEdit() {
+        val deleted = EpisodeNoteEntity(1, 0, 2, "", 1_700_000_000_100L)
+        val old = deleted.copy(text = "旧记录", updatedAt = deleted.updatedAt - 1)
+        val newer = deleted.copy(text = "重写", updatedAt = deleted.updatedAt + 1)
+        val other = old.copy(seasonNumber = 1)
+        val work = ExportEntry("A")
+        val backup = work.withEpisodeNotes(listOf(deleted, other))
+        val restored = Json.decodeFromString<ExportEntry>(Json.encodeToString(ExportEntry.serializer(), backup))
+        assertEquals(listOf(ExportAnchor(1, 2)), restored.episodeNotes.map { it.anchor })
+        assertEquals(setOf(deleted, other), restored.episodeNoteChanges(1, emptyList()).toSet())
+        assertEquals(listOf(deleted), restored.episodeNoteChanges(1, listOf(old, other)))
+        assertEquals(emptyList<EpisodeNoteEntity>(), restored.episodeNoteChanges(1, listOf(newer, other)))
+        val undated = listOf(old.copy(updatedAt = 0), other)
+        assertEquals(emptyList<EpisodeNoteEntity>(), work.withEpisodeNotes(listOf(old)).episodeNoteChanges(1, undated))
+        assertEquals(emptyList<EpisodeNoteEntity>(), restored.episodeNoteChanges(1, undated))
+        val local = listOf(deleted)
+        for (time in listOf(0L, old.updatedAt, deleted.updatedAt)) {
+            val incoming = work.withEpisodeNotes(listOf(old.copy(updatedAt = time)))
+            assertEquals(emptyList<EpisodeNoteEntity>(), incoming.episodeNoteChanges(1, local))
+        }
+        assertEquals(listOf(newer), work.withEpisodeNotes(listOf(newer)).episodeNoteChanges(1, local))
+    }
+
+    @Test
     fun legacyProgressBelongsToItsOriginalSeason() {
         val entry = EntryEntity(dedupeKey = "series", title = "Series", seasonNumber = 2, currentEpisode = 4)
         assertEquals(4, entry.progressForSeason(2))

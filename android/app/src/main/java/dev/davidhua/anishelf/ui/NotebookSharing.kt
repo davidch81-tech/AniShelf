@@ -32,7 +32,9 @@ import dev.davidhua.anishelf.data.NotebookImageOptions
 import dev.davidhua.anishelf.data.notebookImagePattern
 import dev.davidhua.anishelf.data.validNotebookImageSize
 import java.io.File
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 
@@ -117,6 +119,30 @@ internal class NotebookShareTooLong : Exception()
 
 internal data class NotebookShareImage(val file: File, val aspectRatio: Float)
 
+private const val ShareLifetimeMillis = 24 * 60 * 60 * 1000L
+
+internal fun cleanNotebookCache(cache: File, startedAt: Long) {
+    cache.resolve("notebook-preview").listFiles()?.forEach {
+        if (it.name.startsWith("note-") && it.lastModified() < startedAt) it.delete()
+    }
+    cleanSharedImages(cache, startedAt)
+}
+
+private fun cleanSharedImages(cache: File, now: Long) {
+    cache.resolve("notebook-share").listFiles()?.forEach {
+        if (it.name.startsWith("note-") && it.lastModified() < now - ShareLifetimeMillis) it.delete()
+    }
+}
+
+internal suspend fun withNotebookPreview(cache: File, show: suspend (File) -> Unit) {
+    val preview = cache.resolve("notebook-preview/note-${UUID.randomUUID()}.png")
+    try {
+        show(preview)
+    } finally {
+        withContext(NonCancellable + Dispatchers.IO) { preview.delete() }
+    }
+}
+
 internal data class NotebookImagePalette(
     val surface: Int,
     val header: Int,
@@ -187,6 +213,7 @@ private fun drawHeaderPoster(canvas: Canvas, poster: Bitmap, card: RectF, width:
 
 internal suspend fun renderNotebookShareImage(
     context: Context,
+    preview: File,
     title: String,
     scopeLabel: String,
     episodeTitle: String?,
@@ -322,30 +349,33 @@ internal suspend fun renderNotebookShareImage(
                 canvas.restore()
             }
             ensureActive()
-            val folder = File(context.cacheDir, "notebook-share").apply { mkdirs() }
-            val staleBefore = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-            folder.listFiles()?.filter { it.name.startsWith("note-") && it.lastModified() < staleBefore }?.forEach { it.delete() }
-            val export = File.createTempFile("note-", ".png", folder)
-            try {
-                export.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
-                NotebookShareImage(export, ShareWidth.toFloat() / height)
-            } catch (failure: Exception) {
-                export.delete()
-                throw failure
-            }
+            preview.parentFile?.mkdirs()
+            preview.outputStream().use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            NotebookShareImage(preview, ShareWidth.toFloat() / height)
         } finally {
             bitmap.recycle()
         }
     }
 
-internal fun shareNotebookImage(context: Context, title: String, file: File) {
-    val uri = FileProvider.getUriForFile(context, "${context.packageName}.notebook-share", file)
-    val intent = Intent(Intent.ACTION_SEND)
-        .setType("image/png")
-        .putExtra(Intent.EXTRA_STREAM, uri)
-        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    intent.clipData = ClipData.newUri(context.contentResolver, title, uri)
-    context.startActivity(Intent.createChooser(intent, "分享笔记图片"))
+internal suspend fun shareNotebookImage(context: Context, title: String, file: File) {
+    // The receiver may read the URI after the preview sheet has closed.
+    val shared = context.cacheDir.resolve("notebook-share/note-${UUID.randomUUID()}.png")
+    try {
+        withContext(Dispatchers.IO) {
+            cleanSharedImages(context.cacheDir, System.currentTimeMillis())
+            file.copyTo(shared)
+        }
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.notebook-share", shared)
+        val intent = Intent(Intent.ACTION_SEND)
+            .setType("image/png")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        intent.clipData = ClipData.newUri(context.contentResolver, title, uri)
+        context.startActivity(Intent.createChooser(intent, "分享笔记图片"))
+    } catch (failure: Exception) {
+        withContext(NonCancellable + Dispatchers.IO) { shared.delete() }
+        throw failure
+    }
 }
 
 @Suppress("DEPRECATION")

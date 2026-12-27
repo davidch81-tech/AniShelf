@@ -45,6 +45,7 @@ data class ExportEntry(
     val notes: String? = null,
     val androidNotesEditedAt: Long? = null,
     val episodeNotes: List<ExportEpisodeNote> = emptyList(),
+    val androidDeletedEpisodeNotes: List<DeletedEpisodeNote> = emptyList(),
     val androidCurrentEpisode: Int? = null,
     val androidSeasonProgress: Map<Int, Int>? = null,
     val androidEpisodeWatch: List<ExportWatch> = emptyList(),
@@ -64,6 +65,9 @@ data class ExportEntry(
     val isRewatching: Boolean = false,
     val rewatchCount: Int = 0,
 )
+
+@Serializable
+data class DeletedEpisodeNote(val anchor: ExportAnchor, val deletedAt: Long)
 
 @Serializable
 data class ExportEpisodeNote(

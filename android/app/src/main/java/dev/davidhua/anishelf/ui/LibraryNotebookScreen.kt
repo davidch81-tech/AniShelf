@@ -119,6 +119,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -818,18 +819,21 @@ private fun NotebookShareAction(
         else Toast.makeText(context, "未授予相册写入权限", Toast.LENGTH_SHORT).show()
     }
     LaunchedEffect(previewOpen, options, palette, exportTitle, item.page.label, episodeTitle, note, edited, watchDate, exportPoster, exportLogo, hideTitleWithLogo, logoPending) {
-        if (!previewOpen) return@LaunchedEffect
         result = null
+        if (!previewOpen) return@LaunchedEffect
         renderError = null
         if (logoPending) return@LaunchedEffect
         val requested = options
         delay(120)
         try {
-            val image = renderNotebookShareImage(
-                context, exportTitle, item.page.label, episodeTitle, note, requested, palette,
-                edited, watchDate, exportPoster, exportLogo, hideTitleWithLogo,
-            )
-            result = Triple(requested, palette, image)
+            withNotebookPreview(context.cacheDir) { file ->
+                val image = renderNotebookShareImage(
+                    context, file, exportTitle, item.page.label, episodeTitle, note, requested, palette,
+                    edited, watchDate, exportPoster, exportLogo, hideTitleWithLogo,
+                )
+                result = Triple(requested, palette, image)
+                awaitCancellation()
+            }
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: NotebookShareTooLong) {
@@ -991,10 +995,18 @@ private fun NotebookShareAction(
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     TextButton(enabled = !saving && preview != null, onClick = {
-                        try {
-                            preview?.let { shareNotebookImage(context, title, it.file) }
-                        } catch (_: Exception) {
-                            Toast.makeText(context, "无法打开分享面板", Toast.LENGTH_SHORT).show()
+                        val image = preview ?: return@TextButton
+                        saving = true
+                        scope.launch {
+                            try {
+                                shareNotebookImage(context, title, image.file)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "无法打开分享面板", Toast.LENGTH_SHORT).show()
+                            } finally {
+                                saving = false
+                            }
                         }
                     }) { Text("系统分享") }
                     Button(enabled = !saving && preview != null, onClick = {

@@ -70,8 +70,12 @@ class NotebookImages(context: Context) {
             store(id, bytes, replace = false)
         }
 
-    internal fun remove(ids: Set<String>) {
-        ids.forEach { id -> android.util.AtomicFile(file(id)).delete() }
+    internal fun storedIds(): Set<String> = folder.list().orEmpty().mapNotNullTo(mutableSetOf()) {
+        storedImageName.matchEntire(it)?.groupValues?.get(1)
+    }
+
+    internal fun remove(id: String) {
+        android.util.AtomicFile(file(id)).delete()
     }
 
     private fun store(id: String, bytes: ByteArray, replace: Boolean = true) {
@@ -103,6 +107,26 @@ class NotebookImages(context: Context) {
 
 private const val MaxImageBytes = 2 * 1024 * 1024
 private const val MaxBackupBytes = 32L * 1024 * 1024
+private val storedImageName = Regex("""([0-9a-f]{32})\.jpg(?:\.bak|\.new)?""")
+
+// A draft may move an image across pages or restore it from undo history.
+internal class DraftImages {
+    private val owners = mutableMapOf<Any, MutableSet<String>>()
+
+    @Synchronized
+    fun retain(owner: Any, ids: Set<String>) {
+        if (ids.isNotEmpty()) owners.getOrPut(owner) { mutableSetOf() }.addAll(ids)
+    }
+
+    @Synchronized
+    fun release(owner: Any) {
+        owners.remove(owner)
+    }
+
+    @Synchronized
+    fun unused(stored: Set<String>, saved: Set<String>): Set<String> =
+        stored - saved - owners.values.flatten().toSet()
+}
 
 internal fun AniShelfExport.referencedNotebookImages(): Set<String> =
     notebookImageIds(entries.asSequence().flatMap {
