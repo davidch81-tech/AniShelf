@@ -1,6 +1,7 @@
 package dev.davidhua.anishelf.data
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonElement
 
 /**
@@ -19,6 +20,7 @@ data class AniShelfExport(
     val scoreScale: Int? = null,
     val categories: List<ExportCategory> = emptyList(),
     val androidNotebookImages: Map<String, String> = emptyMap(),
+    @Transient val appleWatchProjection: Boolean = false,
 )
 
 @Serializable

@@ -47,7 +47,7 @@ internal object MallibBackup {
                     require(exported.app == "AniShelf" && exported.formatVersion == 1 &&
                         exported.entries.size == appleLibrary.entries.size) { "安卓补充数据与 Apple 资料库不一致" }
                     exported
-                } else appleLibrary
+                } else appleLibrary.copy(appleWatchProjection = true)
             }
         } finally {
             folder.deleteRecursively()

@@ -100,7 +100,23 @@ internal fun ExportEntry.withEpisodeWatch(entry: EntryEntity, rows: List<Episode
     )
 }
 
-internal fun ExportEntry.applyWatchBaseline(entry: EntryEntity): EntryEntity {
+internal fun ExportEntry.applyWatchBaseline(
+    entry: EntryEntity,
+    appleWatchProjection: Boolean = false,
+): EntryEntity {
+    if (appleWatchProjection) {
+        val incoming = androidSeasonProgress.orEmpty().toMutableMap()
+        androidCurrentEpisode?.let { incoming.putIfAbsent(seasonNumber ?: 1, it) }
+        val extended = incoming.filterKeys { it >= 0 }.mapValues { (season, count) ->
+            maxOf(entry.progressForSeason(season), count, 0)
+        }
+        if (extended.isEmpty()) return entry
+        val baseline = MetadataCodec.seasonProgress(entry) + extended
+        return entry.copy(
+            currentEpisode = extended[entry.seasonNumber ?: 1] ?: entry.currentEpisode,
+            seasonProgressJson = Json.encodeToString(baseline),
+        )
+    }
     val versioned = androidEpisodeWatchBaselineV1
     val main = seasonNumber ?: 1
     val current = if (versioned != null) versioned[main] else androidCurrentEpisode
@@ -113,14 +129,35 @@ internal fun ExportEntry.applyWatchBaseline(entry: EntryEntity): EntryEntity {
     )
 }
 
+private fun ExportEntry.latestWatchRows(): List<ExportWatch> = androidEpisodeWatch
+    .filter { it.season >= 0 && it.number > 0 && it.updatedAt in 0 until Long.MAX_VALUE }
+    .sortedByDescending { it.updatedAt }
+    .distinctBy { it.season to it.number }
+
 internal fun ExportEntry.watchChanges(entryId: Long, records: List<EpisodeWatch>): List<EpisodeWatch> {
     val local = records.associateBy { it.season to it.number }
-    return androidEpisodeWatch
-        .filter { it.season >= 0 && it.number > 0 && it.updatedAt in 0 until Long.MAX_VALUE }
-        .sortedByDescending { it.updatedAt }
-        .distinctBy { it.season to it.number }
+    return latestWatchRows()
         .filter { (local[it.season to it.number]?.updatedAt ?: -1L) < it.updatedAt }
         .map { EpisodeWatch(entryId, it.season, it.number, it.watched, it.updatedAt) }
+}
+
+internal fun ExportEntry.mergeWatchTracking(
+    entry: EntryEntity,
+    records: List<EpisodeWatch>,
+    appleWatchProjection: Boolean,
+): EntryEntity {
+    val local = records.associateBy { it.season to it.number }
+    val hasSupersededEdit = latestWatchRows().any {
+        (local[it.season to it.number]?.updatedAt ?: -1L) > it.updatedAt
+    }
+    if (hasSupersededEdit) return entry
+    return applyWatchBaseline(entry, appleWatchProjection).copy(
+        watchStatus = WatchStatus.from(watchStatus).raw,
+        dateStarted = dateStarted,
+        dateFinished = dateFinished,
+        isRewatching = isRewatching,
+        rewatchCount = rewatchCount,
+    )
 }
 
 internal data class WatchBatch(

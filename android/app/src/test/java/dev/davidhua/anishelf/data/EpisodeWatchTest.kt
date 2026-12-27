@@ -126,6 +126,53 @@ class EpisodeWatchTest {
         assertEquals(4, restored.watchFor(2, rows).count)
     }
 
+    @Test fun appleRoundTripDoesNotReplaceLocalProgressWithItsContinuousProjection() {
+        val source = entry.copy(currentEpisode = 5, seasonProgressJson = """{"2":3}""")
+        val rows = listOf(
+            EpisodeWatch(source.id, 1, 2, false, 20),
+            EpisodeWatch(source.id, 1, 8, true, 21),
+        )
+        val android = ExportEntry(title = source.title).withEpisodeWatch(source, rows)
+        // These are the values written to the Apple store and read back without AndroidLibrary.json.
+        val applePrefixes = android.seasonWatches().mapValues { it.value.continuous() }
+        val apple = ExportEntry(title = source.title, androidCurrentEpisode = 1, androidSeasonProgress = applePrefixes)
+        assertEquals(mapOf(1 to 1, 2 to 3), applePrefixes)
+
+        val restored = apple.mergeWatchTracking(source, rows, appleWatchProjection = true)
+        assertTrue(apple.watchChanges(source.id, rows).isEmpty())
+        assertEquals(listOf(1, 3, 4, 5, 8), (1..9).filter(restored.watchFor(1, rows)::watched))
+        assertEquals(3, restored.watchFor(2, rows).count)
+
+        val emptyRestore = apple.mergeWatchTracking(entry, emptyList(), appleWatchProjection = true)
+        assertEquals(1, emptyRestore.watchFor(1, emptyList()).count)
+        val appleWithMoreProgress = apple.copy(androidSeasonProgress = applePrefixes + (2 to 4))
+        assertEquals(4, appleWithMoreProgress.mergeWatchTracking(source, rows, appleWatchProjection = true)
+            .watchFor(2, rows).count)
+    }
+
+    @Test fun replayBeforeUndoPreservesLocalWatchStatusDatesAndRewatchState() {
+        val watching = entry.copy(watchStatus = WatchStatus.WATCHING.raw, dateStarted = "2026-12-01",
+            isRewatching = true, rewatchCount = 1)
+        val edit = watchEdits(watching, 1, setOf(8), true, emptyList(), 20).single()
+        val before = ExportEntry(title = entry.title, watchStatus = watching.watchStatus,
+            dateStarted = watching.dateStarted, isRewatching = true, rewatchCount = 1)
+            .withEpisodeWatch(watching, listOf(edit.after))
+        val after = ExportEntry(title = entry.title, watchStatus = WatchStatus.PLANNED.raw, rewatchCount = 2)
+            .withEpisodeWatch(entry, listOf(edit.restoredAt(21)))
+
+        val initiallyImported = before.mergeWatchTracking(entry, emptyList(), appleWatchProjection = false)
+        val firstRecords = before.watchChanges(entry.id, emptyList())
+        assertEquals(WatchStatus.WATCHING.raw, initiallyImported.watchStatus)
+        val afterUndo = after.mergeWatchTracking(initiallyImported, firstRecords, appleWatchProjection = false)
+        val undoneRecords = after.watchChanges(entry.id, firstRecords)
+        assertEquals(WatchStatus.PLANNED.raw, afterUndo.watchStatus)
+        assertFalse(afterUndo.watchFor(1, undoneRecords).watched(8))
+
+        val replay = before.mergeWatchTracking(afterUndo, undoneRecords, appleWatchProjection = false)
+        assertEquals(afterUndo, replay)
+        assertTrue(before.watchChanges(entry.id, undoneRecords).isEmpty())
+    }
+
     @Test fun laterBackupAppliesUndoAcrossDevicesAndRejectsTheStaleBackup() {
         val source = entry.copy(currentEpisode = 5)
         val previous = EpisodeWatch(entry.id, 1, 3, false, 5)

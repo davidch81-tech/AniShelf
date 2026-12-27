@@ -497,6 +497,9 @@ class LibraryRepository(
                 val existing = entries.findByDedupeKey(key) ?: tmdbId?.let {
                     entries.findByTmdbIdentity(it, item.animeType, item.seasonNumber)
                 }
+                val localWatch = if (existing != null && item.androidEpisodeWatch.isNotEmpty()) {
+                    watch.records(existing.id)
+                } else emptyList()
                 val entity = (existing ?: EntryEntity(dedupeKey = key, title = item.title)).copy(
                     title = item.title,
                     parentTitle = item.parentSeriesTitle ?: existing?.parentTitle,
@@ -505,32 +508,27 @@ class LibraryRepository(
                     animeType = item.animeType,
                     seasonNumber = item.seasonNumber,
                     mediaType = mediaType,
-                    watchStatus = WatchStatus.from(item.watchStatus).raw,
                     score = item.score?.takeIf(Double::isFinite)?.let {
                         (it * if (payload.scoreScale == 10) 1.0 else 2.0).coerceIn(0.0, 10.0)
                     },
                     favorite = item.favorite,
                     notes = item.notes,
                     dateSaved = item.dateSaved ?: existing?.dateSaved,
-                    dateStarted = item.dateStarted,
-                    dateFinished = item.dateFinished,
                     tmdbId = tmdbId ?: existing?.tmdbId,
                     tmdbSeasonId = item.tmdbSeasonId ?: existing?.tmdbSeasonId,
                     posterPath = item.posterPath ?: existing?.posterPath,
                     backdropPath = item.backdropPath ?: existing?.backdropPath,
                     totalEpisodes = item.totalEpisodes ?: existing?.totalEpisodes,
-                    isRewatching = item.isRewatching,
-                    rewatchCount = item.rewatchCount,
                     airReminder = item.androidAirReminder ?: existing?.airReminder ?: false,
                     airReminderMuted = item.androidAirReminderMuted ?: existing?.airReminderMuted,
                     airReminderLeadMinutes = item.androidAirReminderLeadMinutes?.coerceIn(0, 120)
                         ?: existing?.airReminderLeadMinutes,
                     updatedAt = System.currentTimeMillis(),
-                ).let(item::applyWatchBaseline)
+                ).let { item.mergeWatchTracking(it, localWatch, payload.appleWatchProjection) }
                 val entryId = if (existing == null) entries.insert(entity) else existing.id.also { entries.update(entity) }
 
                 if (item.androidEpisodeWatch.isNotEmpty()) {
-                    watch.put(item.watchChanges(entryId, watch.records(entryId)))
+                    watch.put(item.watchChanges(entryId, localWatch))
                 }
                 val currentNotes = notes.getFor(entryId).associateBy { it.seasonNumber to it.episodeNumber }
                 val importedNotes = item.episodeNotes.filter { it.text.isNotBlank() && it.anchor.episodeNumber > 0 }

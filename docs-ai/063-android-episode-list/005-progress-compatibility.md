@@ -11,3 +11,7 @@ Preserve the Room 17→18 migration's existing prefixes. Project resolved progre
 ## Evidence
 
 The SQLite migration check preserved existing entry values, matched Room's generated table metadata and verified that deleting an entry cascades to its watch rows. The Android unit tests exercise the JSON projection, old backup recovery, sparse merges and undo replay. Both backup containers use the same Android progress payload. The Apple store uses the same contiguous projection.
+
+## Apple round trips and replay
+
+A native Apple backup carries the contiguous projection. On Android merge, it can extend a local baseline, while shorter projections leave the local baseline intact. Existing episode overrides continue to take precedence. A snapshot with a superseded episode edit keeps the receiving entry’s watch status, tracking dates and rewatch state.
