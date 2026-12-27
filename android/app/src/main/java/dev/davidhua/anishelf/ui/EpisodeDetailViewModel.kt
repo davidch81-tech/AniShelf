@@ -5,12 +5,12 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
 import dev.davidhua.anishelf.AniShelfApp
-import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.EpisodeCredits
 import dev.davidhua.anishelf.data.EpisodeInfo
 import dev.davidhua.anishelf.data.EpisodeNoteEntity
 import dev.davidhua.anishelf.data.MetadataCodec
-import dev.davidhua.anishelf.data.progressForSeason
+import dev.davidhua.anishelf.data.watchFor
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -107,14 +107,36 @@ class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : Androi
         }
     }
 
-    fun markWatched(episodeNumber: Int) {
-        viewModelScope.launch { repository.setSeasonProgress(entryId, season, episodeNumber) }
+    internal val watch = combine(entry, repository.observeWatch(entryId)) { item, rows ->
+        item?.watchFor(season, rows)
+    }.stateIn(viewModelScope, SharingStarted.Lazily, null)
+
+    private val _completionPrompt = MutableStateFlow(false)
+    internal val completionPrompt = _completionPrompt.asStateFlow()
+
+    internal fun finishCompletion(confirm: Boolean) {
+        _completionPrompt.value = false
+        if (confirm) updateWatch {
+            if (!repository.confirmWatchCompletion(entryId)) _events.emit("观看进度已变化，请重新确认")
+        }
     }
 
-    fun markUnwatched(episodeNumber: Int) {
-        viewModelScope.launch { repository.setSeasonProgress(entryId, season, (episodeNumber - 1).coerceAtLeast(0)) }
+    fun markEpisode(number: Int, watched: Boolean) {
+        updateWatch {
+            val changes = repository.markEpisodes(entryId, season, setOf(number), watched)
+            _completionPrompt.value = changes.completed && repository.canConfirmWatchCompletion(entryId)
+        }
     }
 
-    fun episodeWatched(entry: EntryEntity?, episodeNumber: Int): Boolean =
-        (entry?.progressForSeason(season) ?: 0) >= episodeNumber
+    private fun updateWatch(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                _events.emit("观看记录保存失败，请重试")
+            }
+        }
+    }
 }

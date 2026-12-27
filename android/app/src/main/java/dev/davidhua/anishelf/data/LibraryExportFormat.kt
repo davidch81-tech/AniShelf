@@ -52,7 +52,7 @@ internal object LibraryFileExport {
         title, parentSeriesTitle.orEmpty(), releaseYear?.toString().orEmpty(),
         when (animeType) { "movie" -> "电影"; "season" -> "单季"; else -> "剧集" },
         seasonNumber?.toString().orEmpty(), WatchStatus.from(watchStatus).label,
-        androidCurrentEpisode?.toString().orEmpty(), score?.toString().orEmpty(), if (favorite) "是" else "",
+        seasonWatches()[seasonNumber ?: 1]?.count?.toString().orEmpty(), score?.toString().orEmpty(), if (favorite) "是" else "",
         categoryNames.joinToString("、"), dateStarted.orEmpty(), dateFinished.orEmpty(), notes,
         episodeNotes.joinToString("\n") { "S${it.anchor.seasonNumber}E${it.anchor.episodeNumber} ${it.text}" },
     )

@@ -203,17 +203,14 @@ private fun ensureContrast(seed: Color, background: Color, target: Color): Color
 
 @Composable
 internal fun ArtworkColorTheme(colors: ColorScheme?, content: @Composable () -> Unit) {
-    if (colors == null) {
-        content()
-    } else {
-        MaterialExpressiveTheme(
-            colorScheme = colors,
-            motionScheme = MaterialTheme.motionScheme,
-            shapes = MaterialTheme.shapes,
-            typography = MaterialTheme.typography,
-            content = content,
-        )
-    }
+    // Keep the content in the same composition while an asynchronous accent arrives.
+    MaterialExpressiveTheme(
+        colorScheme = colors ?: MaterialTheme.colorScheme,
+        motionScheme = MaterialTheme.motionScheme,
+        shapes = MaterialTheme.shapes,
+        typography = MaterialTheme.typography,
+        content = content,
+    )
 }
 
 internal val LocalThemeDarkFraction = staticCompositionLocalOf { 0f }

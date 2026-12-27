@@ -1,8 +1,6 @@
 package dev.davidhua.anishelf.ui
 
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import dev.davidhua.anishelf.ui.theme.GroupedItemSpacing
 import dev.davidhua.anishelf.ui.theme.ArtworkColorTheme
 import androidx.activity.compose.BackHandler
@@ -26,14 +24,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Label
-import androidx.compose.material.icons.outlined.Bookmark
-import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.ExpandLess
@@ -42,13 +37,10 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -64,7 +56,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -77,11 +68,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.SubcomposeAsyncImage
 import dev.davidhua.anishelf.data.EntryEntity
-import dev.davidhua.anishelf.data.EpisodeInfo
-import dev.davidhua.anishelf.data.EpisodeNoteEntity
 import dev.davidhua.anishelf.data.MetadataCodec
-import dev.davidhua.anishelf.data.SeasonSummary
-import dev.davidhua.anishelf.data.progressForSeason
 import java.time.LocalDate
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -90,43 +77,26 @@ fun EntryDetailScreen(
     vm: DetailViewModel,
     onBack: () -> Unit,
     onOpenEntry: (Long) -> Unit,
-    onOpenEpisode: (Int, Int) -> Unit,
+    onOpenEpisodes: (Int?) -> Unit,
     onOpenNotebook: (Int, Int) -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenCategory: (Long) -> Unit,
-    reopenEpisodes: Boolean = false,
-    onReopenConsumed: () -> Unit = {},
 ) {
     val record by vm.entryRecord.collectAsStateWithLifecycle()
     val entry = record?.value
     val notes by vm.notes.collectAsStateWithLifecycle()
     val credits by vm.credits.collectAsStateWithLifecycle()
-    val episodes by vm.episodes.collectAsStateWithLifecycle()
-    val loadingSeasons by vm.loadingSeasons.collectAsStateWithLifecycle()
-    val seasonErrors by vm.seasonErrors.collectAsStateWithLifecycle()
     val categories by vm.categories.collectAsStateWithLifecycle()
     val categoryIds by vm.categoryIds.collectAsStateWithLifecycle()
     val categoryRows by vm.categoryRows.collectAsStateWithLifecycle()
-    val favoriteEpisodes by vm.favoriteEpisodes.collectAsStateWithLifecycle()
     val refreshing by vm.refreshing.collectAsStateWithLifecycle()
     val posterAccent by vm.posterAccent.collectAsStateWithLifecycle()
     val showDetailLogo by vm.showDetailLogo.collectAsStateWithLifecycle()
     val allEntries by vm.allEntries.collectAsStateWithLifecycle()
-    val snackbar = remember { SnackbarHostState() }
+    val snackbar = rememberDetailFeedback(vm)
     var showCategories by rememberSaveable { mutableStateOf(false) }
     var showDelete by remember { mutableStateOf(false) }
-    var showEpisodes by rememberSaveable { mutableStateOf(false) }
-    var returnSeason by rememberSaveable { mutableStateOf<Int?>(null) }
-    val episodeListState = rememberLazyListState()
-    LaunchedEffect(reopenEpisodes) {
-        if (reopenEpisodes) {
-            showEpisodes = true
-            onReopenConsumed()
-        }
-    }
     var personSheet by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(Unit) { vm.events.collect { snackbar.showSnackbar(it) } }
 
     val listState = rememberLazyListState()
     val reduceMotion by vm.reduceMotion.collectAsStateWithLifecycle()
@@ -144,8 +114,9 @@ fun EntryDetailScreen(
     val context = LocalContext.current
 
     ArtworkColorTheme(colors = detailScheme) {
+        DetailCompletionPrompt(vm)
         Scaffold(
-            snackbarHost = { if (!showEpisodes) AppSnackbarHost(snackbar) },
+            snackbarHost = { AppSnackbarHost(snackbar) },
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             topBar = {
                 if (entry == null) {
@@ -234,7 +205,7 @@ fun EntryDetailScreen(
                             DetailRecordMosaic(
                                 item, vm, notes.size, credits, reduceMotion,
                                 onNotebook = { onOpenNotebook(1, 0) },
-                                onEpisodes = { showEpisodes = true },
+                                onEpisodes = onOpenEpisodes,
                                 onPerson = { personSheet = it },
                             )
                         }
@@ -246,35 +217,6 @@ fun EntryDetailScreen(
                     }
                     DetailNavigationBar(item.title, scrollProgress, reduceMotion, onBack)
                 }
-            }
-        }
-
-        if (showEpisodes && entry != null) {
-            AppSheet(onDismiss = { showEpisodes = false }) {
-                val refreshingSeasons by vm.refreshingSeasons.collectAsStateWithLifecycle()
-                val refreshFailed by vm.seasonRefreshFailed.collectAsStateWithLifecycle()
-                SnackbarHost(snackbar)
-                EpisodesSheet(
-                    item = entry!!,
-                    listState = episodeListState,
-                    initialSeason = returnSeason,
-                    episodes = episodes,
-                    notes = notes,
-                    favorites = favoriteEpisodes,
-                    loadingSeasons = loadingSeasons,
-                    seasonErrors = seasonErrors,
-                    onLoadSeason = { season ->
-                        returnSeason = season
-                        vm.loadSeason(season)
-                    },
-                    onOpenEpisode = { season, number ->
-                        showEpisodes = false
-                        onOpenEpisode(season, number)
-                    },
-                    refreshing = refreshingSeasons,
-                    refreshFailed = refreshFailed,
-                    onRefreshSeasons = vm::refreshSeasons,
-                )
             }
         }
 
@@ -486,180 +428,6 @@ private fun CategorySection(
 }
 
 @Composable
-private fun EpisodesSheet(
-    item: EntryEntity,
-    listState: LazyListState,
-    initialSeason: Int?,
-    episodes: List<EpisodeInfo>,
-    notes: List<EpisodeNoteEntity>,
-    favorites: Set<Pair<Int, Int>>,
-    loadingSeasons: Set<Int>,
-    seasonErrors: Map<Int, String>,
-    onLoadSeason: (Int) -> Unit,
-    onOpenEpisode: (Int, Int) -> Unit,
-    refreshing: Boolean,
-    refreshFailed: Boolean,
-    onRefreshSeasons: () -> Unit,
-) {
-    val haptics = rememberHaptics()
-    val storedSeasons = MetadataCodec.seasons(item).distinctBy { it.seasonNumber }
-    // 兜底：即使还没拿到 TMDb 的季列表，也从已缓存的分集里推断出每一季
-    val episodeSeasons = episodes
-        .groupBy { it.seasonNumber }
-        .map { (number, list) ->
-            SeasonSummary(number, "第 $number 季", list.size)
-        }
-        .sortedBy { it.seasonNumber }
-    val seasons = when {
-        storedSeasons.isNotEmpty() -> storedSeasons
-        episodeSeasons.isNotEmpty() -> episodeSeasons
-        else -> listOf(
-            SeasonSummary(
-                seasonNumber = item.seasonNumber ?: 1,
-                name = "第 ${item.seasonNumber ?: 1} 季",
-                episodeCount = item.totalEpisodes ?: 0,
-            ),
-        )
-    }
-    var expanded by remember {
-        val previous = initialSeason?.takeIf { number -> seasons.any { it.seasonNumber == number } }
-        val default = if (item.animeType == "season") item.seasonNumber ?: 1 else seasons.firstOrNull()?.seasonNumber
-        mutableStateOf(previous ?: default)
-    }
-
-    LaunchedEffect(expanded) {
-        expanded?.let(onLoadSeason)
-    }
-
-    val knownEpisodes = episodes.size
-    val expectedEpisodes = item.totalEpisodes ?: 0
-    LazyColumn(
-        state = listState,
-        modifier = Modifier.fillMaxWidth().heightIn(max = 600.dp),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(GroupedItemSpacing),
-    ) {
-        item("header") {
-            SheetTitle("剧集")
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "共 ${seasons.size} 季",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(enabled = !refreshing, onClick = onRefreshSeasons) {
-                    Text(if (refreshing) "正在刷新…" else if (refreshFailed) "重试刷新" else "刷新季列表")
-                }
-            }
-            if (refreshFailed) SheetError("季列表刷新失败，请检查 TMDb 匹配和网络后重试。")
-            if (expectedEpisodes > knownEpisodes && knownEpisodes > 0) {
-                Text(
-                    text = "已缓存 $knownEpisodes / $expectedEpisodes 集，展开季可加载其余剧集。" +
-                        "季数有误时可重新匹配 TMDb。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-        }
-        seasons.forEachIndexed { seasonIndex, season ->
-            val open = expanded == season.seasonNumber
-            item(key = "s${season.seasonNumber}") {
-                Surface(
-                    shape = if (open) groupedItemShape(0, 2) else groupedItemShape(seasonIndex, seasons.size),
-                    color = if (open) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-                    tonalElevation = 0.dp,
-                    shadowElevation = 0.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .semantics { stateDescription = if (open) "已展开" else "已收起" }
-                            .clickable {
-                                haptics.tick()
-                                expanded = if (open) null else season.seasonNumber
-                            }
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(season.name, style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "${season.episodeCount} 集",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Icon(
-                            imageVector = if (open) Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,
-                            contentDescription = null,
-                        )
-                    }
-                }
-            }
-            if (open) {
-                val watchedThrough = item.progressForSeason(season.seasonNumber)
-                val seasonEpisodes = episodes.filter { it.seasonNumber == season.seasonNumber }.sortedBy { it.number }
-                when {
-                    season.seasonNumber in loadingSeasons && seasonEpisodes.isEmpty() -> item {
-                        Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                            ContentLoading("正在加载分集", Modifier.size(36.dp))
-                        }
-                    }
-                    season.seasonNumber in seasonErrors && seasonEpisodes.isEmpty() -> item {
-                        RetryNotice(seasonErrors.getValue(season.seasonNumber)) { onLoadSeason(season.seasonNumber) }
-                    }
-                    seasonEpisodes.isEmpty() -> item {
-                        Text(
-                            text = "暂时没有可显示的分集。",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(vertical = 8.dp),
-                        )
-                        TextButton(onClick = { onLoadSeason(season.seasonNumber) }) { Text("重新加载分集") }
-                    }
-                    else -> itemsIndexed(
-                        seasonEpisodes,
-                        key = { _, episode -> "e${episode.seasonNumber}-${episode.number}" },
-                    ) { episodeIndex, episode ->
-                        Surface(
-                            shape = groupedItemShape(episodeIndex + 1, seasonEpisodes.size + 1),
-                            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            tonalElevation = 0.dp,
-                            shadowElevation = 0.dp,
-                        ) {
-                            EpisodeRow(
-                                episode = episode,
-                                watched = watchedThrough >= episode.number,
-                                favorite = (episode.seasonNumber to episode.number) in favorites,
-                                onClick = { onOpenEpisode(episode.seasonNumber, episode.number) },
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        if (notes.isNotEmpty()) {
-            item(key = "notes") {
-                HorizontalDivider(
-                    modifier = Modifier.padding(vertical = 12.dp),
-                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
-                )
-                Text(
-                    "分集笔记（${notes.size}）",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-            }
-            items(notes) { note -> EpisodeNoteRow(note) }
-        }
-    }
-}
-
-@Composable
 private fun PersonWorksSheet(
     personName: String,
     entries: List<EntryEntity>,
@@ -743,60 +511,6 @@ internal fun DatePickerModal(raw: String?, onDismiss: () -> Unit, onPick: (Strin
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
     ) { DatePicker(state = state) }
-}
-
-@Composable
-private fun EpisodeRow(
-    episode: EpisodeInfo,
-    watched: Boolean,
-    favorite: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Artwork(
-            url = posterUrl(episode.stillPath, 300),
-            modifier = Modifier.size(width = 88.dp, height = 50.dp).clip(RoundedCornerShape(8.dp)),
-        )
-        Spacer(modifier = Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = "${episode.number}. ${episode.title}",
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            val subtitle = listOfNotNull(episode.airDate, episode.runtime?.let { "$it 分钟" }).joinToString(" · ")
-            if (subtitle.isNotBlank()) {
-                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (favorite) {
-            Icon(
-                Icons.Outlined.Bookmark,
-                contentDescription = "已收藏",
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
-            )
-        }
-        if (watched) {
-            Icon(Icons.Outlined.CheckCircle, contentDescription = "已看", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-        }
-    }
-}
-
-@Composable
-private fun EpisodeNoteRow(note: EpisodeNoteEntity) {
-    val label = if (note.seasonNumber == 0) "SP E${note.episodeNumber}" else "S${note.seasonNumber} E${note.episodeNumber}"
-    Column(modifier = Modifier.padding(vertical = 4.dp)) {
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-        Text(note.text, style = MaterialTheme.typography.bodyMedium)
-    }
 }
 
 @Composable

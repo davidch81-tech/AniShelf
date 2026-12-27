@@ -1,20 +1,11 @@
 package dev.davidhua.anishelf.ui
 
-import kotlin.math.roundToInt
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.stateDescription
 import java.time.ZoneId
 import java.time.LocalDate
 import java.time.Instant
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.getValue
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,40 +55,10 @@ fun progressText(entry: EntryEntity): String {
     val total = entry.totalEpisodes
     val current = entry.currentEpisode ?: 0
     return when {
-        total != null && total > 0 -> "第 $current / $total 集"
-        current > 0 -> "第 $current 集"
+        total != null && total > 0 -> "已看 $current / $total 集"
+        current > 0 -> "已看 $current 集"
         else -> WatchStatus.from(entry.watchStatus).label
     }
-}
-
-@Composable
-fun EpisodeProgressSlider(
-    current: Int,
-    total: Int,
-    onProgressChange: (Int) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    if (total <= 0) return
-    val haptics = rememberHaptics()
-    var preview by remember(current, total) { mutableIntStateOf(current.coerceIn(0, total)) }
-    androidx.compose.material3.Slider(
-        value = preview.toFloat(),
-        onValueChange = { value ->
-            val next = value.roundToInt()
-            if (next != preview) haptics.tick()
-            preview = next
-        },
-        valueRange = 0f..total.toFloat(),
-        steps = if (total <= 24) total - 1 else 0,
-        onValueChangeFinished = {
-            haptics.select()
-            onProgressChange(preview)
-        },
-        modifier = modifier.fillMaxWidth().semantics {
-            contentDescription = "观看进度"
-            stateDescription = "已看 $preview 集，共 $total 集"
-        },
-    )
 }
 
 /** yyyy-MM-dd；导入的 ISO8601 时间会截成日期。 */

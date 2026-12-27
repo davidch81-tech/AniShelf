@@ -68,7 +68,11 @@ fun EpisodeDetailScreen(
     vm: EpisodeDetailViewModel,
     onBack: () -> Unit,
     onOpenNotebook: (Int) -> Unit,
-) {
+    posterAccent: androidx.compose.ui.graphics.Color? = null,
+) = dev.davidhua.anishelf.ui.theme.ArtworkColorTheme(colors = entryDetailColors(posterAccent)) {
+    val completion by vm.completionPrompt.collectAsStateWithLifecycle()
+    if (completion) ViewingCompletionDialog(vm::finishCompletion)
+    val watch by vm.watch.collectAsStateWithLifecycle()
     val record by vm.entryRecord.collectAsStateWithLifecycle()
     val entry = record?.value
     val loading by vm.loadingEpisodes.collectAsStateWithLifecycle()
@@ -161,14 +165,14 @@ fun EpisodeDetailScreen(
                     onPrevious = if (pageIndex > 0) ({ scope.launch { pagerState.animateScrollToPage(pageIndex - 1) }; Unit }) else null,
                     onNext = if (pageIndex < episodes.lastIndex) ({ scope.launch { pagerState.animateScrollToPage(pageIndex + 1) }; Unit }) else null,
                     episodeNumber = current.number,
-                    watched = vm.episodeWatched(entry, current.number),
+                    watched = watch?.watched(current.number),
                     onMarkWatched = {
                         haptics.select()
-                        vm.markWatched(current.number)
+                        vm.markEpisode(current.number, true)
                     },
                     onMarkUnwatched = {
                         haptics.select()
-                        vm.markUnwatched(current.number)
+                        vm.markEpisode(current.number, false)
                     },
                 )
             }
@@ -336,11 +340,11 @@ private fun EpisodeProgressFooter(
     onPrevious: (() -> Unit)?,
     onNext: (() -> Unit)?,
     episodeNumber: Int,
-    watched: Boolean,
+    watched: Boolean?,
     onMarkWatched: () -> Unit,
     onMarkUnwatched: () -> Unit,
 ) {
-    var confirmRewind by rememberSaveable(episodeNumber) { mutableStateOf(false) }
+    var confirmRemoval by rememberSaveable(episodeNumber) { mutableStateOf(false) }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
         FlowRow(
             modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
@@ -355,23 +359,23 @@ private fun EpisodeProgressFooter(
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下一集")
                 }
             }
-            if (watched) {
-                FilledTonalButton(onClick = { confirmRewind = true }) {
+            if (watched == true) {
+                FilledTonalButton(onClick = { confirmRemoval = true }) {
                     Icon(Icons.Outlined.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("已观看")
                 }
             } else {
-                Button(onClick = onMarkWatched) { Text("标记为已观看") }
+                Button(enabled = watched != null, onClick = onMarkWatched) { Text("标记为已观看") }
             }
         }
     }
-    if (confirmRewind) {
+    if (confirmRemoval) {
         ConfirmAction(
-            title = "退回本季进度？",
-            message = "本季将记录为已看 ${episodeNumber - 1} 集。这集及之后的集数将显示为未看。",
-            action = "退回进度",
-            onDismiss = { confirmRewind = false },
+            title = "取消第 ${episodeNumber} 集的观看标记？",
+            message = "仅将本集标记为未看。",
+            action = "标记未看",
+            onDismiss = { confirmRemoval = false },
             onConfirm = onMarkUnwatched,
         )
     }

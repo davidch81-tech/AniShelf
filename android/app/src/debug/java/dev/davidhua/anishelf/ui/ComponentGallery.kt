@@ -269,7 +269,7 @@ private fun GalleryControls(state: String, report: (String) -> Unit) {
 @Composable
 private fun PosterRecordSamples(dark: Boolean, report: (String) -> Unit) {
     var score by rememberSaveable { mutableStateOf<Double?>(7.0) }
-    var progress by rememberSaveable { mutableStateOf(3) }
+    val progress = 3
     var artwork by rememberSaveable { mutableStateOf("theme") }
     ChoiceButtons(listOf("theme" to "主题色", "light" to "亮剧照", "dark" to "暗剧照"), artwork, { artwork = it })
     val sampleColors = remember(artwork, dark) {
@@ -289,7 +289,7 @@ private fun PosterRecordSamples(dark: Boolean, report: (String) -> Unit) {
             Text("我的评分", style = MaterialTheme.typography.titleMedium)
             StarRating(score, { score = it })
             Text("观看进度 $progress / 12", style = MaterialTheme.typography.bodyMedium)
-            EpisodeProgressSlider(progress, 12, { progress = it })
+            androidx.compose.material3.LinearProgressIndicator(progress = { progress / 12f })
         }
     }
 }

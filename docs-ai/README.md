@@ -75,6 +75,7 @@ historical runtime scenario was rerun. Entry 010 remains an unimplemented propos
 | 060 | 2026-12-23 | [Android port in the personal fork](060-android-port/000-plan.md) | Implemented | [Action](060-android-port/001-action.md) |
 | 061 | 2026-12-26 | [Android Expressive theme](061-android-expressive-theme/000-plan.md) | Implemented | [Action](061-android-expressive-theme/001-action.md) |
 | 062 | 2026-12-27 | [Android backup picker](062-android-backup-picker/000-plan.md) | Implemented, system picker limitation remains | [Action](062-android-backup-picker/001-action.md), [Direct sharing](062-android-backup-picker/002-direct-share.md) |
+| 063 | 2026-12-27 | [Android episode list and independent tracking](063-android-episode-list/000-plan.md) | Implemented | [Action](063-android-episode-list/001-action.md) |
 
 ## Find a contract or source
 

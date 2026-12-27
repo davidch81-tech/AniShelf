@@ -16,6 +16,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -40,11 +41,30 @@ internal fun AppSheet(
 ) {
     // The remembered SheetState must observe changes while a save is in flight.
     val canDismiss by rememberUpdatedState(dismissEnabled)
-    ModalBottomSheet(
-        onDismissRequest = { if (canDismiss) onDismiss() },
-        sheetState = rememberModalBottomSheetState(
+    AppSheet(
+        onDismiss = { if (canDismiss) onDismiss() },
+        state = rememberModalBottomSheetState(
             skipPartiallyExpanded = true,
             confirmValueChange = { canDismiss },
+        ),
+        content = content,
+    )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun AppSheet(
+    onDismiss: () -> Unit,
+    state: SheetState,
+    dismissOnBack: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        properties = androidx.compose.material3.ModalBottomSheetProperties(
+            shouldDismissOnBackPress = dismissOnBack,
+            shouldDismissOnClickOutside = dismissOnBack,
         ),
         containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         content = content,

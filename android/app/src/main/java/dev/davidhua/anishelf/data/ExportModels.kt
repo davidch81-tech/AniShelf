@@ -1,6 +1,7 @@
 package dev.davidhua.anishelf.data
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonElement
 
 /**
@@ -19,6 +20,7 @@ data class AniShelfExport(
     val scoreScale: Int? = null,
     val categories: List<ExportCategory> = emptyList(),
     val androidNotebookImages: Map<String, String> = emptyMap(),
+    @Transient val appleWatchProjection: Boolean = false,
 )
 
 @Serializable
@@ -42,6 +44,9 @@ data class ExportEntry(
     val episodeNotes: List<ExportEpisodeNote> = emptyList(),
     val androidCurrentEpisode: Int? = null,
     val androidSeasonProgress: Map<Int, Int>? = null,
+    val androidEpisodeWatch: List<ExportWatch> = emptyList(),
+    // Presence identifies backups whose legacy fields are projections, rather than the override baseline.
+    val androidEpisodeWatchBaselineV1: Map<Int, Int>? = null,
     val bookmarkedEpisodes: List<ExportAnchor> = emptyList(),
     val categoryNames: List<String> = emptyList(),
     val tmdbId: Int? = null,

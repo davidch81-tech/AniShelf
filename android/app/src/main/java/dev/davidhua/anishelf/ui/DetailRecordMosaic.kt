@@ -7,13 +7,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.FormatListBulleted
-import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.NotificationsNone
-import androidx.compose.material.icons.outlined.Remove
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -34,7 +32,9 @@ import dev.davidhua.anishelf.data.wantsAiringReminder
 import dev.davidhua.anishelf.data.MetadataCodec
 import dev.davidhua.anishelf.data.SeasonSummary
 import dev.davidhua.anishelf.data.WatchStatus
-import dev.davidhua.anishelf.data.progressForSeason
+import dev.davidhua.anishelf.data.watchFor
+import dev.davidhua.anishelf.data.activeWatchSeason
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
 
 private enum class RecordPanel { Score, Progress, Credits }
@@ -47,7 +47,7 @@ internal fun DetailRecordMosaic(
     credits: Credits,
     reducedMotion: Boolean,
     onNotebook: () -> Unit,
-    onEpisodes: () -> Unit,
+    onEpisodes: (Int) -> Unit,
     onPerson: (String) -> Unit,
 ) {
     var panel by rememberSaveable(item.id) { mutableStateOf<RecordPanel?>(null) }
@@ -56,15 +56,28 @@ internal fun DetailRecordMosaic(
     var pickFinish by remember { mutableStateOf(false) }
     val haptics = rememberHaptics()
     val movie = item.animeType == "movie"
+    val status = WatchStatus.from(item.watchStatus)
     val baseSeason = item.seasonNumber ?: 1
-    val seasons = remember(item.id, item.seasonsJson, baseSeason, item.totalEpisodes) {
+    val records by vm.watchRows.collectAsStateWithLifecycle()
+    val seasons = remember(item, records) {
         val cached = MetadataCodec.seasons(item).filter { it.seasonNumber > 0 }
-        val relevant = if (item.animeType == "season") cached.filter { it.seasonNumber == baseSeason } else cached
-        relevant.ifEmpty { listOf(SeasonSummary(baseSeason, "第 $baseSeason 季", item.totalEpisodes ?: 0)) }
+        if (item.animeType == "series") {
+            val known = (cached.map { it.seasonNumber } + MetadataCodec.seasonProgress(item).keys +
+                records.orEmpty().map { it.season }).filter { it > 0 }.distinct().sorted()
+            known.map { number ->
+                cached.firstOrNull { it.seasonNumber == number }
+                    ?: SeasonSummary(number, "第 $number 季", 0)
+            }
+        } else cached.filter { it.seasonNumber == baseSeason }
+    }.ifEmpty { listOf(SeasonSummary(baseSeason, "第 $baseSeason 季", item.totalEpisodes ?: 0)) }
+    val active = remember(item, seasons, records) {
+        item.activeWatchSeason(seasons.map { it.seasonNumber }, records.orEmpty())
     }
-    var seasonNumber by rememberSaveable(item.id) { mutableIntStateOf(baseSeason) }
-    val season = seasons.firstOrNull { it.seasonNumber == seasonNumber } ?: seasons.first()
-    val current = item.progressForSeason(season.seasonNumber)
+    var selectedSeason by rememberSaveable(item.id, active) { mutableStateOf<Int?>(null) }
+    val season = seasons.firstOrNull { it.seasonNumber == (selectedSeason ?: active) } ?: seasons.first()
+    val current = remember(item, season, records) {
+        item.watchFor(season.seasonNumber, records.orEmpty()).count
+    }
     val total = season.episodeCount.takeIf { it > 0 }
     val fraction = total?.let { (current.toFloat() / it).coerceIn(0f, 1f) }
     val reminderEnabled = item.wantsAiringReminder()
@@ -107,8 +120,8 @@ internal fun DetailRecordMosaic(
                 Text("观看状态", Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
                 Icon(Icons.Outlined.ExpandMore, null, Modifier.size(18.dp))
             }
-            Text(WatchStatus.from(item.watchStatus).label, style = MaterialTheme.typography.headlineSmall)
-            if (!movie) {
+            Text(status.label, style = MaterialTheme.typography.headlineSmall)
+            if (!movie && status == WatchStatus.WATCHING) {
                 val counts = if (total == null) "已看 $current 集" else "$current / $total 集"
                 Text(if (seasons.size > 1) "第 ${season.seasonNumber} 季 · $counts" else counts,
                     style = MaterialTheme.typography.bodyMedium)
@@ -187,7 +200,7 @@ internal fun DetailRecordMosaic(
                 )
             }
             MosaicTile(Modifier.weight(1f).fillMaxHeight(), bottomEnd, colors.surfaceContainer, colors.onSurface,
-                enabled = !movie, onClick = onEpisodes) {
+                enabled = !movie, onClick = { onEpisodes(season.seasonNumber) }) {
                 UtilityLabel(Icons.AutoMirrored.Outlined.FormatListBulleted, "分集列表",
                     if (movie) "剧场版" else item.totalEpisodes?.takeIf { it > 0 }?.let { "$it 集" })
             }
@@ -204,22 +217,18 @@ internal fun DetailRecordMosaic(
                         StarRating(item.score, vm::setScore)
                     }
                     RecordPanel.Progress -> {
-                        ChoiceButtons(WatchStatus.entries.map { it to it.label }, WatchStatus.from(item.watchStatus), vm::setStatus)
+                        ChoiceButtons(WatchStatus.entries.map { it to it.label }, status, vm::setStatus)
                         if (!movie) {
-                            if (seasons.size > 1) SeasonSelector(seasons, season) { seasonNumber = it }
+                            if (seasons.size > 1) SeasonSelector(seasons, season) { selectedSeason = it }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                 Text(if (total == null) "已看 $current 集" else "已看 $current / $total 集",
                                     Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                                FilledTonalIconButton(enabled = current > 0, onClick = {
-                                    vm.changeSeasonProgress(season.seasonNumber, -1)
-                                }) { Icon(Icons.Outlined.Remove, "减一集") }
-                                FilledTonalIconButton(enabled = total == null || current < total, onClick = {
-                                    vm.changeSeasonProgress(season.seasonNumber, 1)
-                                }) { Icon(Icons.Outlined.Add, "记一集") }
+                                TextButton(onClick = { onEpisodes(season.seasonNumber) }) { Text("标记分集") }
                             }
-                            if (total != null) EpisodeProgressSlider(current, total, onProgressChange = {
-                                vm.setSeasonProgress(season.seasonNumber, it)
-                            })
+                            if (fraction != null) LinearProgressIndicator(
+                                progress = { fraction },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
                             item.nextAirDate?.let { Text("下集 $it", style = MaterialTheme.typography.bodySmall) }
                         }
                         DateRow("开始观看", item.dateStarted, { pickStart = true }, { vm.setStartedDate(null) })
@@ -279,7 +288,7 @@ private fun UtilityLabel(icon: ImageVector, label: String, summary: String?) {
 }
 
 @Composable
-private fun SeasonSelector(seasons: List<SeasonSummary>, current: SeasonSummary, onSelect: (Int) -> Unit) {
+internal fun SeasonSelector(seasons: List<SeasonSummary>, current: SeasonSummary, onSelect: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
         TextButton(onClick = { open = true }) {
