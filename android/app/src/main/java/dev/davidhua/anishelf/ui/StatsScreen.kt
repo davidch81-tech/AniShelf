@@ -167,7 +167,7 @@ private fun DetailCard(stats: LibraryStats) {
             DetailRow("动画系列", stats.series.toString())
             DetailRow("季", stats.seasons.toString())
             DetailRow("含笔记", stats.withNotes.toString())
-            DetailRow("分集笔记", stats.withEpisodeNotes.toString())
+            DetailRow("分集记录", stats.withEpisodeNotes.toString())
             DetailRow("总集数", stats.episodeCount.toString())
             DetailRow("已看时长", formatMinutes(stats.watchedMinutes))
         }

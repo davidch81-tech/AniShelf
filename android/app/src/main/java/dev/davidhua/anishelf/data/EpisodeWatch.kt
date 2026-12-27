@@ -60,6 +60,14 @@ internal class SeasonWatch(private val prefix: Int, private val marks: Map<Int, 
             marks.count { (number, value) -> !value && number in 1..end }
     }
 
+    internal fun recentWatchedThrough(bound: Int, limit: Int): List<Int> {
+        if (bound <= 0 || limit <= 0) return emptyList()
+        val end = prefix.coerceIn(0, bound)
+        val recentMarks = marks.asSequence().filter { (number, value) -> value && number > end && number <= bound }
+            .map { it.key }.sortedDescending()
+        return (recentMarks + (end downTo 1).asSequence().filter(::watched)).take(limit).toList().asReversed()
+    }
+
     fun continuous(): Int {
         val gap = marks.keys.filter { it in 1..prefix && !watched(it) }.minOrNull()
         if (gap != null) return gap - 1

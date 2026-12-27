@@ -16,7 +16,10 @@ object MetadataCodec {
         entry.creditsJson?.let { runCatching { json.decodeFromString<Credits>(it) }.getOrNull() } ?: Credits()
 
     fun episodes(entry: EntryEntity): List<EpisodeInfo> =
-        entry.episodesJson?.let { runCatching { json.decodeFromString<List<EpisodeInfo>>(it) }.getOrNull() }
+        decodeEpisodes(entry.episodesJson)
+
+    fun decodeEpisodes(raw: String?): List<EpisodeInfo> =
+        raw?.let { runCatching { json.decodeFromString<List<EpisodeInfo>>(it) }.getOrNull() }
             ?: emptyList()
 
     fun genres(entry: EntryEntity): List<String> =

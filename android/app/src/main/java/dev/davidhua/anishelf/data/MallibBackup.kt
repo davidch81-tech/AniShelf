@@ -160,7 +160,7 @@ internal object MallibBackup {
                             else -> "planned"
                         },
                         score = score,
-                        notes = cursor.string("ZNOTES").orEmpty(),
+                        notes = cursor.string("ZNOTES"),
                         episodeNotes = cursor.blob("ZEPISODENOTESDATA")?.let {
                             archiveJson.decodeFromString<List<ExportEpisodeNote>>(it.decodeToString())
                         }.orEmpty(),

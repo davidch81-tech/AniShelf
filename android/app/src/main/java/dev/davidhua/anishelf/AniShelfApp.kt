@@ -13,6 +13,7 @@ import dev.davidhua.anishelf.data.TmdbClient
 import dev.davidhua.anishelf.data.TvmazeClient
 import dev.davidhua.anishelf.reminder.ReminderNotifier
 import dev.davidhua.anishelf.reminder.ReminderScheduler
+import dev.davidhua.anishelf.ui.cleanNotebookCache
 import kotlinx.coroutines.launch
 
 /** 手动依赖容器：项目还小，先不引入 Hilt。 */
@@ -69,6 +70,11 @@ class AniShelfApp : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        val startedAt = System.currentTimeMillis()
+        container.repository.scheduleImageCleanup()
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            cleanNotebookCache(cacheDir, startedAt)
+        }
         if (container.prefs.remindersEnabled) {
             ReminderNotifier.ensureChannel(this)
             ReminderScheduler.scheduleDailyFallback(this)

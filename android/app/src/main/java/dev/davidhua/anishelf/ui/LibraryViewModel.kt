@@ -739,7 +739,13 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                         }
                     }
                 }
-                val message = "已导入 ${summary.imported} 条"
+                val message = buildString {
+                    append("已导入 ${summary.imported} 条")
+                    if (summary.skippedImages > 0) append("，跳过 ${summary.skippedImages} 张无法恢复的笔记插图")
+                    if (summary.reviewConflicts > 0) {
+                        append("，${summary.reviewConflicts} 条总评无法判断新旧，已保留本地内容")
+                    }
+                }
                 _importResult.value = message
                 _events.emit(message)
             } catch (ex: CancellationException) {

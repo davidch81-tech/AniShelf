@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 internal fun AppSheet(
     onDismiss: () -> Unit,
     dismissEnabled: Boolean = true,
+    gesturesEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     // The remembered SheetState must observe changes while a save is in flight.
@@ -47,6 +48,7 @@ internal fun AppSheet(
             skipPartiallyExpanded = true,
             confirmValueChange = { canDismiss },
         ),
+        gesturesEnabled = gesturesEnabled,
         content = content,
     )
 }
@@ -57,11 +59,14 @@ internal fun AppSheet(
     onDismiss: () -> Unit,
     state: SheetState,
     dismissOnBack: Boolean = true,
+    gesturesEnabled: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = state,
+        sheetGesturesEnabled = gesturesEnabled,
+        dragHandle = if (gesturesEnabled) {{ androidx.compose.material3.BottomSheetDefaults.DragHandle() }} else null,
         properties = androidx.compose.material3.ModalBottomSheetProperties(
             shouldDismissOnBackPress = dismissOnBack,
             shouldDismissOnClickOutside = dismissOnBack,

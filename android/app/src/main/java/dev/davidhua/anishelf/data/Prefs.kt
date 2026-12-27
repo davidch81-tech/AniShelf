@@ -38,6 +38,10 @@ class Prefs(context: Context) {
         local.edit().putBoolean("first_run_complete", true).apply()
     }
 
+    internal var notebookImageOptions: NotebookImageOptions
+        get() = decodeNotebookImageOptions(sp.getString("notebook_image_options", null))
+        set(value) = sp.edit().putString("notebook_image_options", encodeNotebookImageOptions(value)).apply()
+
     var episodeLayout: String
         get() = sp.getString("episode_layout", "List").orEmpty()
         set(value) = sp.edit().putString("episode_layout", value).apply()

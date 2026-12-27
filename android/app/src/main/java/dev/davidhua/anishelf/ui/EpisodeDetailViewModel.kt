@@ -35,10 +35,13 @@ class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : Androi
 
     val episodes: StateFlow<List<EpisodeInfo>> = entry
         .map { e ->
-            e?.let(MetadataCodec::episodes)
-                ?.filter { it.seasonNumber == season }
-                ?.sortedBy { it.number }
-                ?: emptyList()
+            if (e == null) return@map emptyList()
+            val cached = MetadataCodec.episodes(e).filter { it.seasonNumber == season }
+            // Keep the requested page addressable offline and during a partial cache refresh.
+            val pages = if (number > 0 && cached.none { it.number == number }) {
+                cached + EpisodeInfo(number, season, "")
+            } else cached
+            pages.sortedBy { it.number }
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -107,8 +110,11 @@ class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : Androi
         }
     }
 
-    internal val watch = combine(entry, repository.observeWatch(entryId)) { item, rows ->
-        item?.watchFor(season, rows)
+    internal val watchRows = repository.observeWatch(entryId)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
+
+    internal val watch = combine(entry, watchRows) { item, rows ->
+        rows?.let { item?.watchFor(season, it) }
     }.stateIn(viewModelScope, SharingStarted.Lazily, null)
 
     private val _completionPrompt = MutableStateFlow(false)

@@ -240,7 +240,7 @@ private fun EpisodesContent(
                                 })
                                 DropdownMenuItem(text = { Text("手动记录观看进度…") }, enabled = records != null,
                                     onClick = { menu = false; manualWatch = true })
-                                DropdownMenuItem(text = { Text("分集笔记（${notes.size}）") }, enabled = notes.isNotEmpty(),
+                                DropdownMenuItem(text = { Text("分集记录（${notes.size}）") }, enabled = notes.isNotEmpty(),
                                     onClick = { menu = false; showNotes = true })
                                 DropdownMenuItem(text = { Text("刷新季度") }, enabled = hasTmdb && !refreshing,
                                     onClick = { menu = false; vm.refreshSeasons(key) })
@@ -415,7 +415,7 @@ private fun EpisodesContent(
         }
         if (showNotes) AlertDialog(
             onDismissRequest = { showNotes = false },
-            title = { Text("分集笔记") },
+            title = { Text("分集记录") },
             text = {
                 LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(notes) { note ->

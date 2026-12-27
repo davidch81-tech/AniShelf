@@ -40,8 +40,36 @@ interface EntryDao {
     @Insert
     suspend fun insert(entry: EntryEntity): Long
 
-    @Query("UPDATE entries SET notes = :text, updatedAt = :time WHERE id = :id")
+    @Query("UPDATE entries SET notes = :text, notesEditedAt = :time, updatedAt = :time WHERE id = :id AND notes != :text")
     suspend fun updateNotes(id: Long, text: String, time: Long)
+
+    @Query("UPDATE entries SET score = :score, updatedAt = :time WHERE id = :id")
+    suspend fun updateScore(id: Long, score: Double?, time: Long)
+
+    @Query("UPDATE entries SET dateStarted = :started, dateFinished = :finished, updatedAt = :time WHERE id = :id")
+    suspend fun updateDates(id: Long, started: String?, finished: String?, time: Long)
+
+    @Query("UPDATE entries SET favorite = NOT favorite, updatedAt = :time WHERE id = :id")
+    suspend fun toggleFavorite(id: Long, time: Long)
+
+    @Query("UPDATE entries SET tmdbId = NULL, matchConfidence = NULL, metadataFetchedAt = NULL, updatedAt = :time WHERE id = :id")
+    suspend fun clearTmdbMatch(id: Long, time: Long)
+
+    @Query("""
+        UPDATE entries SET tmdbId = :tmdbId, mediaType = :mediaType,
+            posterPath = COALESCE(posterPath, :posterPath), matchConfidence = :confidence, updatedAt = :time
+        WHERE id = :id AND tmdbId IS NULL
+    """)
+    suspend fun applyTmdbMatch(id: Long, tmdbId: Int, mediaType: String, posterPath: String?, confidence: Float, time: Long): Int
+
+    @Query("""
+        UPDATE entries SET nextAirAtMillis = CASE WHEN nextAirAtMillis <= :through THEN NULL ELSE nextAirAtMillis END,
+            updatedAt = :time WHERE id = :id
+    """)
+    suspend fun markAiringNotified(id: Long, through: Long, time: Long)
+
+    @Query("UPDATE entries SET notifiedAirDate = :airDate, updatedAt = :time WHERE id = :id")
+    suspend fun markAirNotified(id: Long, airDate: String, time: Long)
 
     @Update
     suspend fun update(entry: EntryEntity)
@@ -52,22 +80,42 @@ interface EntryDao {
 
 @Dao
 interface EpisodeNoteDao {
+    // Read each season cache only once, even if the work has hundreds of notes.
+    @Query("SELECT id, episodesJson FROM entries WHERE id IN (SELECT entryId FROM episode_notes WHERE text != '')")
+    fun observeNotebookMetadata(): Flow<List<NotebookMetadata>>
+
     @Query("""
-        SELECT id AS entryId, title AS entryTitle, 0 AS seasonNumber, 0 AS episodeNumber, notes AS text, posterPath AS posterPath
+        SELECT notes FROM entries WHERE instr(notes, 'anishelf-image:') > 0
+        UNION ALL
+        SELECT text FROM episode_notes WHERE instr(text, 'anishelf-image:') > 0
+    """)
+    suspend fun textsWithImages(): List<String>
+
+    @Query("""
+        SELECT id AS entryId, title AS entryTitle, 0 AS seasonNumber, 0 AS episodeNumber, notes AS text, posterPath, notesEditedAt AS editedAt, backdropPath
         FROM entries WHERE notes != ''
         UNION ALL
-        SELECT entries.id, entries.title, episode_notes.seasonNumber, episode_notes.episodeNumber, episode_notes.text, entries.posterPath
+        SELECT entries.id, entries.title, episode_notes.seasonNumber, episode_notes.episodeNumber, episode_notes.text, entries.posterPath, episode_notes.updatedAt, entries.backdropPath
         FROM episode_notes JOIN entries ON entries.id = episode_notes.entryId
         WHERE episode_notes.text != '' AND episode_notes.episodeNumber > 0
         ORDER BY entryTitle COLLATE NOCASE, entryId, seasonNumber, episodeNumber
     """)
     fun observeLibraryNotes(): Flow<List<LibraryNote>>
 
-    @Query("SELECT * FROM episode_notes WHERE entryId = :entryId ORDER BY seasonNumber, episodeNumber")
+    @Query("SELECT * FROM episode_notes WHERE entryId = :entryId AND text != '' ORDER BY seasonNumber, episodeNumber")
     fun observeFor(entryId: Long): Flow<List<EpisodeNoteEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(notes: List<EpisodeNoteEntity>)
+
+    @Query("""
+        INSERT OR REPLACE INTO episode_notes (entryId, seasonNumber, episodeNumber, text, updatedAt)
+        VALUES (:entryId, :season, :episode, :text, MAX(:time, COALESCE((
+            SELECT CASE WHEN updatedAt < 9223372036854775807 THEN updatedAt + 1 ELSE updatedAt END
+            FROM episode_notes WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber = :episode
+        ), :time)))
+    """)
+    suspend fun writeNote(entryId: Long, season: Int, episode: Int, text: String, time: Long)
 
     @Query("SELECT * FROM episode_notes WHERE entryId = :entryId ORDER BY seasonNumber, episodeNumber")
     suspend fun getFor(entryId: Long): List<EpisodeNoteEntity>
@@ -78,8 +126,13 @@ interface EpisodeNoteDao {
     @Query("DELETE FROM episode_notes WHERE entryId = :entryId")
     suspend fun deleteFor(entryId: Long)
 
-    @Query("DELETE FROM episode_notes WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber = :episode")
-    suspend fun deleteOne(entryId: Long, season: Int, episode: Int)
+    // Keep the deletion time so merging an older backup cannot resurrect this note.
+    @Query("""
+        UPDATE episode_notes SET text = '',
+            updatedAt = MAX(:time, CASE WHEN updatedAt < 9223372036854775807 THEN updatedAt + 1 ELSE updatedAt END)
+        WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber = :episode AND text != ''
+    """)
+    suspend fun markDeleted(entryId: Long, season: Int, episode: Int, time: Long)
 
     @Query("DELETE FROM episode_notes")
     suspend fun deleteAll()

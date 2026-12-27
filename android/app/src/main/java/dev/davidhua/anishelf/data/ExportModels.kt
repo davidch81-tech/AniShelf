@@ -19,7 +19,8 @@ data class AniShelfExport(
     val entries: List<ExportEntry> = emptyList(),
     val scoreScale: Int? = null,
     val categories: List<ExportCategory> = emptyList(),
-    val androidNotebookImages: Map<String, String> = emptyMap(),
+    // Validate each value during restore so one malformed attachment cannot reject the library.
+    val androidNotebookImages: Map<String, JsonElement> = emptyMap(),
     @Transient val appleWatchProjection: Boolean = false,
 )
 
@@ -40,8 +41,11 @@ data class ExportEntry(
     val dateFinished: String? = null,
     val score: Double? = null,
     val favorite: Boolean = false,
-    val notes: String = "",
+    // Missing review data cannot express a deletion. Android exports always supply a string.
+    val notes: String? = null,
+    val androidNotesEditedAt: Long? = null,
     val episodeNotes: List<ExportEpisodeNote> = emptyList(),
+    val androidDeletedEpisodeNotes: List<DeletedEpisodeNote> = emptyList(),
     val androidCurrentEpisode: Int? = null,
     val androidSeasonProgress: Map<Int, Int>? = null,
     val androidEpisodeWatch: List<ExportWatch> = emptyList(),
@@ -61,6 +65,9 @@ data class ExportEntry(
     val isRewatching: Boolean = false,
     val rewatchCount: Int = 0,
 )
+
+@Serializable
+data class DeletedEpisodeNote(val anchor: ExportAnchor, val deletedAt: Long)
 
 @Serializable
 data class ExportEpisodeNote(

@@ -1,5 +1,6 @@
 package dev.davidhua.anishelf.data
 
+import android.net.Uri
 import androidx.room.withTransaction
 import java.time.Instant
 import java.time.LocalDate
@@ -7,6 +8,8 @@ import java.time.ZoneId
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -14,6 +17,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -25,8 +29,28 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 
-data class ImportSummary(val imported: Int, val total: Int)
+data class ImportSummary(
+    val imported: Int,
+    val total: Int,
+    val reviewConflicts: Int = 0,
+    val skippedImages: Int = 0,
+)
 data class MatchSummary(val matched: Int, val total: Int)
+
+internal data class MergedReview(val text: String, val editedAt: Long?, val conflict: Boolean = false)
+
+internal fun ExportEntry.mergeReview(local: EntryEntity?): MergedReview {
+    val current = MergedReview(local?.notes.orEmpty(), local?.notesEditedAt?.takeIf { it > 0 })
+    val incoming = notes ?: return current
+    val time = androidNotesEditedAt?.takeIf { it > 0 }
+    // Equal text cannot date a migrated local review. A later import may carry an older deletion.
+    if (local != null && current.text == incoming && current.editedAt == null) return current
+    if (current.text.isBlank() && current.editedAt == null) return MergedReview(incoming, time)
+    if (current.editedAt == null || time == null || current.editedAt == time) {
+        return current.copy(conflict = current.text != incoming)
+    }
+    return if (time > current.editedAt) MergedReview(incoming, time) else current
+}
 
 /**
  * 所有读写资料库的操作都收在这里。
@@ -45,7 +69,9 @@ class LibraryRepository(
     private val notes = db.episodeNoteDao()
     private val categories = db.categoryDao()
     private val favorites = db.episodeFavoriteDao()
-    private val backupImportMutex = Mutex()
+    private val notebookMutex = Mutex()
+    private val draftImages = DraftImages()
+    private val cleanupScope = CoroutineScope(Dispatchers.IO)
     // encodeDefaults：导出 JSON 时把空列表/false/0 也写出来，保证和 iOS 格式一致
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
 
@@ -64,6 +90,8 @@ class LibraryRepository(
     internal fun observeWatch(id: Long) = watch.observe(id)
 
     fun observeEntry(id: Long): Flow<EntryEntity?> = entries.observeById(id)
+
+    internal fun observeNotebookMetadata() = notes.observeNotebookMetadata()
 
     internal fun observeLibraryNotes() = notes.observeLibraryNotes()
 
@@ -171,23 +199,51 @@ class LibraryRepository(
 
     // ---------------------------------------------------------------- 分集笔记
 
-    suspend fun saveEpisodeNote(entryId: Long, season: Int, episode: Int, text: String) = withContext(Dispatchers.IO) {
+    // Serialize pruning with imports, exports and saves across the Room and file boundaries.
+    private suspend fun <T> withNotebookLock(block: suspend () -> T): T =
+        withContext(Dispatchers.IO) { notebookMutex.withLock { block() } }
+
+    private suspend fun pruneImages() {
+        val images = notebookImages ?: return
+        val stored = images.storedIds()
+        if (stored.isEmpty()) return
+        val saved = notebookImageIds(notes.textsWithImages().asSequence())
+        draftImages.unused(stored, saved).forEach(images::remove)
+    }
+
+    internal fun scheduleImageCleanup(finishedDraft: Any? = null) {
+        cleanupScope.launch {
+            try {
+                notebookMutex.withLock {
+                    if (finishedDraft != null) draftImages.release(finishedDraft)
+                    pruneImages()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                android.util.Log.w("Notebook", "Image cleanup deferred", error)
+            }
+        }
+    }
+
+    internal suspend fun addDraftImage(owner: Any, uri: Uri): String = withNotebookLock {
+        val id = checkNotNull(notebookImages).add(uri)
+        draftImages.retain(owner, setOf(id))
+        id
+    }
+
+    internal fun retainDraftImages(owner: Any, text: String) {
+        draftImages.retain(owner, notebookImageIds(sequenceOf(text)))
+    }
+
+    suspend fun saveEpisodeNote(entryId: Long, season: Int, episode: Int, text: String) = withNotebookLock {
         val trimmed = text.trim()
         if (trimmed.isEmpty()) {
-            notes.deleteOne(entryId, season, episode)
+            notes.markDeleted(entryId, season, episode, System.currentTimeMillis())
         } else {
-            notes.upsertAll(
-                listOf(
-                    EpisodeNoteEntity(
-                        entryId = entryId,
-                        seasonNumber = season,
-                        episodeNumber = episode,
-                        text = trimmed,
-                        updatedAt = System.currentTimeMillis(),
-                    ),
-                ),
-            )
+            notes.writeNote(entryId, season, episode, trimmed, System.currentTimeMillis())
         }
+        scheduleImageCleanup()
     }
 
     // ---------------------------------------------------------------- 添加新番
@@ -286,15 +342,7 @@ class LibraryRepository(
     /** 确保拿到完整季列表（老条目可能只存了一季）。 */
     /** 清掉 TMDb 匹配结果，重新搜一次（用于匹配错的作品）。 */
     suspend fun clearTmdbMatch(entryId: Long) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(entryId) ?: return@withContext
-        entries.update(
-            entry.copy(
-                tmdbId = null,
-                matchConfidence = null,
-                metadataFetchedAt = null,
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        entries.clearTmdbMatch(entryId, System.currentTimeMillis())
     }
 
     suspend fun ensureSeasons(entryId: Long, force: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
@@ -429,19 +477,11 @@ class LibraryRepository(
     }
 
     suspend fun markAiringNotified(entryId: Long, at: Long) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(entryId) ?: return@withContext
-        entries.update(
-            entry.copy(
-                // 已提醒过这一集：清掉时间，避免同一条目重复响
-                nextAirAtMillis = if (entry.nextAirAtMillis != null && entry.nextAirAtMillis!! <= at + 1) null else entry.nextAirAtMillis,
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        entries.markAiringNotified(entryId, at + 1, System.currentTimeMillis())
     }
 
     suspend fun markAirNotified(entryId: Long, airDate: String) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(entryId) ?: return@withContext
-        entries.update(entry.copy(notifiedAirDate = airDate, updatedAt = System.currentTimeMillis()))
+        entries.markAirNotified(entryId, airDate, System.currentTimeMillis())
     }
 
     suspend fun count(): Int = withContext(Dispatchers.IO) { entries.count() }
@@ -464,8 +504,12 @@ class LibraryRepository(
     internal suspend fun importLibrary(
         payload: AniShelfExport,
         onProgress: suspend (String) -> Unit = {},
-    ): ImportSummary = withContext(Dispatchers.IO) {
-        backupImportMutex.withLock { mergeBackup(payload, onProgress) }
+    ): ImportSummary = withNotebookLock {
+        try {
+            mergeBackup(payload, onProgress)
+        } finally {
+            scheduleImageCleanup()
+        }
     }
 
     private suspend fun mergeBackup(
@@ -476,9 +520,8 @@ class LibraryRepository(
         require(list.all { it.title.isNotBlank() && it.animeType in setOf("movie", "series", "season") }) {
             "备份中存在无法识别的条目"
         }
-        notebookImages?.restore(payload.androidNotebookImages, notebookImageIds(list.asSequence().flatMap {
-            sequenceOf(it.notes) + it.episodeNotes.asSequence().map { note -> note.text }
-        }))
+        var reviewConflicts = 0
+        val skippedImages = notebookImages?.restore(payload) ?: 0
         db.withTransaction {
             val categoryIds = categories.getAll().associate { it.name to it.id }.toMutableMap()
             val categorySpecs = payload.categories.associateBy { it.name }
@@ -500,6 +543,8 @@ class LibraryRepository(
                 val localWatch = if (existing != null && item.androidEpisodeWatch.isNotEmpty()) {
                     watch.records(existing.id)
                 } else emptyList()
+                val review = item.mergeReview(existing)
+                if (review.conflict) reviewConflicts++
                 val entity = (existing ?: EntryEntity(dedupeKey = key, title = item.title)).copy(
                     title = item.title,
                     parentTitle = item.parentSeriesTitle ?: existing?.parentTitle,
@@ -512,7 +557,8 @@ class LibraryRepository(
                         (it * if (payload.scoreScale == 10) 1.0 else 2.0).coerceIn(0.0, 10.0)
                     },
                     favorite = item.favorite,
-                    notes = item.notes,
+                    notes = review.text,
+                    notesEditedAt = review.editedAt,
                     dateSaved = item.dateSaved ?: existing?.dateSaved,
                     tmdbId = tmdbId ?: existing?.tmdbId,
                     tmdbSeasonId = item.tmdbSeasonId ?: existing?.tmdbSeasonId,
@@ -530,19 +576,7 @@ class LibraryRepository(
                 if (item.androidEpisodeWatch.isNotEmpty()) {
                     watch.put(item.watchChanges(entryId, localWatch))
                 }
-                val currentNotes = notes.getFor(entryId).associateBy { it.seasonNumber to it.episodeNumber }
-                val importedNotes = item.episodeNotes.filter { it.text.isNotBlank() && it.anchor.episodeNumber > 0 }
-                    .mapNotNull { note ->
-                        val updated = epochMillis(note.updatedAt)
-                        val local = currentNotes[note.anchor.seasonNumber to note.anchor.episodeNumber]
-                        if (local != null && local.updatedAt > updated) null else EpisodeNoteEntity(
-                            entryId = entryId,
-                            seasonNumber = note.anchor.seasonNumber,
-                            episodeNumber = note.anchor.episodeNumber,
-                            text = note.text,
-                            updatedAt = updated,
-                        )
-                    }
+                val importedNotes = item.episodeNoteChanges(entryId, notes.getFor(entryId))
                 if (importedNotes.isNotEmpty()) notes.upsertAll(importedNotes)
                 item.bookmarkedEpisodes.filter { it.seasonNumber >= 0 && it.episodeNumber > 0 }.distinct().forEach {
                     favorites.add(EpisodeFavoriteEntity(entryId, it.seasonNumber, it.episodeNumber))
@@ -553,7 +587,12 @@ class LibraryRepository(
                 if (index % 20 == 0) onProgress("导入 ${index + 1} / ${list.size}")
             }
         }
-        return ImportSummary(imported = list.size, total = list.size)
+        return ImportSummary(
+            imported = list.size,
+            total = list.size,
+            reviewConflicts = reviewConflicts,
+            skippedImages = skippedImages,
+        )
     }
 
     // ---------------------------------------------------------------- 元数据补全
@@ -608,15 +647,8 @@ class LibraryRepository(
                         if (current.tmdbId == null) {
                             val hit = runCatching { matchEntry(current) }.getOrNull()
                             if (hit != null) {
-                                current = current.copy(
-                                    tmdbId = hit.tmdbId,
-                                    mediaType = hit.mediaType,
-                                    posterPath = current.posterPath ?: hit.posterPath,
-                                    matchConfidence = confidence(current, hit),
-                                    updatedAt = System.currentTimeMillis(),
-                                )
-                                entries.update(current)
-                                matched.incrementAndGet()
+                                if (applyTmdbMatch(current, hit)) matched.incrementAndGet()
+                                current = entries.getById(entry.id) ?: current
                             }
                         }
                         if (current.tmdbId != null) {
@@ -647,14 +679,8 @@ class LibraryRepository(
 
         if (current.tmdbId == null) {
             val hit = runCatching { matchEntry(current) }.getOrNull() ?: return@withContext
-            current = current.copy(
-                tmdbId = hit.tmdbId,
-                mediaType = hit.mediaType,
-                posterPath = current.posterPath ?: hit.posterPath,
-                matchConfidence = confidence(current, hit),
-                updatedAt = System.currentTimeMillis(),
-            )
-            entries.update(current)
+            applyTmdbMatch(current, hit)
+            current = entries.getById(id) ?: return@withContext
         }
 
         val tmdbId = current.tmdbId ?: return@withContext
@@ -762,7 +788,7 @@ class LibraryRepository(
         }
     }
 
-    internal suspend fun exportLibrary(includeImages: Boolean = true): AniShelfExport = withContext(Dispatchers.IO) {
+    internal suspend fun exportLibrary(includeImages: Boolean = true): AniShelfExport = withNotebookLock {
         val payload = db.withTransaction {
             val categoryRows = categories.getAll()
             val categoryNames = categoryRows.associate { it.id to it.name }
@@ -782,6 +808,7 @@ class LibraryRepository(
                     score = entry.score?.div(2.0),
                     favorite = entry.favorite,
                     notes = entry.notes,
+                    androidNotesEditedAt = entry.notesEditedAt,
                     tmdbId = entry.tmdbId,
                     tmdbSeasonId = entry.tmdbSeasonId ?: MetadataCodec.seasons(entry)
                         .firstOrNull { it.seasonNumber == entry.seasonNumber }?.tmdbSeasonId,
@@ -793,13 +820,6 @@ class LibraryRepository(
                     posterPath = entry.posterPath,
                     backdropPath = entry.backdropPath,
                     totalEpisodes = entry.totalEpisodes,
-                    episodeNotes = notes.getFor(entry.id).filter { it.text.isNotBlank() }.map {
-                        ExportEpisodeNote(
-                            ExportAnchor(it.seasonNumber, it.episodeNumber),
-                            it.text,
-                            JsonPrimitive((it.updatedAt - REFERENCE_EPOCH_MILLIS) / 1000.0),
-                        )
-                    },
                     bookmarkedEpisodes = favorites.getFor(entry.id).map { ExportAnchor(it.seasonNumber, it.episodeNumber) },
                     categoryNames = refs[entry.id].orEmpty().mapNotNull { categoryNames[it.categoryId] },
                     isRewatching = entry.isRewatching == true,
@@ -807,7 +827,7 @@ class LibraryRepository(
                     androidAirReminder = entry.airReminder,
                     androidAirReminderMuted = entry.airReminderMuted,
                     androidAirReminderLeadMinutes = entry.airReminderLeadMinutes,
-                ).withEpisodeWatch(entry, watch.records(entry.id))
+                ).withEpisodeNotes(notes.getFor(entry.id)).withEpisodeWatch(entry, watch.records(entry.id))
             }
             AniShelfExport(
                 exportedAt = Instant.now().toString(),
@@ -818,24 +838,18 @@ class LibraryRepository(
             )
         }
         if (!includeImages) payload else payload.copy(
-            androidNotebookImages = notebookImages?.export(notebookImageIds(payload.entries.asSequence().flatMap {
-                sequenceOf(it.notes) + it.episodeNotes.asSequence().map { note -> note.text }
-            })).orEmpty(),
+            androidNotebookImages = notebookImages?.export(payload.referencedNotebookImages()).orEmpty(),
         )
     }
 
-    suspend fun deleteAll() = withContext(Dispatchers.IO) {
-        val images = db.withTransaction {
-            val attachments = notebookImageIds(entries.getAllOnce().flatMap {
-                listOf(it.notes) + notes.getFor(it.id).map { note -> note.text }
-            }.asSequence())
+    suspend fun deleteAll() = withNotebookLock {
+        db.withTransaction {
             favorites.deleteAll()
             categories.deleteAllRefs()
             notes.deleteAll()
             entries.deleteAll()
-            attachments
         }
-        notebookImages?.remove(images)
+        pruneImages()
     }
 
     // ---------------------------------------------------------------- 修改
@@ -888,28 +902,20 @@ class LibraryRepository(
     }
 
     suspend fun setScore(id: Long, score: Double?) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(id) ?: return@withContext
-        entries.update(entry.copy(score = score, updatedAt = System.currentTimeMillis()))
+        entries.updateScore(id, score, System.currentTimeMillis())
     }
 
     suspend fun setDates(id: Long, started: String?, finished: String?) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(id) ?: return@withContext
-        entries.update(
-            entry.copy(
-                dateStarted = started,
-                dateFinished = finished,
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        entries.updateDates(id, started, finished, System.currentTimeMillis())
     }
 
     suspend fun toggleFavorite(id: Long) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(id) ?: return@withContext
-        entries.update(entry.copy(favorite = !entry.favorite, updatedAt = System.currentTimeMillis()))
+        entries.toggleFavorite(id, System.currentTimeMillis())
     }
 
-    suspend fun saveNotes(id: Long, text: String) = withContext(Dispatchers.IO) {
+    suspend fun saveNotes(id: Long, text: String) = withNotebookLock {
         entries.updateNotes(id, text, System.currentTimeMillis())
+        scheduleImageCleanup()
     }
 
     internal suspend fun markEpisodes(
@@ -949,16 +955,24 @@ class LibraryRepository(
         valid.size
     }
 
-    suspend fun deleteEntry(id: Long) = withContext(Dispatchers.IO) {
-        notes.deleteFor(id)
-        favorites.deleteFor(id)
-        entries.delete(id)
+    suspend fun deleteEntry(id: Long) = withNotebookLock {
+        db.withTransaction {
+            notes.deleteFor(id)
+            favorites.deleteFor(id)
+            entries.delete(id)
+        }
+        scheduleImageCleanup()
     }
 
     // ---------------------------------------------------------------- 工具
 
     private fun confidence(entry: EntryEntity, hit: SearchHit): Float =
         (scoreOf(entry, hit) / 135f).coerceIn(0f, 1f)
+
+    private suspend fun applyTmdbMatch(entry: EntryEntity, hit: SearchHit): Boolean =
+        entries.applyTmdbMatch(
+            entry.id, hit.tmdbId, hit.mediaType, hit.posterPath, confidence(entry, hit), System.currentTimeMillis(),
+        ) > 0
 
     private suspend fun matchEntry(entry: EntryEntity): SearchHit? {
         bestHit(entry, runCatching { tmdb.searchMulti(searchQuery(entry)) }.getOrDefault(emptyList()))?.let {
@@ -1013,26 +1027,61 @@ class LibraryRepository(
     private fun dedupeKey(title: String, animeType: String, seasonNumber: Int?): String =
         "$animeType:${seasonNumber ?: 0}:${normalize(title)}"
 
-    /** Swift 默认把 Date 写成“2001-01-01 起的秒数”；也兼容 ISO8601 字符串。 */
-    private fun epochMillis(element: JsonElement?): Long {
-        if (element == null) return System.currentTimeMillis()
-        if (element is JsonPrimitive) {
-            val seconds = element.doubleOrNull
-            if (seconds != null && seconds.isFinite()) {
-                return if (seconds >= 100_000_000_000) seconds.toLong()
-                    else REFERENCE_EPOCH_MILLIS + (seconds * 1000.0).toLong()
-            }
-            val parsed = runCatching { Instant.parse(element.content).toEpochMilli() }.getOrNull()
-            if (parsed != null) return parsed
-        }
-        return System.currentTimeMillis()
-    }
-
     private companion object {
-        /** 2001-01-01T00:00:00Z，Swift Date 的参考纪元 */
-        const val REFERENCE_EPOCH_MILLIS = 978307200000L
-
         /** 元数据缓存 7 天，过期后进详情页会静默刷新 */
         const val METADATA_TTL_MILLIS = 7L * 24 * 60 * 60 * 1000
     }
+}
+
+private const val REFERENCE_EPOCH_MILLIS = 978307200000L
+
+internal fun ExportEntry.withEpisodeNotes(rows: List<EpisodeNoteEntity>): ExportEntry = copy(
+    episodeNotes = rows.filter { it.text.isNotBlank() }.map {
+        ExportEpisodeNote(
+            ExportAnchor(it.seasonNumber, it.episodeNumber),
+            it.text,
+            JsonPrimitive((it.updatedAt - REFERENCE_EPOCH_MILLIS) / 1000.0),
+        )
+    },
+    androidDeletedEpisodeNotes = rows.filter { it.text.isEmpty() && it.updatedAt > 0 }.map {
+        DeletedEpisodeNote(ExportAnchor(it.seasonNumber, it.episodeNumber), it.updatedAt)
+    },
+)
+
+/** Swift 默认把 Date 写成“2001-01-01 起的秒数”；也兼容 ISO8601 字符串。 */
+private fun epochMillis(element: JsonElement?): Long {
+    if (element !is JsonPrimitive) return 0L
+    val seconds = element.doubleOrNull
+    if (seconds != null && seconds.isFinite()) {
+        return if (seconds >= 100_000_000_000) seconds.toLong()
+            else REFERENCE_EPOCH_MILLIS + Math.round(seconds * 1000.0)
+    }
+    return runCatching { Instant.parse(element.content).toEpochMilli() }.getOrDefault(0L)
+}
+
+internal fun ExportEntry.episodeNoteChanges(
+    entryId: Long,
+    local: List<EpisodeNoteEntity>,
+): List<EpisodeNoteEntity> {
+    val saved = local.associateBy { ExportAnchor(it.seasonNumber, it.episodeNumber) }
+    val changes = mutableMapOf<ExportAnchor, EpisodeNoteEntity>()
+    fun consider(anchor: ExportAnchor, text: String, time: Long) {
+        if (anchor.seasonNumber < 0 || anchor.episodeNumber <= 0) return
+        val current = changes[anchor] ?: saved[anchor]
+        if (current != null) {
+            if (time < current.updatedAt) return
+            // A deletion wins a tie, including records exported before deletions advanced the clock.
+            if (time == current.updatedAt && (text.isNotEmpty() || current.text.isEmpty())) return
+            // An identical backup cannot date an undated note for a later deletion.
+            if (current.updatedAt <= 0 && (text.isEmpty() || text == current.text)) return
+        }
+        changes[anchor] = EpisodeNoteEntity(entryId, anchor.seasonNumber, anchor.episodeNumber, text, time)
+    }
+    for (note in episodeNotes) {
+        if (note.text.isNotBlank()) consider(note.anchor, note.text, epochMillis(note.updatedAt))
+    }
+    for (deletion in androidDeletedEpisodeNotes) {
+        if (deletion.deletedAt > 0) consider(deletion.anchor, "", deletion.deletedAt)
+    }
+    return changes.values.toList()
 }

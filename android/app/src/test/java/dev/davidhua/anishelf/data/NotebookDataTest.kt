@@ -1,10 +1,65 @@
 package dev.davidhua.anishelf.data
 
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class NotebookDataTest {
+    @Test
+    fun deletingANoteOnlyReleasesPhotosAfterTheirLastSavedOrDraftReference() {
+        val shared = "1".repeat(32)
+        val picked = "2".repeat(32)
+        val orphan = "3".repeat(32)
+        val stored = setOf(shared, picked, orphan)
+        val saved = notebookImageIds(sequenceOf("![图](anishelf-image:$shared)"))
+        val drafts = DraftImages()
+        val first = Any()
+        val second = Any()
+        drafts.retain(first, setOf(shared, picked))
+        drafts.retain(second, setOf(picked))
+        drafts.release(first)
+        assertEquals(setOf(orphan), drafts.unused(stored, saved))
+        drafts.release(second)
+        assertEquals(setOf(orphan, picked), drafts.unused(stored, saved))
+        assertEquals(stored, drafts.unused(stored, emptySet()))
+    }
+
+    @Test
+    fun olderAndroidBackupDeletionWinsATieAgainstTheOriginalNote() {
+        val original = EpisodeNoteEntity(1, 0, 2, "note", 1_700_000_000_100L)
+        val deleted = original.copy(text = "")
+        val backup = ExportEntry("A").withEpisodeNotes(listOf(deleted))
+        assertEquals(listOf(deleted), backup.episodeNoteChanges(1, listOf(original)))
+        val staleBackup = ExportEntry("A").withEpisodeNotes(listOf(original))
+        assertEquals(emptyList<EpisodeNoteEntity>(), staleBackup.episodeNoteChanges(1, listOf(deleted)))
+    }
+
+    @Test
+    fun episodeDeletionSurvivesBackupMergeUntilANewerEdit() {
+        val deleted = EpisodeNoteEntity(1, 0, 2, "", 1_700_000_000_100L)
+        val old = deleted.copy(text = "旧记录", updatedAt = deleted.updatedAt - 1)
+        val newer = deleted.copy(text = "重写", updatedAt = deleted.updatedAt + 1)
+        val other = old.copy(seasonNumber = 1)
+        val work = ExportEntry("A")
+        val backup = work.withEpisodeNotes(listOf(deleted, other))
+        val restored = Json.decodeFromString<ExportEntry>(Json.encodeToString(ExportEntry.serializer(), backup))
+        assertEquals(listOf(ExportAnchor(1, 2)), restored.episodeNotes.map { it.anchor })
+        assertEquals(setOf(deleted, other), restored.episodeNoteChanges(1, emptyList()).toSet())
+        assertEquals(listOf(deleted), restored.episodeNoteChanges(1, listOf(old, other)))
+        assertEquals(emptyList<EpisodeNoteEntity>(), restored.episodeNoteChanges(1, listOf(newer, other)))
+        val undated = listOf(old.copy(updatedAt = 0), other)
+        assertEquals(emptyList<EpisodeNoteEntity>(), work.withEpisodeNotes(listOf(old)).episodeNoteChanges(1, undated))
+        assertEquals(emptyList<EpisodeNoteEntity>(), restored.episodeNoteChanges(1, undated))
+        val local = listOf(deleted)
+        for (time in listOf(0L, old.updatedAt, deleted.updatedAt)) {
+            val incoming = work.withEpisodeNotes(listOf(old.copy(updatedAt = time)))
+            assertEquals(emptyList<EpisodeNoteEntity>(), incoming.episodeNoteChanges(1, local))
+        }
+        assertEquals(listOf(newer), work.withEpisodeNotes(listOf(newer)).episodeNoteChanges(1, local))
+    }
+
     @Test
     fun legacyProgressBelongsToItsOriginalSeason() {
         val entry = EntryEntity(dedupeKey = "series", title = "Series", seasonNumber = 2, currentEpisode = 4)
@@ -20,7 +75,100 @@ class NotebookDataTest {
         val image = "cafebabe".repeat(4)
         val note = "Line\n![插图](anishelf-image:$image)"
         assertEquals(setOf(image), notebookImageIds(sequenceOf(note, note, "![x](anishelf-image:../unsafe)")))
-        assertEquals(emptyMap<String, String>(), Json.decodeFromString<AniShelfExport>("""{"entries":[]}""").androidNotebookImages)
+        assertEquals(0, Json.decodeFromString<AniShelfExport>("""{"entries":[]}""").androidNotebookImages.size)
+        val backup = AniShelfExport(androidNotebookImages = mapOf(image to JsonPrimitive("/9j/2Q==")))
+        val encoded = Json.encodeToJsonElement(AniShelfExport.serializer(), backup).jsonObject
+        val legacyImages = Json.decodeFromString<Map<String, String>>(encoded.getValue("androidNotebookImages").toString())
+        assertEquals(mapOf(image to "/9j/2Q=="), legacyImages)
+    }
+
+    @Test
+    fun overallNoteTimeIsOptionalAndRoundTripsWithoutAnEntryTimestamp() {
+        val legacy = Json.decodeFromString<ExportEntry>("""{"title":"A","notes":"old"}""")
+        assertEquals(null, legacy.androidNotesEditedAt)
+        val edited = legacy.copy(notes = "new", androidNotesEditedAt = 1234567890123L)
+        val encoded = Json.encodeToString(ExportEntry.serializer(), edited)
+        assertEquals(edited, Json.decodeFromString<ExportEntry>(encoded))
+    }
+
+    @Test
+    fun legacyBackupCannotReplaceAnUndatedLocalReview() {
+        // Room 18 -> 19 leaves the review time unknown, even if updatedAt is recent.
+        val local = EntryEntity(dedupeKey = "A", title = "A", notes = "本地总评", updatedAt = 500)
+        val missing = Json.decodeFromString<ExportEntry>("""{"title":"A","androidNotesEditedAt":600}""")
+        val empty = Json.decodeFromString<ExportEntry>("""{"title":"A","notes":""}""")
+        val other = empty.copy(notes = "备份总评")
+        assertEquals(MergedReview("本地总评", null), missing.mergeReview(local))
+        assertEquals(MergedReview("本地总评", null, conflict = true), empty.mergeReview(local))
+        assertEquals(MergedReview("本地总评", null, conflict = true), other.mergeReview(local))
+        assertEquals(MergedReview("本地总评", null, conflict = true),
+            empty.copy(androidNotesEditedAt = 600).mergeReview(local))
+        assertEquals(MergedReview("备份总评", null), other.mergeReview(local.copy(notes = "")))
+        assertEquals(MergedReview("备份总评", null), other.mergeReview(null))
+    }
+
+    @Test
+    fun onlyANewerDatedReviewCanReplaceOrClearAnExistingReview() {
+        val local = EntryEntity(dedupeKey = "A", title = "A", notes = "local", notesEditedAt = 100)
+        val incoming = ExportEntry("A", notes = "new", androidNotesEditedAt = 200)
+        assertEquals(MergedReview("new", 200), incoming.mergeReview(local))
+        assertEquals(MergedReview("", 200), incoming.copy(notes = "").mergeReview(local))
+        assertEquals(MergedReview("local", 100), incoming.copy(androidNotesEditedAt = 50).mergeReview(local))
+        assertEquals(MergedReview("local", 100, conflict = true),
+            incoming.copy(androidNotesEditedAt = 100).mergeReview(local))
+        assertEquals(MergedReview("", 100, conflict = true),
+            incoming.copy(androidNotesEditedAt = null).mergeReview(local.copy(notes = "")))
+        assertEquals(MergedReview("new", 200), incoming.mergeReview(local.copy(notes = "new")))
+    }
+
+    @Test
+    fun matchingBackupCannotDateAnUndatedReviewAndEnableALaterDeletion() {
+        val local = EntryEntity(dedupeKey = "A", title = "A", notes = "本地总评")
+        val first = ExportEntry("A", notes = local.notes, androidNotesEditedAt = 100).mergeReview(local)
+        val afterFirst = local.copy(notes = first.text, notesEditedAt = first.editedAt)
+        val second = ExportEntry("A", notes = "", androidNotesEditedAt = 200).mergeReview(afterFirst)
+        assertEquals(MergedReview("本地总评", null, conflict = true), second)
+        assertEquals(MergedReview("本地总评", null), first)
+    }
+
+    @Test
+    fun mixedBackupSkipsBadAttachmentsOnceAndRestoresBothSidesOfTheFailure() {
+        val first = "1".repeat(32)
+        val corrupt = "2".repeat(32)
+        val invalid = "3".repeat(32)
+        val last = "4".repeat(32)
+        val existing = "5".repeat(32)
+        val malformed = "6".repeat(32)
+        val missing = "7".repeat(32)
+        // A 1 × 1 grayscale JPEG.
+        val jpeg = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0a" +
+            "HBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAA" +
+            "AAAAAAAAAAAAAP/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AP//Z"
+        val review = "总评 ![a](anishelf-image:$first) ![b](anishelf-image:$corrupt)"
+        val episode = "笔记 ![b](anishelf-image:$corrupt) ![c](anishelf-image:$invalid) " +
+            "![f](anishelf-image:$malformed) ![g](anishelf-image:$missing) " +
+            "![d](anishelf-image:$last) ![e](anishelf-image:$existing)"
+        val backup = Json.decodeFromString<AniShelfExport>(
+            """{
+                "entries":[{"title":"A","notes":"$review","androidCurrentEpisode":3,
+                    "episodeNotes":[{"anchor":{"seasonNumber":1,"episodeNumber":2},"text":"$episode"}]}],
+                "androidNotebookImages":{"$first":"$jpeg","$corrupt":"/9j/2Q==","$invalid":"***",
+                    "$malformed":null,"$last":"$jpeg","$existing":"***","unreferenced":"***"}
+            }""",
+        )
+        val restored = mutableListOf<String>()
+        val skipped = backup.restoreNotebookImages(hasLocal = { it == existing }) { id, bytes ->
+            // Model the Android decoder rejecting the header-only JPEG.
+            require(bytes.size > 4)
+            assertEquals(jpeg, java.util.Base64.getEncoder().encodeToString(bytes))
+            restored.add(id)
+        }
+        assertEquals(4, skipped)
+        assertEquals(listOf(first, last), restored)
+        val entry = backup.entries.single()
+        assertEquals(review, entry.mergeReview(null).text)
+        assertEquals(episode, entry.episodeNotes.single().text)
+        assertEquals(3, entry.seasonWatches().getValue(1).continuous())
     }
 
     @Test

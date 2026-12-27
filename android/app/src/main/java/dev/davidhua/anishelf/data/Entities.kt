@@ -42,6 +42,7 @@ data class EntryEntity(
     val score: Double? = null,
     val favorite: Boolean = false,
     val notes: String = "",
+    val notesEditedAt: Long? = null,
     val dateSaved: String? = null,
     val dateStarted: String? = null,
     val dateFinished: String? = null,
@@ -158,7 +159,11 @@ data class LibraryNote(
     val episodeNumber: Int,
     val text: String,
     val posterPath: String? = null,
+    val editedAt: Long? = null,
+    val backdropPath: String? = null,
 )
+
+data class NotebookMetadata(val id: Long, val episodesJson: String?)
 
 @Entity(tableName = "categories", indices = [Index(value = ["name"], unique = true)])
 data class CategoryEntity(
