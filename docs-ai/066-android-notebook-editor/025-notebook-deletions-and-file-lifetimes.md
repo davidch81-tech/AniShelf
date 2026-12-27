@@ -8,4 +8,8 @@ Only explicitly shared copies enter the FileProvider directory. Each preview bel
 
 ## Evidence
 
+Follow-up review found that stale whole-entry writes could erase the saved reference just before cleanup. Standalone score, date, favorite, TMDb match and reminder updates now write only their own columns. The remaining whole-entry writes read the row inside their Room transaction.
+
+Deletion advances past the previous timestamp even if the device clock is behind. At an equal timestamp the deletion wins, so backups already made with the previous rule can still apply it. The SQLite tests exercise the DAO statements, and the merge test checks both import orders for an equal timestamp.
+
 `NotebookDataTest` covers shared references, draft release, deletion round trips and newer edits. `NotebookToolsTest` covers the initial loading gate, coroutine cancellation and the different lifetimes of previews and shared files.

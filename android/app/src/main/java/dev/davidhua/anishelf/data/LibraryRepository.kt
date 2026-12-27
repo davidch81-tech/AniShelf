@@ -241,17 +241,7 @@ class LibraryRepository(
         if (trimmed.isEmpty()) {
             notes.markDeleted(entryId, season, episode, System.currentTimeMillis())
         } else {
-            notes.upsertAll(
-                listOf(
-                    EpisodeNoteEntity(
-                        entryId = entryId,
-                        seasonNumber = season,
-                        episodeNumber = episode,
-                        text = trimmed,
-                        updatedAt = System.currentTimeMillis(),
-                    ),
-                ),
-            )
+            notes.writeNote(entryId, season, episode, trimmed, System.currentTimeMillis())
         }
         scheduleImageCleanup()
     }
@@ -352,15 +342,7 @@ class LibraryRepository(
     /** 确保拿到完整季列表（老条目可能只存了一季）。 */
     /** 清掉 TMDb 匹配结果，重新搜一次（用于匹配错的作品）。 */
     suspend fun clearTmdbMatch(entryId: Long) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(entryId) ?: return@withContext
-        entries.update(
-            entry.copy(
-                tmdbId = null,
-                matchConfidence = null,
-                metadataFetchedAt = null,
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        entries.clearTmdbMatch(entryId, System.currentTimeMillis())
     }
 
     suspend fun ensureSeasons(entryId: Long, force: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
@@ -495,19 +477,11 @@ class LibraryRepository(
     }
 
     suspend fun markAiringNotified(entryId: Long, at: Long) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(entryId) ?: return@withContext
-        entries.update(
-            entry.copy(
-                // 已提醒过这一集：清掉时间，避免同一条目重复响
-                nextAirAtMillis = if (entry.nextAirAtMillis != null && entry.nextAirAtMillis!! <= at + 1) null else entry.nextAirAtMillis,
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        entries.markAiringNotified(entryId, at + 1, System.currentTimeMillis())
     }
 
     suspend fun markAirNotified(entryId: Long, airDate: String) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(entryId) ?: return@withContext
-        entries.update(entry.copy(notifiedAirDate = airDate, updatedAt = System.currentTimeMillis()))
+        entries.markAirNotified(entryId, airDate, System.currentTimeMillis())
     }
 
     suspend fun count(): Int = withContext(Dispatchers.IO) { entries.count() }
@@ -673,15 +647,8 @@ class LibraryRepository(
                         if (current.tmdbId == null) {
                             val hit = runCatching { matchEntry(current) }.getOrNull()
                             if (hit != null) {
-                                current = current.copy(
-                                    tmdbId = hit.tmdbId,
-                                    mediaType = hit.mediaType,
-                                    posterPath = current.posterPath ?: hit.posterPath,
-                                    matchConfidence = confidence(current, hit),
-                                    updatedAt = System.currentTimeMillis(),
-                                )
-                                entries.update(current)
-                                matched.incrementAndGet()
+                                if (applyTmdbMatch(current, hit)) matched.incrementAndGet()
+                                current = entries.getById(entry.id) ?: current
                             }
                         }
                         if (current.tmdbId != null) {
@@ -712,14 +679,8 @@ class LibraryRepository(
 
         if (current.tmdbId == null) {
             val hit = runCatching { matchEntry(current) }.getOrNull() ?: return@withContext
-            current = current.copy(
-                tmdbId = hit.tmdbId,
-                mediaType = hit.mediaType,
-                posterPath = current.posterPath ?: hit.posterPath,
-                matchConfidence = confidence(current, hit),
-                updatedAt = System.currentTimeMillis(),
-            )
-            entries.update(current)
+            applyTmdbMatch(current, hit)
+            current = entries.getById(id) ?: return@withContext
         }
 
         val tmdbId = current.tmdbId ?: return@withContext
@@ -941,24 +902,15 @@ class LibraryRepository(
     }
 
     suspend fun setScore(id: Long, score: Double?) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(id) ?: return@withContext
-        entries.update(entry.copy(score = score, updatedAt = System.currentTimeMillis()))
+        entries.updateScore(id, score, System.currentTimeMillis())
     }
 
     suspend fun setDates(id: Long, started: String?, finished: String?) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(id) ?: return@withContext
-        entries.update(
-            entry.copy(
-                dateStarted = started,
-                dateFinished = finished,
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+        entries.updateDates(id, started, finished, System.currentTimeMillis())
     }
 
     suspend fun toggleFavorite(id: Long) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(id) ?: return@withContext
-        entries.update(entry.copy(favorite = !entry.favorite, updatedAt = System.currentTimeMillis()))
+        entries.toggleFavorite(id, System.currentTimeMillis())
     }
 
     suspend fun saveNotes(id: Long, text: String) = withNotebookLock {
@@ -1016,6 +968,11 @@ class LibraryRepository(
 
     private fun confidence(entry: EntryEntity, hit: SearchHit): Float =
         (scoreOf(entry, hit) / 135f).coerceIn(0f, 1f)
+
+    private suspend fun applyTmdbMatch(entry: EntryEntity, hit: SearchHit): Boolean =
+        entries.applyTmdbMatch(
+            entry.id, hit.tmdbId, hit.mediaType, hit.posterPath, confidence(entry, hit), System.currentTimeMillis(),
+        ) > 0
 
     private suspend fun matchEntry(entry: EntryEntity): SearchHit? {
         bestHit(entry, runCatching { tmdb.searchMulti(searchQuery(entry)) }.getOrDefault(emptyList()))?.let {
@@ -1112,7 +1069,9 @@ internal fun ExportEntry.episodeNoteChanges(
         if (anchor.seasonNumber < 0 || anchor.episodeNumber <= 0) return
         val current = changes[anchor] ?: saved[anchor]
         if (current != null) {
-            if (time <= current.updatedAt) return
+            if (time < current.updatedAt) return
+            // A deletion wins a tie, including records exported before deletions advanced the clock.
+            if (time == current.updatedAt && (text.isNotEmpty() || current.text.isEmpty())) return
             // An identical backup cannot date an undated note for a later deletion.
             if (current.updatedAt <= 0 && (text.isEmpty() || text == current.text)) return
         }

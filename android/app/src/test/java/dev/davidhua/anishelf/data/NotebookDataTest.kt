@@ -27,6 +27,16 @@ class NotebookDataTest {
     }
 
     @Test
+    fun olderAndroidBackupDeletionWinsATieAgainstTheOriginalNote() {
+        val original = EpisodeNoteEntity(1, 0, 2, "note", 1_700_000_000_100L)
+        val deleted = original.copy(text = "")
+        val backup = ExportEntry("A").withEpisodeNotes(listOf(deleted))
+        assertEquals(listOf(deleted), backup.episodeNoteChanges(1, listOf(original)))
+        val staleBackup = ExportEntry("A").withEpisodeNotes(listOf(original))
+        assertEquals(emptyList<EpisodeNoteEntity>(), staleBackup.episodeNoteChanges(1, listOf(deleted)))
+    }
+
+    @Test
     fun episodeDeletionSurvivesBackupMergeUntilANewerEdit() {
         val deleted = EpisodeNoteEntity(1, 0, 2, "", 1_700_000_000_100L)
         val old = deleted.copy(text = "旧记录", updatedAt = deleted.updatedAt - 1)
