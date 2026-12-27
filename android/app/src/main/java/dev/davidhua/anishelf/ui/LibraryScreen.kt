@@ -324,7 +324,7 @@ private fun GlassHeader(
                 )
             }
             IconButton(onClick = onOpenNotebook) {
-                Icon(Icons.Outlined.AutoStories, contentDescription = "总笔记本", tint = colors.onSurfaceVariant)
+                Icon(Icons.Outlined.AutoStories, contentDescription = "笔记本", tint = colors.onSurfaceVariant)
             }
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Outlined.Settings, contentDescription = "设置", tint = colors.onSurfaceVariant)

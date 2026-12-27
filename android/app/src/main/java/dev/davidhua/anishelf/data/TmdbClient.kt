@@ -73,6 +73,42 @@ data class MovieDetails(
     val productionCompanies: List<String> = emptyList(),
 )
 
+internal data class TmdbLogo(val path: String, val language: String?, val region: String? = null)
+
+internal data class NotebookLogo(val path: String?, val matchesUserLanguage: Boolean, val translatedTitle: String?)
+
+private fun logoLanguage(tag: String?): String? =
+    tag?.substringBefore('-')?.substringBefore('_')?.lowercase()?.let {
+        if (it in setOf("cn", "yue")) "zh" else it
+    }
+
+internal fun chineseLogoScript(tag: String?, region: String? = null): String? {
+    val locale = java.util.Locale.forLanguageTag(tag.orEmpty().replace('_', '-'))
+    return locale.script.takeIf { it == "Hans" || it == "Hant" } ?: when (
+        region?.uppercase() ?: locale.country
+    ) {
+        "CN", "SG", "MY" -> "Hans"
+        "TW", "HK", "MO" -> "Hant"
+        else -> null
+    }
+}
+
+internal fun selectNotebookLogo(logos: List<TmdbLogo>, wanted: String, original: String?): TmdbLogo? {
+    val language = logoLanguage(wanted)
+    val matching = logos.filter { logoLanguage(it.language) == language && language != null }
+    if (language == "zh") {
+        val script = chineseLogoScript(wanted) ?: "Hans"
+        return matching.firstOrNull { chineseLogoScript(it.language, it.region) == script }
+            ?: matching.firstOrNull { chineseLogoScript(it.language, it.region) == null }
+            ?: matching.firstOrNull()
+            ?: logos.firstOrNull { logoLanguage(it.language) == logoLanguage(original) && original != null }
+            ?: logos.firstOrNull { it.language.isNullOrBlank() }
+    }
+    return matching.firstOrNull()
+        ?: logos.firstOrNull { logoLanguage(it.language) == logoLanguage(original) && original != null }
+        ?: logos.firstOrNull { it.language.isNullOrBlank() }
+}
+
 /**
  * 一个很薄的 TMDb v3 客户端：搜索、剧集/电影详情（带演职员）、分集列表。
  *
@@ -234,6 +270,30 @@ class TmdbClient(
                 popularity = o.dbl("popularity") ?: 0.0,
             )
         }
+    }
+
+    private val notebookLogos = android.util.LruCache<Triple<String, Int, String>, NotebookLogo>(64)
+
+    internal suspend fun notebookLogo(mediaType: String, id: Int, userLanguage: String): NotebookLogo {
+        val type = if (mediaType == "movie") "movie" else "tv"
+        val cacheKey = Triple(type, id, userLanguage)
+        notebookLogos.get(cacheKey)?.let { return it }
+        val chinese = if (chineseLogoScript(userLanguage) == "Hant") "zh-TW" else "zh-CN"
+        val details = get("$type/$id", mapOf("language" to chinese))
+        // The images endpoint is deliberately unfiltered so original-language logos can also be found.
+        val logos = get("$type/$id/images").arr("logos").orEmpty().mapNotNull { element ->
+            val logo = element as? JsonObject ?: return@mapNotNull null
+            val path = logo.str("file_path")?.takeIf(String::isNotBlank) ?: return@mapNotNull null
+            TmdbLogo(path, logo.str("iso_639_1"), logo.str("iso_3166_1"))
+        }
+        val selected = selectNotebookLogo(logos, userLanguage, details.str("original_language"))
+        val translated = details.str(if (type == "movie") "title" else "name")
+        val originalTitle = details.str(if (type == "movie") "original_title" else "original_name")
+        return NotebookLogo(
+            selected?.path,
+            selected != null && logoLanguage(selected.language) == logoLanguage(userLanguage),
+            translated?.takeIf { it.isNotBlank() && it != originalTitle },
+        ).also { notebookLogos.put(cacheKey, it) }
     }
 
     suspend fun tvDetails(id: Int): TvDetails {

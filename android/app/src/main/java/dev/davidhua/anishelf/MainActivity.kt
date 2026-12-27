@@ -71,6 +71,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidhua.anishelf.ui.installVariantDestinations
 import dev.davidhua.anishelf.ui.VariantAboutTools
+import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -180,6 +182,32 @@ private val tabs = listOf(
 
 private val topLevelRoutes = tabs.map { it.route }.toSet()
 
+private fun NavBackStackEntry.artworkEntryId(): Long? = when (destination.route) {
+    "library-notebook/{entryId}" -> arguments?.getLong("entryId")
+    "entry/{id}", "episodes/{id}?season={season}", "episode/{id}/{season}/{number}",
+    "notebook/{id}/{season}/{number}?write={write}" -> arguments?.getLong("id")
+    else -> null
+}
+
+private fun sharesArtwork(first: NavBackStackEntry, second: NavBackStackEntry): Boolean =
+    first.artworkEntryId()?.let { it == second.artworkEntryId() } == true
+
+private const val NotebookCrossfadeMillis = 240
+
+private fun isDetailNotebookPair(first: NavBackStackEntry, second: NavBackStackEntry): Boolean =
+    sharesArtwork(first, second) && setOf(first.destination.route, second.destination.route) ==
+        setOf("entry/{id}", "library-notebook/{entryId}")
+
+@Composable
+private fun detailArtworkViewModel(nav: NavHostController, destination: NavBackStackEntry): DetailViewModel? {
+    val detail = remember(destination) {
+        destination.artworkEntryId()?.let { id ->
+            runCatching { nav.getBackStackEntry("entry/$id") }.getOrNull()
+        }
+    } ?: return null
+    return viewModel(viewModelStoreOwner = detail)
+}
+
 @Composable
 private fun AppRoot(reduceAnimations: Boolean) {
     val nav = rememberNavController()
@@ -226,44 +254,47 @@ private fun AppRoot(reduceAnimations: Boolean) {
             enterTransition = {
                 when {
                     reduceAnimations -> EnterTransition.None
+                    isDetailNotebookPair(initialState, targetState) -> fadeIn(tween(NotebookCrossfadeMillis))
                     initialState.destination.route == "library" && targetState.destination.route == "entry/{id}" &&
                         dev.davidhua.anishelf.ui.theme.OrientationPolicy.coverFlowActive -> fadeIn(tween(320))
                     else -> slideIntoContainer(
                         AnimatedContentTransitionScope.SlideDirection.Left,
                         tween(300),
-                    ) + fadeIn(tween(200))
+                    ) + if (sharesArtwork(initialState, targetState)) EnterTransition.None else fadeIn(tween(200))
                 }
             },
             exitTransition = {
                 when {
                     reduceAnimations -> ExitTransition.None
+                    isDetailNotebookPair(initialState, targetState) -> ExitTransition.KeepUntilTransitionsFinished
                     initialState.destination.route == "library" && targetState.destination.route == "entry/{id}" &&
                         dev.davidhua.anishelf.ui.theme.OrientationPolicy.coverFlowActive -> fadeOut(tween(320))
                     else -> slideOutOfContainer(
                         AnimatedContentTransitionScope.SlideDirection.Left,
                         tween(300),
-                    ) + fadeOut(tween(200))
+                    ) + if (sharesArtwork(initialState, targetState)) ExitTransition.None else fadeOut(tween(200))
                 }
             },
             popEnterTransition = {
-                if (reduceAnimations) EnterTransition.None
+                if (reduceAnimations || isDetailNotebookPair(initialState, targetState)) EnterTransition.None
                 else if (targetState.destination.route == "library" &&
                     initialState.savedStateHandle.get<Boolean>("fromCoverFlow") == true
                 ) fadeIn(tween(260))
                 else slideIntoContainer(
                     AnimatedContentTransitionScope.SlideDirection.Right,
                     tween(300),
-                ) + fadeIn(tween(200))
+                ) + if (sharesArtwork(initialState, targetState)) EnterTransition.None else fadeIn(tween(200))
             },
             popExitTransition = {
                 if (reduceAnimations) ExitTransition.None
+                else if (isDetailNotebookPair(initialState, targetState)) fadeOut(tween(NotebookCrossfadeMillis))
                 else if (targetState.destination.route == "library" &&
                     initialState.savedStateHandle.get<Boolean>("fromCoverFlow") == true
                 ) fadeOut(tween(260))
                 else slideOutOfContainer(
                     AnimatedContentTransitionScope.SlideDirection.Right,
                     tween(300),
-                ) + fadeOut(tween(200))
+                ) + if (sharesArtwork(initialState, targetState)) ExitTransition.None else fadeOut(tween(200))
             },
         ) {
             composable("library") {
@@ -348,11 +379,21 @@ private fun AppRoot(reduceAnimations: Boolean) {
                 arguments = listOf(navArgument("entryId") { type = NavType.LongType }),
             ) { entry ->
                 val entryId = entry.arguments?.getLong("entryId") ?: 0L
+                val detail = detailArtworkViewModel(nav, entry)
+                val initialEntry = if (detail != null) {
+                    val record by detail.entryRecord.collectAsStateWithLifecycle()
+                    record?.value
+                } else null
                 LibraryNotebookEntryScreen(
                     vm = viewModel(),
                     onBack = { nav.popBackStack() },
                     onOpenNote = { season, number -> nav.navigate("notebook/$entryId/$season/$number") },
-                    onWriteNote = { nav.navigate("notebook/$entryId/1/0") },
+                    onOpenEpisode = { season, number -> nav.navigate("episode/$entryId/$season/$number") },
+                    onWriteNote = { season, number ->
+                        nav.navigate("notebook/$entryId/$season/$number?write=true") { launchSingleTop = true }
+                    },
+                    posterAccent = detail?.posterAccent,
+                    initialEntry = initialEntry,
                 )
             }
 
@@ -388,10 +429,12 @@ private fun AppRoot(reduceAnimations: Boolean) {
                     vm = vm,
                     onBack = { nav.popBackStack() },
                     onOpenEntry = { id -> nav.navigate("entry/$id") },
+                    onOpenEpisode = { season, number -> nav.navigate("episode/$entryId/$season/$number") },
                     onOpenEpisodes = { season ->
                         nav.navigate("episodes/$entryId?season=${season ?: -1}") { launchSingleTop = true }
                     },
-                    onOpenNotebook = { season, number -> nav.navigate("notebook/$entryId/$season/$number") },
+                    onOpenNotebook = { nav.navigate("library-notebook/$entryId") },
+                    onOpenNote = { season, number -> nav.navigate("notebook/$entryId/$season/$number") },
                     onOpenUrl = { url -> openExternal(context, url) },
                     onOpenCategory = { id -> nav.navigate("category/$id") },
                 )
@@ -421,29 +464,23 @@ private fun AppRoot(reduceAnimations: Boolean) {
             }
 
             composable(
-                route = "notebook/{id}/{season}/{number}",
+                route = "notebook/{id}/{season}/{number}?write={write}",
                 arguments = listOf(
                     navArgument("id") { type = NavType.LongType },
                     navArgument("season") { type = NavType.IntType },
                     navArgument("number") { type = NavType.IntType },
+                    navArgument("write") { type = NavType.BoolType; defaultValue = false },
                 ),
             ) { notebook ->
                 val vm: dev.davidhua.anishelf.ui.NotebookViewModel = viewModel()
-                val detailEntry = remember(notebook) {
-                    nav.previousBackStackEntry?.takeIf {
-                        it.destination.route == "entry/{id}" &&
-                            it.arguments?.getLong("id") == notebook.arguments?.getLong("id")
-                    }
-                }
-                val posterAccent = if (detailEntry != null) {
-                    val detailVm: DetailViewModel = viewModel(viewModelStoreOwner = detailEntry)
-                    val accent by detailVm.posterAccent.collectAsStateWithLifecycle()
-                    accent
-                } else null
                 dev.davidhua.anishelf.ui.NotebookScreen(
                     vm,
                     onBack = { nav.popBackStack() },
-                    posterAccent = posterAccent,
+                    onOpenEpisode = { season, number ->
+                        val id = requireNotNull(notebook.arguments).getLong("id")
+                        nav.navigate("episode/$id/$season/$number") { launchSingleTop = true }
+                    },
+                    posterAccent = detailArtworkViewModel(nav, notebook)?.posterAccent,
                 )
             }
 
@@ -456,17 +493,8 @@ private fun AppRoot(reduceAnimations: Boolean) {
                 ),
             ) { episode ->
                 val vm: EpisodeDetailViewModel = viewModel()
-                val detailEntry = remember(episode) {
-                    val id = episode.arguments?.getLong("id")
-                    id?.let { runCatching { nav.getBackStackEntry("entry/$it") }.getOrNull() }
-                }
-                val posterAccent = if (detailEntry != null) {
-                    val detailVm: DetailViewModel = viewModel(viewModelStoreOwner = detailEntry)
-                    val accent by detailVm.posterAccent.collectAsStateWithLifecycle()
-                    accent
-                } else null
                 EpisodeDetailScreen(
-                    posterAccent = posterAccent,
+                    posterAccent = detailArtworkViewModel(nav, episode)?.posterAccent,
                     vm = vm,
                     onBack = { nav.popBackStack() },
                     onOpenNotebook = { number ->

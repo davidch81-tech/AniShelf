@@ -40,7 +40,7 @@ interface EntryDao {
     @Insert
     suspend fun insert(entry: EntryEntity): Long
 
-    @Query("UPDATE entries SET notes = :text, updatedAt = :time WHERE id = :id")
+    @Query("UPDATE entries SET notes = :text, notesEditedAt = :time, updatedAt = :time WHERE id = :id AND notes != :text")
     suspend fun updateNotes(id: Long, text: String, time: Long)
 
     @Update
@@ -52,11 +52,16 @@ interface EntryDao {
 
 @Dao
 interface EpisodeNoteDao {
+    // Read each season cache only once, even if the work has hundreds of notes.
+    @Query("SELECT id, episodesJson FROM entries WHERE id IN (SELECT entryId FROM episode_notes)")
+    fun observeNotebookMetadata(): Flow<List<NotebookMetadata>>
+
+
     @Query("""
-        SELECT id AS entryId, title AS entryTitle, 0 AS seasonNumber, 0 AS episodeNumber, notes AS text, posterPath AS posterPath
+        SELECT id AS entryId, title AS entryTitle, 0 AS seasonNumber, 0 AS episodeNumber, notes AS text, posterPath, notesEditedAt AS editedAt, backdropPath
         FROM entries WHERE notes != ''
         UNION ALL
-        SELECT entries.id, entries.title, episode_notes.seasonNumber, episode_notes.episodeNumber, episode_notes.text, entries.posterPath
+        SELECT entries.id, entries.title, episode_notes.seasonNumber, episode_notes.episodeNumber, episode_notes.text, entries.posterPath, episode_notes.updatedAt, entries.backdropPath
         FROM episode_notes JOIN entries ON entries.id = episode_notes.entryId
         WHERE episode_notes.text != '' AND episode_notes.episodeNumber > 0
         ORDER BY entryTitle COLLATE NOCASE, entryId, seasonNumber, episodeNumber

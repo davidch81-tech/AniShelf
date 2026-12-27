@@ -28,6 +28,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.davidhua.anishelf.data.Credits
 import dev.davidhua.anishelf.data.EntryEntity
+import dev.davidhua.anishelf.data.EpisodeNoteEntity
 import dev.davidhua.anishelf.data.wantsAiringReminder
 import dev.davidhua.anishelf.data.MetadataCodec
 import dev.davidhua.anishelf.data.SeasonSummary
@@ -43,10 +44,12 @@ private enum class RecordPanel { Score, Progress, Credits }
 internal fun DetailRecordMosaic(
     item: EntryEntity,
     vm: DetailViewModel,
-    episodeNoteCount: Int,
+    notes: List<EpisodeNoteEntity>,
     credits: Credits,
     reducedMotion: Boolean,
     onNotebook: () -> Unit,
+    onOpenEpisode: (Int, Int) -> Unit,
+    onOpenNote: (Int, Int) -> Unit,
     onEpisodes: (Int) -> Unit,
     onPerson: (String) -> Unit,
 ) {
@@ -60,16 +63,21 @@ internal fun DetailRecordMosaic(
     val baseSeason = item.seasonNumber ?: 1
     val records by vm.watchRows.collectAsStateWithLifecycle()
     val seasons = remember(item, records) {
-        val cached = MetadataCodec.seasons(item).filter { it.seasonNumber > 0 }
+        val cached = MetadataCodec.seasons(item).filter { it.seasonNumber >= 0 }.map {
+            if (it.seasonNumber == 0) it.copy(name = "特别篇") else it
+        }
         if (item.animeType == "series") {
             val known = (cached.map { it.seasonNumber } + MetadataCodec.seasonProgress(item).keys +
-                records.orEmpty().map { it.season }).filter { it > 0 }.distinct().sorted()
-            known.map { number ->
+                records.orEmpty().map { it.season }).filter { it >= 0 }.distinct()
+            (if (known.none { it > 0 } && baseSeason > 0) known + baseSeason else known).sorted().map { number ->
                 cached.firstOrNull { it.seasonNumber == number }
-                    ?: SeasonSummary(number, "第 $number 季", 0)
+                    ?: SeasonSummary(
+                        number, if (number == 0) "特别篇" else "第 $number 季",
+                        if (number == baseSeason) item.totalEpisodes ?: 0 else 0,
+                    )
             }
         } else cached.filter { it.seasonNumber == baseSeason }
-    }.ifEmpty { listOf(SeasonSummary(baseSeason, "第 $baseSeason 季", item.totalEpisodes ?: 0)) }
+    }.ifEmpty { listOf(SeasonSummary(baseSeason, if (baseSeason == 0) "特别篇" else "第 $baseSeason 季", item.totalEpisodes ?: 0)) }
     val active = remember(item, seasons, records) {
         item.activeWatchSeason(seasons.map { it.seasonNumber }, records.orEmpty())
     }
@@ -145,7 +153,7 @@ internal fun DetailRecordMosaic(
         MosaicTile(modifier, shape, colors.tertiaryContainer, colors.onTertiaryContainer, onClick = onNotebook) {
             Icon(Icons.Outlined.EditNote, null, Modifier.size(26.dp))
             Text("笔记本", style = MaterialTheme.typography.titleMedium)
-            val count = episodeNoteCount + if (item.notes.isNotBlank()) 1 else 0
+            val count = notes.size + if (item.notes.isNotBlank()) 1 else 0
             Text(if (count > 0) "$count 篇" else "写笔记", style = MaterialTheme.typography.labelSmall)
         }
     }
@@ -229,6 +237,11 @@ internal fun DetailRecordMosaic(
                                 progress = { fraction },
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            if (current > 0 && records != null) {
+                                LaunchedEffect(item.id, season.seasonNumber) { vm.loadSeason(season.seasonNumber) }
+                                ResumeSection(item, season.seasonNumber, total, records.orEmpty(), notes,
+                                    onOpenEpisode, onOpenNote)
+                            }
                             item.nextAirDate?.let { Text("下集 $it", style = MaterialTheme.typography.bodySmall) }
                         }
                         DateRow("开始观看", item.dateStarted, { pickStart = true }, { vm.setStartedDate(null) })

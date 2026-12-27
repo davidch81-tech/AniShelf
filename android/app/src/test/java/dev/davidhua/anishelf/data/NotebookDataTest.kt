@@ -24,6 +24,15 @@ class NotebookDataTest {
     }
 
     @Test
+    fun overallNoteTimeIsOptionalAndRoundTripsWithoutAnEntryTimestamp() {
+        val legacy = Json.decodeFromString<ExportEntry>("""{"title":"A","notes":"old"}""")
+        assertEquals(null, legacy.androidNotesEditedAt)
+        val edited = legacy.copy(notes = "new", androidNotesEditedAt = 1234567890123L)
+        val encoded = Json.encodeToString(ExportEntry.serializer(), edited)
+        assertEquals(edited, Json.decodeFromString<ExportEntry>(encoded))
+    }
+
+    @Test
     fun androidProgressSurvivesBackupRoundTrip() {
         val original = AniShelfExport(entries = listOf(ExportEntry("Series", androidCurrentEpisode = 3,
             androidSeasonProgress = mapOf(1 to 3, 2 to 7))))

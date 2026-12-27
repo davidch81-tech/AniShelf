@@ -76,6 +76,10 @@ historical runtime scenario was rerun. Entry 010 remains an unimplemented propos
 | 061 | 2026-12-26 | [Android Expressive theme](061-android-expressive-theme/000-plan.md) | Implemented | [Action](061-android-expressive-theme/001-action.md) |
 | 062 | 2026-12-27 | [Android backup picker](062-android-backup-picker/000-plan.md) | Implemented, system picker limitation remains | [Action](062-android-backup-picker/001-action.md), [Direct sharing](062-android-backup-picker/002-direct-share.md) |
 | 063 | 2026-12-27 | [Android episode list and independent tracking](063-android-episode-list/000-plan.md) | Implemented | [Action](063-android-episode-list/001-action.md) |
+| 064 | 2026-12-27 | [Android notebook](064-android-notebook/000-plan.md) | Implemented in 0.2.0 development | [Action](064-android-notebook/001-action.md) |
+| 065 | 2026-12-27 | [Android recap](065-android-recap/000-plan.md) | Implemented in 0.2.0 development | [Action](065-android-recap/001-action.md) |
+| 066 | 2026-12-27 | [Android notebook editor](066-android-notebook-editor/000-plan.md) | Implemented in 0.2.1 | [Action](066-android-notebook-editor/001-action.md) |
+
 
 ## Find a contract or source
 

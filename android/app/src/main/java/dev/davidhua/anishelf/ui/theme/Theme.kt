@@ -215,6 +215,8 @@ internal fun ArtworkColorTheme(colors: ColorScheme?, content: @Composable () -> 
 
 internal val LocalThemeDarkFraction = staticCompositionLocalOf { 0f }
 internal val LocalThemeReducedMotion = staticCompositionLocalOf { false }
+internal val LocalAppLightColors = staticCompositionLocalOf { lightColorScheme() }
+internal val LocalAppDarkColors = staticCompositionLocalOf { darkColorScheme() }
 
 @Composable
 fun AniShelfTheme(
@@ -255,6 +257,8 @@ fun AniShelfTheme(
     CompositionLocalProvider(
         LocalThemeDarkFraction provides progress,
         LocalThemeReducedMotion provides reducedMotion,
+        LocalAppLightColors provides light,
+        LocalAppDarkColors provides dark,
     ) {
         MaterialExpressiveTheme(colorScheme = colors, motionScheme = motion, content = content)
     }

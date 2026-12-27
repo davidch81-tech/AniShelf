@@ -41,6 +41,7 @@ data class ExportEntry(
     val score: Double? = null,
     val favorite: Boolean = false,
     val notes: String = "",
+    val androidNotesEditedAt: Long? = null,
     val episodeNotes: List<ExportEpisodeNote> = emptyList(),
     val androidCurrentEpisode: Int? = null,
     val androidSeasonProgress: Map<Int, Int>? = null,

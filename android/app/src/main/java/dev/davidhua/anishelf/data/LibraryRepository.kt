@@ -65,6 +65,8 @@ class LibraryRepository(
 
     fun observeEntry(id: Long): Flow<EntryEntity?> = entries.observeById(id)
 
+    internal fun observeNotebookMetadata() = notes.observeNotebookMetadata()
+
     internal fun observeLibraryNotes() = notes.observeLibraryNotes()
 
     fun observeNotes(id: Long): Flow<List<EpisodeNoteEntity>> = notes.observeFor(id)
@@ -500,6 +502,8 @@ class LibraryRepository(
                 val localWatch = if (existing != null && item.androidEpisodeWatch.isNotEmpty()) {
                     watch.records(existing.id)
                 } else emptyList()
+                val noteTime = item.androidNotesEditedAt?.takeIf { it > 0 }
+                val newerNote = existing?.takeIf { (it.notesEditedAt ?: 0L) > (noteTime ?: 0L) }
                 val entity = (existing ?: EntryEntity(dedupeKey = key, title = item.title)).copy(
                     title = item.title,
                     parentTitle = item.parentSeriesTitle ?: existing?.parentTitle,
@@ -512,7 +516,8 @@ class LibraryRepository(
                         (it * if (payload.scoreScale == 10) 1.0 else 2.0).coerceIn(0.0, 10.0)
                     },
                     favorite = item.favorite,
-                    notes = item.notes,
+                    notes = newerNote?.notes ?: item.notes,
+                    notesEditedAt = newerNote?.notesEditedAt ?: noteTime,
                     dateSaved = item.dateSaved ?: existing?.dateSaved,
                     tmdbId = tmdbId ?: existing?.tmdbId,
                     tmdbSeasonId = item.tmdbSeasonId ?: existing?.tmdbSeasonId,
@@ -782,6 +787,7 @@ class LibraryRepository(
                     score = entry.score?.div(2.0),
                     favorite = entry.favorite,
                     notes = entry.notes,
+                    androidNotesEditedAt = entry.notesEditedAt,
                     tmdbId = entry.tmdbId,
                     tmdbSeasonId = entry.tmdbSeasonId ?: MetadataCodec.seasons(entry)
                         .firstOrNull { it.seasonNumber == entry.seasonNumber }?.tmdbSeasonId,
@@ -1015,7 +1021,7 @@ class LibraryRepository(
 
     /** Swift 默认把 Date 写成“2001-01-01 起的秒数”；也兼容 ISO8601 字符串。 */
     private fun epochMillis(element: JsonElement?): Long {
-        if (element == null) return System.currentTimeMillis()
+        if (element == null) return 0L
         if (element is JsonPrimitive) {
             val seconds = element.doubleOrNull
             if (seconds != null && seconds.isFinite()) {
@@ -1025,7 +1031,7 @@ class LibraryRepository(
             val parsed = runCatching { Instant.parse(element.content).toEpochMilli() }.getOrNull()
             if (parsed != null) return parsed
         }
-        return System.currentTimeMillis()
+        return 0L
     }
 
     private companion object {

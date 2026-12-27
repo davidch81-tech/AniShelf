@@ -78,7 +78,9 @@ fun EntryDetailScreen(
     onBack: () -> Unit,
     onOpenEntry: (Long) -> Unit,
     onOpenEpisodes: (Int?) -> Unit,
-    onOpenNotebook: (Int, Int) -> Unit,
+    onOpenNotebook: () -> Unit,
+    onOpenEpisode: (Int, Int) -> Unit,
+    onOpenNote: (Int, Int) -> Unit,
     onOpenUrl: (String) -> Unit,
     onOpenCategory: (Long) -> Unit,
 ) {
@@ -203,8 +205,10 @@ fun EntryDetailScreen(
                         }
                         item("record") {
                             DetailRecordMosaic(
-                                item, vm, notes.size, credits, reduceMotion,
-                                onNotebook = { onOpenNotebook(1, 0) },
+                                item, vm, notes, credits, reduceMotion,
+                                onNotebook = onOpenNotebook,
+                                onOpenEpisode = onOpenEpisode,
+                                onOpenNote = onOpenNote,
                                 onEpisodes = onOpenEpisodes,
                                 onPerson = { personSheet = it },
                             )
@@ -248,36 +252,41 @@ fun EntryDetailScreen(
 }
 
 @Composable
+internal fun WorkTitle(item: EntryEntity, showLogo: Boolean, modifier: Modifier) {
+    val maxLogoHeight = maxOf(76.dp, with(LocalDensity.current) { 60.sp.toDp() })
+    Box(modifier, contentAlignment = Alignment.CenterStart) {
+        val logo = item.logoPath
+        if (!logo.isNullOrBlank() && showLogo) {
+            var paleLogo by remember(logo) { mutableStateOf<Boolean?>(null) }
+            val plate = when (paleLogo) {
+                true -> Color(0xFF303035)
+                false -> Color(0xFFF1EDE8)
+                null -> MaterialTheme.colorScheme.surfaceContainerLow
+            }
+            Surface(shape = RoundedCornerShape(18.dp), color = plate) {
+                SubcomposeAsyncImage(
+                    model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
+                        .data("https://image.tmdb.org/t/p/w500$logo").allowHardware(false).transformations(TrimTransparentTransformation()).build(),
+                    contentDescription = item.title,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp, max = maxLogoHeight).padding(8.dp),
+                    contentScale = ContentScale.Fit,
+                    onSuccess = { state -> paleLogo = logoUsesLightInk(state.result.drawable) },
+                    loading = { Text(item.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    error = { Text(item.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                )
+            }
+        } else Text(item.title, style = MaterialTheme.typography.titleLarge)
+    }
+}
+
+@Composable
 private fun DetailIdentity(item: EntryEntity, showLogo: Boolean) {
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val maxLogoHeight = maxOf(76.dp, with(LocalDensity.current) { 60.sp.toDp() })
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            val logo = item.logoPath
-            if (!logo.isNullOrBlank() && showLogo) {
-                var paleLogo by remember(logo) { mutableStateOf<Boolean?>(null) }
-                val plate = when (paleLogo) {
-                    true -> Color(0xFF303035)
-                    false -> Color(0xFFF1EDE8)
-                    null -> MaterialTheme.colorScheme.surfaceContainerLow
-                }
-                Surface(shape = RoundedCornerShape(18.dp), color = plate) {
-                    SubcomposeAsyncImage(
-                        model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
-                            .data("https://image.tmdb.org/t/p/w500$logo").allowHardware(false).transformations(TrimTransparentTransformation()).build(),
-                        contentDescription = item.title,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp, max = maxLogoHeight).padding(8.dp),
-                        contentScale = ContentScale.Fit,
-                        onSuccess = { state -> paleLogo = logoUsesLightInk(state.result.drawable) },
-                        loading = { Text(item.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                        error = { Text(item.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    )
-                }
-            } else Text(item.title, style = MaterialTheme.typography.titleLarge)
-        }
+        WorkTitle(item, showLogo, Modifier.weight(1f))
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             val seasons = MetadataCodec.seasons(item).count { it.seasonNumber > 0 }
             val releaseDate = remember(item.releaseDate) {

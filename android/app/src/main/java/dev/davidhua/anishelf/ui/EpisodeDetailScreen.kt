@@ -68,12 +68,11 @@ fun EpisodeDetailScreen(
     vm: EpisodeDetailViewModel,
     onBack: () -> Unit,
     onOpenNotebook: (Int) -> Unit,
-    posterAccent: androidx.compose.ui.graphics.Color? = null,
-) = dev.davidhua.anishelf.ui.theme.ArtworkColorTheme(colors = entryDetailColors(posterAccent)) {
+    posterAccent: kotlinx.coroutines.flow.StateFlow<androidx.compose.ui.graphics.Color?>? = null,
+) = JournalPage(vm.entryRecord, posterAccent) { record ->
     val completion by vm.completionPrompt.collectAsStateWithLifecycle()
     if (completion) ViewingCompletionDialog(vm::finishCompletion)
     val watch by vm.watch.collectAsStateWithLifecycle()
-    val record by vm.entryRecord.collectAsStateWithLifecycle()
     val entry = record?.value
     val loading by vm.loadingEpisodes.collectAsStateWithLifecycle()
     val failure by vm.episodeError.collectAsStateWithLifecycle()
@@ -143,6 +142,7 @@ fun EpisodeDetailScreen(
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.weight(1f),
+                    key = { episodes[it].number },
                 ) { page ->
                     val episode = episodes[page]
                     val note = notes.firstOrNull {
@@ -155,6 +155,14 @@ fun EpisodeDetailScreen(
                         note = note,
                         credits = credits[episode.number],
                         onOpenNotebook = { onOpenNotebook(episode.number) },
+                        recap = {
+                            val seasonWatch = watch
+                            if (entry != null && vm.season >= 0 && page == pagerState.currentPage && seasonWatch != null) {
+                                RecapPanel(entry.id, vm.season, episode.number, seasonWatch, episodes,
+                                    notes, onOpenNotebook, inEpisode = true)
+                                Spacer(Modifier.height(12.dp))
+                            }
+                        },
                     )
                 }
 
@@ -189,6 +197,7 @@ private fun EpisodePage(
     note: EpisodeNoteEntity?,
     credits: EpisodeCredits?,
     onOpenNotebook: () -> Unit,
+    recap: @Composable () -> Unit,
 ) {
     val haptics = rememberHaptics()
     Column(
@@ -202,7 +211,7 @@ private fun EpisodePage(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "${episode.number}. ${episode.title}",
+                text = if (episode.title.isBlank()) "第 ${episode.number} 集" else "${episode.number}. ${episode.title}",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
             )
@@ -262,46 +271,35 @@ private fun EpisodePage(
                 )
             }
             Spacer(Modifier.height(16.dp))
+            recap()
+            val excerpt = note?.text?.let(::noteExcerpt)?.takeIf { it.isNotBlank() }
             Surface(
                 onClick = onOpenNotebook,
                 shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                color = MaterialTheme.colorScheme.surfaceContainer,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Row(
-                    Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.AutoMirrored.Outlined.MenuBook,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("本集笔记本", style = MaterialTheme.typography.titleSmall)
-                        val excerpt = note?.text?.let(::noteExcerpt)?.takeIf { it.isNotBlank() }
-                        Text(
-                            excerpt ?: "记录这一集的想法",
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            style = MaterialTheme.typography.bodyMedium,
-                        )
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.AutoMirrored.Outlined.MenuBook, null, tint = MaterialTheme.colorScheme.primary)
+                        Text("本集笔记", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                        Text(if (excerpt == null) "写分集记录" else "查看分集记录", color = MaterialTheme.colorScheme.primary,
+                            style = MaterialTheme.typography.labelLarge)
                     }
-                    Text("打开", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                    Text(excerpt ?: "记录这一集的想法", maxLines = 4, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Spacer(Modifier.height(16.dp))
             if (!episode.overview.isNullOrBlank()) {
-                DetailPanel {
-                    Text("简介", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        episode.overview.orEmpty().trim(),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                Spacer(Modifier.height(12.dp))
+                var showOverview by remember(episode.number) { mutableStateOf(false) }
+                Surface(onClick = { showOverview = !showOverview }, shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(if (showOverview) "本集简介 · 收起" else "本集简介 · 展开（含剧透）",
+                            style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
+                        if (showOverview) Text(episode.overview.trim(), style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             }
 

@@ -170,54 +170,9 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
         if (url == accentKey) return
         accentKey = url
         viewModelScope.launch {
-            val color = runCatching {
-                val request = coil.request.ImageRequest.Builder(getApplication())
-                    .data(url)
-                    .size(48)
-                    .allowHardware(false)
-                    .build()
-                val result = coil.Coil.imageLoader(getApplication()).execute(request)
-                val drawable = result.drawable ?: return@runCatching null
-                val bitmap = drawable.toBitmap(48, 48)
-                dominantColor(bitmap)
-            }.getOrNull()
+            val color = loadArtworkAccent(getApplication(), url)
             if (accentKey == url && _detailColorMode.value == "poster") _posterAccent.value = color
         }
-    }
-
-    /** 取一张缩略图的“有彩色”平均色，过暗/过灰时回退到派生色。 */
-    private fun dominantColor(bitmap: android.graphics.Bitmap): androidx.compose.ui.graphics.Color {
-        var r = 0.0; var g = 0.0; var b = 0.0; var weight = 0.0
-        for (y in 0 until bitmap.height) {
-            for (x in 0 until bitmap.width) {
-                val c = bitmap.getPixel(x, y)
-                val rr = android.graphics.Color.red(c) / 255.0
-                val gg = android.graphics.Color.green(c) / 255.0
-                val bb = android.graphics.Color.blue(c) / 255.0
-                val max = maxOf(rr, gg, bb); val min = minOf(rr, gg, bb)
-                val saturation = if (max <= 0.0) 0.0 else (max - min) / max
-                val w = 0.15 + saturation
-                r += rr * w; g += gg * w; b += bb * w; weight += w
-            }
-        }
-        if (weight == 0.0) return androidx.compose.ui.graphics.Color(0xFF6B4E71)
-        var cr = (r / weight).toFloat()
-        var cg = (g / weight).toFloat()
-        var cb = (b / weight).toFloat()
-        val maxC = maxOf(cr, cg, cb)
-        val minC = minOf(cr, cg, cb)
-        val sat = if (maxC <= 0f) 0f else (maxC - minC) / maxC
-        if (sat < 0.18f) {
-            // 太灰：往暖紫方向推一点，避免变成脏灰
-            cr = (cr + 0.18f).coerceAtMost(1f)
-            cb = (cb + 0.22f).coerceAtMost(1f)
-        }
-        val lum = 0.299f * cr + 0.587f * cg + 0.114f * cb
-        if (lum < 0.30f) {
-            val k = 0.42f / (lum + 0.0001f)
-            cr = (cr * k).coerceAtMost(1f); cg = (cg * k).coerceAtMost(1f); cb = (cb * k).coerceAtMost(1f)
-        }
-        return androidx.compose.ui.graphics.Color(cr, cg, cb)
     }
 
     private val _seasonErrors = MutableStateFlow<Map<Int, String>>(emptyMap())
@@ -419,4 +374,51 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
             onDone()
         }
     }
+}
+
+internal suspend fun loadArtworkAccent(app: Application, url: String): androidx.compose.ui.graphics.Color? {
+    val request = coil.request.ImageRequest.Builder(app).data(url).size(48).allowHardware(false).build()
+    return try {
+        val drawable = coil.Coil.imageLoader(app).execute(request).drawable ?: return null
+        dominantColor(drawable.toBitmap(48, 48))
+    } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** 取一张缩略图的“有彩色”平均色，过暗/过灰时回退到派生色。 */
+private fun dominantColor(bitmap: android.graphics.Bitmap): androidx.compose.ui.graphics.Color {
+    var r = 0.0; var g = 0.0; var b = 0.0; var weight = 0.0
+    for (y in 0 until bitmap.height) {
+        for (x in 0 until bitmap.width) {
+            val c = bitmap.getPixel(x, y)
+            val rr = android.graphics.Color.red(c) / 255.0
+            val gg = android.graphics.Color.green(c) / 255.0
+            val bb = android.graphics.Color.blue(c) / 255.0
+            val max = maxOf(rr, gg, bb); val min = minOf(rr, gg, bb)
+            val saturation = if (max <= 0.0) 0.0 else (max - min) / max
+            val w = 0.15 + saturation
+            r += rr * w; g += gg * w; b += bb * w; weight += w
+        }
+    }
+    if (weight == 0.0) return androidx.compose.ui.graphics.Color(0xFF6B4E71)
+    var cr = (r / weight).toFloat()
+    var cg = (g / weight).toFloat()
+    var cb = (b / weight).toFloat()
+    val maxC = maxOf(cr, cg, cb)
+    val minC = minOf(cr, cg, cb)
+    val sat = if (maxC <= 0f) 0f else (maxC - minC) / maxC
+    if (sat < 0.18f) {
+        // 太灰：往暖紫方向推一点，避免变成脏灰
+        cr = (cr + 0.18f).coerceAtMost(1f)
+        cb = (cb + 0.22f).coerceAtMost(1f)
+    }
+    val lum = 0.299f * cr + 0.587f * cg + 0.114f * cb
+    if (lum < 0.30f) {
+        val k = 0.42f / (lum + 0.0001f)
+        cr = (cr * k).coerceAtMost(1f); cg = (cg * k).coerceAtMost(1f); cb = (cb * k).coerceAtMost(1f)
+    }
+    return androidx.compose.ui.graphics.Color(cr, cg, cb)
 }
