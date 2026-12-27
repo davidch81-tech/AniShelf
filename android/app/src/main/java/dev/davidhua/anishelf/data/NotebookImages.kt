@@ -5,14 +5,20 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonPrimitive
 
 internal val notebookImagePattern =
     Regex("""!\[([^\]\n]*)\]\(anishelf-image:([0-9a-f]{32})\)""")
+
+// Compressed size alone cannot bound bitmap memory. Allow older photos above the picker size.
+internal fun validNotebookImageSize(width: Int, height: Int): Boolean =
+    width in 1..16_384 && height in 1..16_384 && width.toLong() * height <= 64_000_000L
 
 class NotebookImages(context: Context) {
     private val app = context.applicationContext
@@ -46,7 +52,7 @@ class NotebookImages(context: Context) {
     }
 
     @OptIn(ExperimentalEncodingApi::class)
-    internal fun export(ids: Set<String>): Map<String, String> {
+    internal fun export(ids: Set<String>): Map<String, JsonPrimitive> {
         var total = 0L
         return buildMap {
             for (id in ids) {
@@ -54,23 +60,15 @@ class NotebookImages(context: Context) {
                 if (!attachment.isFile) continue
                 total += attachment.length()
                 require(total <= MaxBackupBytes) { "笔记插图超过 32 MB，请减少插图后再导出" }
-                put(id, Base64.encode(attachment.readBytes()))
+                put(id, JsonPrimitive(Base64.encode(attachment.readBytes())))
             }
         }
     }
 
-    @OptIn(ExperimentalEncodingApi::class)
-    internal fun restore(images: Map<String, String>, allowed: Set<String>) {
-        var total = 0L
-        for ((id, encoded) in images) {
-            if (id !in allowed) continue
-            require(encoded.length <= MaxImageBytes * 2)
-            val bytes = Base64.decode(encoded)
-            total += bytes.size
-            require(total <= MaxBackupBytes) { "备份中的笔记插图超过 32 MB" }
+    internal fun restore(backup: AniShelfExport): Int =
+        backup.restoreNotebookImages(hasLocal = { file(it).isFile }) { id, bytes ->
             store(id, bytes, replace = false)
         }
-    }
 
     internal fun remove(ids: Set<String>) {
         ids.forEach { id -> android.util.AtomicFile(file(id)).delete() }
@@ -80,6 +78,16 @@ class NotebookImages(context: Context) {
         val target = file(id)
         if (!replace && target.isFile) return
         require(bytes.size in 4..MaxImageBytes && bytes[0] == 0xff.toByte() && bytes[1] == 0xd8.toByte())
+        if (!replace) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            require(validNotebookImageSize(bounds.outWidth, bounds.outHeight)) { "备份中的笔记插图尺寸无效或过大" }
+            // A readable JPEG header alone does not establish that the pixel data decodes.
+            val probe = BitmapFactory.Options().apply {
+                inSampleSize = Integer.highestOneBit(maxOf(bounds.outWidth, bounds.outHeight))
+            }
+            requireNotNull(BitmapFactory.decodeByteArray(bytes, 0, bytes.size, probe)).recycle()
+        }
         folder.mkdirs()
         val atomic = android.util.AtomicFile(target)
         val stream = atomic.startWrite()
@@ -91,11 +99,42 @@ class NotebookImages(context: Context) {
             throw e
         }
     }
+}
 
-    private companion object {
-        const val MaxImageBytes = 2 * 1024 * 1024
-        const val MaxBackupBytes = 32L * 1024 * 1024
+private const val MaxImageBytes = 2 * 1024 * 1024
+private const val MaxBackupBytes = 32L * 1024 * 1024
+
+internal fun AniShelfExport.referencedNotebookImages(): Set<String> =
+    notebookImageIds(entries.asSequence().flatMap {
+        sequenceOf(it.notes.orEmpty()) + it.episodeNotes.asSequence().map { note -> note.text }
+    })
+
+@OptIn(ExperimentalEncodingApi::class)
+internal fun AniShelfExport.restoreNotebookImages(
+    hasLocal: (String) -> Boolean,
+    store: (String, ByteArray) -> Unit,
+): Int {
+    var remaining = MaxBackupBytes
+    var skipped = 0
+    for (id in referencedNotebookImages()) {
+        if (hasLocal(id)) continue
+        val encoded = (androidNotebookImages[id] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        if (encoded == null || encoded.length > MaxImageBytes * 2) {
+            skipped++
+            continue
+        }
+        try {
+            val bytes = Base64.decode(encoded)
+            require(bytes.size <= MaxImageBytes && bytes.size <= remaining)
+            store(id, bytes)
+            remaining -= bytes.size
+        } catch (_: IllegalArgumentException) {
+            skipped++
+        } catch (_: IOException) {
+            skipped++
+        }
     }
+    return skipped
 }
 
 internal fun notebookImageIds(notes: Sequence<String>): Set<String> =

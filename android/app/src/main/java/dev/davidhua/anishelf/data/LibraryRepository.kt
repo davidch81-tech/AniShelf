@@ -25,8 +25,28 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 
-data class ImportSummary(val imported: Int, val total: Int)
+data class ImportSummary(
+    val imported: Int,
+    val total: Int,
+    val reviewConflicts: Int = 0,
+    val skippedImages: Int = 0,
+)
 data class MatchSummary(val matched: Int, val total: Int)
+
+internal data class MergedReview(val text: String, val editedAt: Long?, val conflict: Boolean = false)
+
+internal fun ExportEntry.mergeReview(local: EntryEntity?): MergedReview {
+    val current = MergedReview(local?.notes.orEmpty(), local?.notesEditedAt?.takeIf { it > 0 })
+    val incoming = notes ?: return current
+    val time = androidNotesEditedAt?.takeIf { it > 0 }
+    // Equal text cannot date a migrated local review. A later import may carry an older deletion.
+    if (local != null && current.text == incoming && current.editedAt == null) return current
+    if (current.text.isBlank() && current.editedAt == null) return MergedReview(incoming, time)
+    if (current.editedAt == null || time == null || current.editedAt == time) {
+        return current.copy(conflict = current.text != incoming)
+    }
+    return if (time > current.editedAt) MergedReview(incoming, time) else current
+}
 
 /**
  * 所有读写资料库的操作都收在这里。
@@ -478,9 +498,8 @@ class LibraryRepository(
         require(list.all { it.title.isNotBlank() && it.animeType in setOf("movie", "series", "season") }) {
             "备份中存在无法识别的条目"
         }
-        notebookImages?.restore(payload.androidNotebookImages, notebookImageIds(list.asSequence().flatMap {
-            sequenceOf(it.notes) + it.episodeNotes.asSequence().map { note -> note.text }
-        }))
+        var reviewConflicts = 0
+        val skippedImages = notebookImages?.restore(payload) ?: 0
         db.withTransaction {
             val categoryIds = categories.getAll().associate { it.name to it.id }.toMutableMap()
             val categorySpecs = payload.categories.associateBy { it.name }
@@ -502,8 +521,8 @@ class LibraryRepository(
                 val localWatch = if (existing != null && item.androidEpisodeWatch.isNotEmpty()) {
                     watch.records(existing.id)
                 } else emptyList()
-                val noteTime = item.androidNotesEditedAt?.takeIf { it > 0 }
-                val newerNote = existing?.takeIf { (it.notesEditedAt ?: 0L) > (noteTime ?: 0L) }
+                val review = item.mergeReview(existing)
+                if (review.conflict) reviewConflicts++
                 val entity = (existing ?: EntryEntity(dedupeKey = key, title = item.title)).copy(
                     title = item.title,
                     parentTitle = item.parentSeriesTitle ?: existing?.parentTitle,
@@ -516,8 +535,8 @@ class LibraryRepository(
                         (it * if (payload.scoreScale == 10) 1.0 else 2.0).coerceIn(0.0, 10.0)
                     },
                     favorite = item.favorite,
-                    notes = newerNote?.notes ?: item.notes,
-                    notesEditedAt = newerNote?.notesEditedAt ?: noteTime,
+                    notes = review.text,
+                    notesEditedAt = review.editedAt,
                     dateSaved = item.dateSaved ?: existing?.dateSaved,
                     tmdbId = tmdbId ?: existing?.tmdbId,
                     tmdbSeasonId = item.tmdbSeasonId ?: existing?.tmdbSeasonId,
@@ -558,7 +577,12 @@ class LibraryRepository(
                 if (index % 20 == 0) onProgress("导入 ${index + 1} / ${list.size}")
             }
         }
-        return ImportSummary(imported = list.size, total = list.size)
+        return ImportSummary(
+            imported = list.size,
+            total = list.size,
+            reviewConflicts = reviewConflicts,
+            skippedImages = skippedImages,
+        )
     }
 
     // ---------------------------------------------------------------- 元数据补全
@@ -824,9 +848,7 @@ class LibraryRepository(
             )
         }
         if (!includeImages) payload else payload.copy(
-            androidNotebookImages = notebookImages?.export(notebookImageIds(payload.entries.asSequence().flatMap {
-                sequenceOf(it.notes) + it.episodeNotes.asSequence().map { note -> note.text }
-            })).orEmpty(),
+            androidNotebookImages = notebookImages?.export(payload.referencedNotebookImages()).orEmpty(),
         )
     }
 

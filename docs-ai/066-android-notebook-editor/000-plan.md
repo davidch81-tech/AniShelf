@@ -42,3 +42,4 @@ Exercise legacy notes, dialogue and emphasis ambiguity, timestamp boundaries, an
 - Updated 2026-12-27. Align recap eligibility with the episode progress state. See [021](021-recap-effective-watch-state.md).
 - Updated 2026-12-27. Limit inline recap to the most recent three or five episodes. See [022](022-limit-inline-recap.md).
 - Updated 2026-12-27. Offer one or three episodes in the inline recap. See [023](023-recap-one-or-three.md).
+- Updated 2026-12-28. Protect reviews during merges and limit image access and memory during sharing. See [024](024-review-merge-and-image-export.md).

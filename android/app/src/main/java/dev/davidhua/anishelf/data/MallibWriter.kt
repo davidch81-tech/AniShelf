@@ -149,7 +149,7 @@ internal object MallibWriter {
         put("ZPOSTERPATH", posterPath)
         put("ZBACKDROPPATH", backdropPath)
         put("ZLINKTODETAILS", detailsURL)
-        put("ZNOTES", notes)
+        put("ZNOTES", notes.orEmpty())
         put("ZFAVORITE", favorite)
         put("ZISREWATCHING", isRewatching)
         put("ZREWATCHCOUNT", rewatchCount)

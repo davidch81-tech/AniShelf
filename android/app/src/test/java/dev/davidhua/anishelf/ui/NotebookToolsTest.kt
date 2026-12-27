@@ -1,9 +1,31 @@
 package dev.davidhua.anishelf.ui
 
+import dev.davidhua.anishelf.data.NotebookImageOptions
 import org.junit.Assert.*
 import org.junit.Test
 
 class NotebookToolsTest {
+    @Test
+    fun textOnlyExportNeverPassesAttachmentIdsOrLabelsToTheRenderer() {
+        val id = "0123456789abcdef0123456789abcdef"
+        val note = "正文![私人照片](anishelf-image:$id)\n![截图](anishelf-image:$id)\n结尾"
+        val options = NotebookImageOptions(textOnly = true, includeLogo = true)
+        val plain = notebookShareParts(note, options)
+        assertEquals(listOf(NotebookEditorPart(0, "正文［插图］\n［插图］\n结尾")), plain)
+        assertEquals(listOf(id, id), notebookShareParts(note, options.copy(textOnly = false)).mapNotNull { it.imageId })
+    }
+
+    @Test
+    fun sharePhotosAreSampledToFitAndInvalidBoundsAreRejected() {
+        assertEquals(8, sharePhotoSize(8000, 8000)!!.sample)
+        assertEquals(8, sharePhotoSize(400, 8000)!!.sample)
+        assertEquals(16, sharePhotoSize(16384, 1)!!.sample)
+        assertEquals(1, sharePhotoSize(200, 300)!!.sample)
+        assertNull(sharePhotoSize(0, 200))
+        assertNull(sharePhotoSize(16385, 1))
+        assertNull(sharePhotoSize(8000, 8001))
+    }
+
     @Test
     fun timedQuotesRoundTripAndReadCleanlyInExcerpts() {
         val quote = notebookToolText(NotebookTool.Quote, "第一句\n第二句", "12:35")!!

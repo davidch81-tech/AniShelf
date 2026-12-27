@@ -30,6 +30,7 @@ import kotlinx.coroutines.CancellationException
 import dev.davidhua.anishelf.data.NotebookImages
 import dev.davidhua.anishelf.data.NotebookImageOptions
 import dev.davidhua.anishelf.data.notebookImagePattern
+import dev.davidhua.anishelf.data.validNotebookImageSize
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,8 +39,14 @@ import kotlinx.coroutines.ensureActive
 class NotebookShareProvider : FileProvider()
 
 
+private fun withoutAttachments(note: String) = notebookImagePattern.replace(note, "［插图］")
+
+internal fun notebookShareParts(note: String, options: NotebookImageOptions): List<NotebookEditorPart> =
+    if (options.textOnly) listOf(NotebookEditorPart(0, withoutAttachments(note)))
+    else notebookEditorParts(note, splitTools = false)
+
 private fun notebookShareText(title: String, subtitle: String, note: String): String {
-    val body = formatNotebookText(notebookImagePattern.replace(note, "［插图］")).text.text.trim()
+    val body = formatNotebookText(withoutAttachments(note)).text.text.trim()
     return listOf(title, subtitle, body).joinToString("\n\n")
 }
 
@@ -61,6 +68,20 @@ private const val ContentWidth = ShareWidth - 2 * SharePadding
 private const val BlockGap = 20
 private const val MaxShareHeight = 14_000
 
+// Drawing and PNG compression are synchronous. Avoid overlapping canvases on rapid preview changes.
+private val shareDispatcher = Dispatchers.IO.limitedParallelism(1)
+
+internal data class SharePhotoSize(val width: Int, val height: Int, val sample: Int)
+
+internal fun sharePhotoSize(width: Int, height: Int): SharePhotoSize? {
+    if (!validNotebookImageSize(width, height)) return null
+    val scale = minOf(ContentWidth.toFloat() / width, 960f / height)
+    // Decode the nearest power-of-two sample that still covers the destination rectangle.
+    val sample = Integer.highestOneBit((1f / scale).toInt().coerceAtLeast(1))
+    return SharePhotoSize((width * scale).toInt().coerceAtLeast(1),
+        (height * scale).toInt().coerceAtLeast(1), sample)
+}
+
 private sealed interface ShareBlock {
     val height: Int
 
@@ -68,7 +89,9 @@ private sealed interface ShareBlock {
         override val height: Int get() = layout.height
     }
 
-    class Photo(val file: File, val width: Int, override val height: Int) : ShareBlock
+    class Photo(val file: File, val size: SharePhotoSize) : ShareBlock {
+        override val height: Int get() = size.height
+    }
     class Logo(
         val bitmap: Bitmap, val width: Int, val imageHeight: Int, val backing: Int?,
     ) : ShareBlock {
@@ -176,7 +199,7 @@ internal suspend fun renderNotebookShareImage(
     logoUrl: String?,
     hideTitleWithLogo: Boolean,
 ): NotebookShareImage =
-    withContext(Dispatchers.IO) {
+    withContext(shareDispatcher) {
         val colors = palette
         val images = NotebookImages(context)
         val artwork = loadShareArtwork(context, posterUrl, if (options.expressive) 240 else 420)
@@ -208,17 +231,16 @@ internal suspend fun renderNotebookShareImage(
         }
         val body = buildList {
             if (metadata.isNotEmpty()) add(shareTextBlock(metadata.joinToString("\n"), 23f, colors.secondary))
-            for (part in notebookEditorParts(note, splitTools = false)) {
+            for (part in notebookShareParts(note, options)) {
                 ensureActive()
                 val id = part.imageId
                 if (id != null) {
                     val image = images.file(id)
                     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     BitmapFactory.decodeFile(image.path, bounds)
-                    if (bounds.outWidth > 0 && bounds.outHeight > 0) {
-                        val scale = minOf(ContentWidth.toFloat() / bounds.outWidth, 960f / bounds.outHeight)
-                        add(ShareBlock.Photo(image, (bounds.outWidth * scale).toInt().coerceAtLeast(1),
-                            (bounds.outHeight * scale).toInt().coerceAtLeast(1)))
+                    val size = sharePhotoSize(bounds.outWidth, bounds.outHeight)
+                    if (size != null) {
+                        add(ShareBlock.Photo(image, size))
                     } else {
                         add(shareTextBlock("［插图无法读取］", 27f, colors.secondary))
                     }
@@ -279,9 +301,10 @@ internal suspend fun renderNotebookShareImage(
                             Rect(left, top, left + block.width, top + block.imageHeight), photoPaint)
                     }
                     is ShareBlock.Photo -> {
-                        val photo = BitmapFactory.decodeFile(block.file.path) ?: error("插图无法读取")
+                        val decodeOptions = BitmapFactory.Options().apply { inSampleSize = block.size.sample }
+                        val photo = BitmapFactory.decodeFile(block.file.path, decodeOptions) ?: error("插图无法读取")
                         try {
-                            canvas.drawBitmap(photo, null, Rect(SharePadding, y, SharePadding + block.width, y + block.height), photoPaint)
+                            canvas.drawBitmap(photo, null, Rect(SharePadding, y, SharePadding + block.size.width, y + block.height), photoPaint)
                         } finally {
                             photo.recycle()
                         }
