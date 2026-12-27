@@ -90,7 +90,10 @@ private fun EpisodesContent(
     var requested by rememberSaveable { mutableIntStateOf(initialSeason ?: item.seasonNumber ?: 1) }
     val season = seasons.find { it.seasonNumber == requested } ?: seasons.first()
     val key = season.seasonNumber
-    LaunchedEffect(key) { vm.loadSeason(key) }
+    val hasTmdb = item.tmdbId != null
+    LaunchedEffect(key, season.episodeCount, item.tmdbId) {
+        if (hasTmdb) vm.loadSeason(key)
+    }
 
     val watch = remember(item, key, records) { item.watchFor(key, records.orEmpty()) }
     val all = remember(episodes, key) {
@@ -113,6 +116,7 @@ private fun EpisodesContent(
     var selecting by remember(key, filter) { mutableStateOf(false) }
     var batch by remember(key, filter) { mutableStateOf<Boolean?>(null) }
     var interval by remember(key) { mutableStateOf(false) }
+    var manualWatch by rememberSaveable(key) { mutableStateOf(false) }
     var layoutPicker by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var jumping by remember { mutableStateOf(false) }
@@ -234,12 +238,15 @@ private fun EpisodesContent(
                                     menu = false
                                     interval = true
                                 })
+                                DropdownMenuItem(text = { Text("手动记录观看进度…") }, enabled = records != null,
+                                    onClick = { menu = false; manualWatch = true })
                                 DropdownMenuItem(text = { Text("分集笔记（${notes.size}）") }, enabled = notes.isNotEmpty(),
                                     onClick = { menu = false; showNotes = true })
-                                DropdownMenuItem(text = { Text("刷新季度") }, enabled = !refreshing, onClick = {
-                                    menu = false
-                                    vm.refreshSeasons()
-                                })
+                                DropdownMenuItem(text = { Text("刷新季度") }, enabled = hasTmdb && !refreshing,
+                                    onClick = { menu = false; vm.refreshSeasons(key) })
+                                DropdownMenuItem(text = { Text("刷新本季分集") },
+                                    enabled = hasTmdb && !refreshing && key !in loading,
+                                    onClick = { menu = false; vm.loadSeason(key, force = true) })
                                 DropdownMenuItem(text = { Text("回到顶部") }, onClick = { menu = false; scroll(0) })
                             }
                         }
@@ -281,10 +288,16 @@ private fun EpisodesContent(
                         val failure = errors[key]
                         when {
                             key in loading || records == null || refreshing -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                            failure != null -> RetryNotice(failure) { vm.loadSeason(key) }
-                            all.isEmpty() -> RetryNotice("暂时没有可显示的分集。") { vm.loadSeason(key) }
+                            failure != null && hasTmdb -> RetryNotice(failure) { vm.loadSeason(key, force = true) }
+                            all.isEmpty() && hasTmdb -> RetryNotice("暂时没有可显示的分集。") {
+                                vm.loadSeason(key, force = true)
+                            }
+                            all.isEmpty() -> Text("暂时没有可显示的分集。")
                             all.size < season.episodeCount -> Text("已缓存 ${all.size} / ${season.episodeCount} 集",
                                 style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (all.isEmpty() && records != null) {
+                            FilledTonalButton(onClick = { manualWatch = true }) { Text("手动记录观看进度") }
                         }
                         if (results.isEmpty() && all.isNotEmpty()) {
                             TextButton(onClick = {
@@ -420,6 +433,7 @@ private fun EpisodesContent(
             ConfirmAction(action, "${season.name}，已选 ${selected.size} 集。确认更改这些分集？",
                 action, onDismiss = { batch = null }) { submit(selected, target) }
         }
+        if (manualWatch) ManualWatchDialog(season, { manualWatch = false }, ::submit)
         if (interval && all.isNotEmpty()) RangeDialog(season, all.map { it.number }, { interval = false }) { submit(it, true) }
     }
 }
@@ -466,6 +480,28 @@ private fun RangeDialog(season: SeasonSummary, numbers: List<Int>, dismiss: () -
         OutlinedTextField(first, { first = it }, label = { Text("从第几集") }, singleLine = true, keyboardOptions = keyboard)
         OutlinedTextField(last, { last = it }, label = { Text("到第几集") }, singleLine = true, keyboardOptions = keyboard)
         Text(if (valid) "将标记本季第 $first–$last 集为已看，包含筛选外的分集。" else "请输入本季已加载的连续集数。")
+    }
+}
+
+@Composable
+private fun ManualWatchDialog(
+    season: SeasonSummary,
+    dismiss: () -> Unit,
+    confirm: (Set<Int>, Boolean) -> Unit,
+) {
+    var first by rememberSaveable { mutableStateOf("") }
+    var last by rememberSaveable { mutableStateOf("") }
+    var watched by rememberSaveable { mutableStateOf(true) }
+    val range = manualWatchRange(first, last)
+    InputDialog("手动记录观看进度", "确认标记", range != null, dismiss, {
+        range?.let { confirm(it.toSet(), watched) }
+    }) {
+        Text(season.name)
+        ChoiceButtons(listOf(true to "标记已看", false to "标记未看"), watched, { watched = it })
+        val keyboard = KeyboardOptions(keyboardType = KeyboardType.Number)
+        OutlinedTextField(first, { first = it }, label = { Text("集号或起始集") }, singleLine = true, keyboardOptions = keyboard)
+        OutlinedTextField(last, { last = it }, label = { Text("结束集（选填）") }, singleLine = true, keyboardOptions = keyboard)
+        if (range == null && first.isNotBlank()) Text("请输入有效集号，每次最多标记 $MaxManualWatchEpisodes 集。")
     }
 }
 

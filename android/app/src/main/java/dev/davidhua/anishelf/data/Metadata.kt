@@ -39,3 +39,14 @@ object MetadataCodec {
 
 fun EntryEntity.progressForSeason(season: Int): Int = MetadataCodec.seasonProgress(this)[season]
     ?: if ((seasonNumber ?: 1) == season) currentEpisode ?: 0 else 0
+
+internal fun canUseSeasonCache(
+    cached: List<EpisodeInfo>,
+    expected: Int?,
+    requiredEpisodes: Set<Int>,
+    force: Boolean,
+): Boolean {
+    if (force || cached.isEmpty()) return false
+    val numbers = cached.mapNotNull { it.number.takeIf { number -> number > 0 } }.toSet()
+    return numbers.size >= (expected ?: 0) && numbers.containsAll(requiredEpisodes)
+}

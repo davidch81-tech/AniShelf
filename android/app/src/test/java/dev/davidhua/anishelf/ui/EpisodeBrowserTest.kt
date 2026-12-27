@@ -46,4 +46,21 @@ class EpisodeBrowserTest {
         assertEquals(listOf(0, 1), seasons.map { it.seasonNumber })
         assertEquals(167, seasons.last().episodeCount)
     }
+
+    @Test fun manualWatchRangeWorksWithoutAnyEpisodeMetadata() {
+        val entry = EntryEntity(id = 4, dedupeKey = "manual", title = "Unmatched")
+        assertTrue(MetadataCodec.episodes(entry).isEmpty())
+        assertNull(entry.tmdbId)
+        val range = checkNotNull(manualWatchRange(" 8 ", "10"))
+        val marked = watchEdits(entry, 1, range.toSet(), true, emptyList(), 10).map { it.after }
+        val one = checkNotNull(manualWatchRange("9", ""))
+        val unmarked = watchEdits(entry, 1, one.toSet(), false, marked, 11).single().after
+        val watch = entry.watchFor(1, marked.filterNot { it.number == 9 } + unmarked)
+        assertEquals(listOf(8, 10), (1..12).filter(watch::watched))
+        assertNull(manualWatchRange("0", "1"))
+        assertNull(manualWatchRange("8", "7"))
+        assertNull(manualWatchRange("8", "bad"))
+        assertNull(manualWatchRange("1", Int.MAX_VALUE.toString()))
+        assertEquals(Int.MAX_VALUE..Int.MAX_VALUE, manualWatchRange(Int.MAX_VALUE.toString(), ""))
+    }
 }

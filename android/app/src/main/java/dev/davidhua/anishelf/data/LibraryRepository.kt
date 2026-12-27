@@ -327,15 +327,14 @@ class LibraryRepository(
         seasonNumber: Int,
         requiredEpisodes: Set<Int> = emptySet(),
         reportFailure: Boolean = false,
+        force: Boolean = false,
     ) = withContext(Dispatchers.IO) {
         val entry = entries.getById(entryId) ?: return@withContext
         val tmdbId = entry.tmdbId ?: return@withContext
         val cached = MetadataCodec.episodes(entry).filter { it.seasonNumber == seasonNumber }
         val expected = MetadataCodec.seasons(entry).find { it.seasonNumber == seasonNumber }?.episodeCount
             ?: entry.totalEpisodes?.takeIf { entry.animeType == "season" && entry.seasonNumber == seasonNumber }
-        if (cached.isNotEmpty() && cached.size >= (expected ?: 0) &&
-            cached.map { it.number }.containsAll(requiredEpisodes)
-        ) return@withContext
+        if (canUseSeasonCache(cached, expected, requiredEpisodes, force)) return@withContext
         val fresh = try {
             tmdb.seasonEpisodes(tmdbId, seasonNumber)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -520,10 +519,6 @@ class LibraryRepository(
                     posterPath = item.posterPath ?: existing?.posterPath,
                     backdropPath = item.backdropPath ?: existing?.backdropPath,
                     totalEpisodes = item.totalEpisodes ?: existing?.totalEpisodes,
-                    currentEpisode = item.androidCurrentEpisode?.coerceAtLeast(0) ?: existing?.currentEpisode,
-                    seasonProgressJson = item.androidSeasonProgress?.let { progress ->
-                        json.encodeToString(progress.filterKeys { it >= 0 }.mapValues { it.value.coerceAtLeast(0) })
-                    } ?: existing?.seasonProgressJson,
                     isRewatching = item.isRewatching,
                     rewatchCount = item.rewatchCount,
                     airReminder = item.androidAirReminder ?: existing?.airReminder ?: false,
@@ -531,18 +526,11 @@ class LibraryRepository(
                     airReminderLeadMinutes = item.androidAirReminderLeadMinutes?.coerceIn(0, 120)
                         ?: existing?.airReminderLeadMinutes,
                     updatedAt = System.currentTimeMillis(),
-                )
+                ).let(item::applyWatchBaseline)
                 val entryId = if (existing == null) entries.insert(entity) else existing.id.also { entries.update(entity) }
 
                 if (item.androidEpisodeWatch.isNotEmpty()) {
-                    val local = watch.records(entryId).associateBy { it.season to it.number }
-                    val changes = item.androidEpisodeWatch
-                        .filter { it.season >= 0 && it.number > 0 && it.updatedAt in 0 until Long.MAX_VALUE }
-                        .sortedByDescending { it.updatedAt }
-                        .distinctBy { it.season to it.number }
-                        .filter { (local[it.season to it.number]?.updatedAt ?: -1L) < it.updatedAt }
-                        .map { EpisodeWatch(entryId, it.season, it.number, it.watched, it.updatedAt) }
-                    watch.put(changes)
+                    watch.put(item.watchChanges(entryId, watch.records(entryId)))
                 }
                 val currentNotes = notes.getFor(entryId).associateBy { it.seasonNumber to it.episodeNumber }
                 val importedNotes = item.episodeNotes.filter { it.text.isNotBlank() && it.anchor.episodeNumber > 0 }
@@ -816,17 +804,12 @@ class LibraryRepository(
                     },
                     bookmarkedEpisodes = favorites.getFor(entry.id).map { ExportAnchor(it.seasonNumber, it.episodeNumber) },
                     categoryNames = refs[entry.id].orEmpty().mapNotNull { categoryNames[it.categoryId] },
-                    androidEpisodeWatch = watch.records(entry.id).map {
-                        ExportWatch(it.season, it.number, it.watched, it.updatedAt)
-                    },
-                    androidCurrentEpisode = entry.currentEpisode,
-                    androidSeasonProgress = MetadataCodec.seasonProgress(entry).takeIf { it.isNotEmpty() },
                     isRewatching = entry.isRewatching == true,
                     rewatchCount = entry.rewatchCount ?: 0,
                     androidAirReminder = entry.airReminder,
                     androidAirReminderMuted = entry.airReminderMuted,
                     androidAirReminderLeadMinutes = entry.airReminderLeadMinutes,
-                )
+                ).withEpisodeWatch(entry, watch.records(entry.id))
             }
             AniShelfExport(
                 exportedAt = Instant.now().toString(),
@@ -861,7 +844,23 @@ class LibraryRepository(
 
     suspend fun setStatus(id: Long, status: WatchStatus) = db.withTransaction {
         val entry = entries.getById(id) ?: return@withTransaction
-        if (entry.watchStatus == status.raw) return@withTransaction
+        updateWatchStatus(entry, status)
+    }
+
+    internal suspend fun canConfirmWatchCompletion(id: Long): Boolean = db.withTransaction {
+        val entry = entries.getById(id) ?: return@withTransaction false
+        entry.canConfirmWatchCompletion(watch.records(id))
+    }
+
+    internal suspend fun confirmWatchCompletion(id: Long): Boolean = db.withTransaction {
+        val entry = entries.getById(id) ?: return@withTransaction false
+        if (!entry.canConfirmWatchCompletion(watch.records(id))) return@withTransaction false
+        updateWatchStatus(entry, WatchStatus.WATCHED)
+        true
+    }
+
+    private suspend fun updateWatchStatus(entry: EntryEntity, status: WatchStatus) {
+        if (entry.watchStatus == status.raw) return
         val today = LocalDate.now().toString()
         val updated = when (status) {
             WatchStatus.PLANNED -> entry.copy(
@@ -938,13 +937,12 @@ class LibraryRepository(
     internal suspend fun undoEpisodes(id: Long, batch: WatchBatch): Int = db.withTransaction {
         val records = watch.records(id)
         val valid = batch.edits.stillCurrent(records)
-        watch.put(valid.mapNotNull { it.before })
-        for ((before, after) in valid) {
-            if (before == null) watch.remove(id, after.season, after.number)
-        }
+        val now = System.currentTimeMillis()
+        watch.put(valid.map { it.restoredAt(now) })
         // Revert an automatic transition only if no subsequent tracking action superseded it.
         val start = batch.startedAt
-        if (start != null && valid.size == batch.edits.size && records.none { it.updatedAt > start }) {
+        val batchRecords = valid.map { it.after }.toSet()
+        if (start != null && valid.size == batch.edits.size && records.none { it.updatedAt > start && it !in batchRecords }) {
             val current = entries.getById(id)
             if (current?.watchStatus == WatchStatus.WATCHING.raw && current.updatedAt == start) {
                 entries.update(current.copy(watchStatus = WatchStatus.PLANNED.raw))

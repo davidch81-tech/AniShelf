@@ -116,15 +116,22 @@ class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : Androi
 
     internal fun finishCompletion(confirm: Boolean) {
         _completionPrompt.value = false
-        if (confirm) viewModelScope.launch {
-            repository.setStatus(entryId, dev.davidhua.anishelf.data.WatchStatus.WATCHED)
+        if (confirm) updateWatch {
+            if (!repository.confirmWatchCompletion(entryId)) _events.emit("观看进度已变化，请重新确认")
         }
     }
 
     fun markEpisode(number: Int, watched: Boolean) {
+        updateWatch {
+            val changes = repository.markEpisodes(entryId, season, setOf(number), watched)
+            _completionPrompt.value = changes.completed && repository.canConfirmWatchCompletion(entryId)
+        }
+    }
+
+    private fun updateWatch(block: suspend () -> Unit) {
         viewModelScope.launch {
             try {
-                _completionPrompt.value = repository.markEpisodes(entryId, season, setOf(number), watched).completed
+                block()
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {

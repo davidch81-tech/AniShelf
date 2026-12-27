@@ -1,5 +1,7 @@
 package dev.davidhua.anishelf.data
 
+import java.io.ByteArrayOutputStream
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
@@ -33,7 +35,8 @@ class EpisodeWatchTest {
         val newer = watchEdits(old, 1, setOf(80), false, after, 21).single().after
         val valid = batch.stillCurrent(after.filter { it.number != 80 } + newer)
         assertEquals(batch.size - 1, valid.size)
-        assertEquals(before, valid.mapNotNull { it.before })
+        assertEquals(listOf(9), valid.filter { it.after.number <= 35 }.map { it.after.number })
+        assertTrue(valid.none { it.previouslyWatched })
         assertFalse(valid.any { it.after.number == 80 })
     }
 
@@ -76,4 +79,95 @@ class EpisodeWatchTest {
         val gap = EpisodeWatch(entry.id, 1, 2, false, 12)
         assertFalse(series.watchCompleted(listOf(last, gap)))
     }
+
+    @Test fun legacyBackupRestoresMainAndOtherSeasonPrefixesWithoutWatchRows() {
+        val backup = Json.decodeFromString<ExportEntry>(
+            """{"title":"Series","androidCurrentEpisode":5,"androidSeasonProgress":{"0":1,"2":3}}""",
+        )
+        val restored = backup.applyWatchBaseline(entry)
+        assertEquals(5, restored.watchFor(1, emptyList()).count)
+        assertEquals(3, restored.watchFor(2, emptyList()).count)
+        assertEquals(1, restored.watchFor(0, emptyList()).count)
+    }
+
+    @Test fun jsonUsesCompatiblePrefixesWhileCurrentRestoreKeepsGapsAndSparseMarks() {
+        val previous = entry.copy(currentEpisode = 5, seasonProgressJson = """{"0":1,"2":4}""")
+        val records = listOf(
+            EpisodeWatch(entry.id, 1, 2, false, 20),
+            EpisodeWatch(entry.id, 1, 8, true, 21),
+            EpisodeWatch(entry.id, 2, 1, false, 22),
+        )
+        val payload = ExportEntry(title = entry.title).withEpisodeWatch(previous, records)
+        val output = ByteArrayOutputStream()
+        LibraryFileExport.write(LibraryExportFormat.JsonFile, AniShelfExport(entries = listOf(payload)), output)
+        val json = Json { ignoreUnknownKeys = true }
+        val text = output.toString("UTF-8")
+
+        val legacy = json.decodeFromString<LegacyExport>(text).entries.single()
+        assertEquals(1, legacy.androidCurrentEpisode)
+        assertEquals(mapOf(0 to 1, 1 to 1, 2 to 0), legacy.androidSeasonProgress)
+        val full = json.decodeFromString<AniShelfExport>(text).entries.single()
+        assertEquals(legacy.androidSeasonProgress, full.seasonWatches().mapValues { it.value.continuous() })
+
+        val imported = full.applyWatchBaseline(entry)
+        val importedMarks = full.watchChanges(entry.id, emptyList())
+        assertEquals(listOf(1, 3, 4, 5, 8), (1..9).filter(imported.watchFor(1, importedMarks)::watched))
+        assertEquals(listOf(2, 3, 4), (1..5).filter(imported.watchFor(2, importedMarks)::watched))
+    }
+
+    @Test fun mergingSparseBackupPreservesLocalLegacyProgressInUnspecifiedSeasons() {
+        val local = entry.copy(currentEpisode = 5, seasonProgressJson = """{"2":4}""")
+        val sourceMarks = listOf(EpisodeWatch(entry.id, 1, 8, true, 10))
+        val backup = ExportEntry(title = entry.title).withEpisodeWatch(entry, sourceMarks)
+        assertEquals(0, backup.androidCurrentEpisode)
+        val restored = backup.applyWatchBaseline(local)
+        val rows = backup.watchChanges(local.id, emptyList())
+        assertEquals(listOf(1, 2, 3, 4, 5, 8), (1..9).filter(restored.watchFor(1, rows)::watched))
+        assertEquals(4, restored.watchFor(2, rows).count)
+    }
+
+    @Test fun laterBackupAppliesUndoAcrossDevicesAndRejectsTheStaleBackup() {
+        val source = entry.copy(currentEpisode = 5)
+        val previous = EpisodeWatch(entry.id, 1, 3, false, 5)
+        val edits = watchEdits(source, 1, setOf(3, 8), true, listOf(previous), 20) +
+            watchEdits(source, 1, setOf(2), false, listOf(previous), 20)
+        val beforeUndo = ExportEntry(title = entry.title).withEpisodeWatch(source, edits.map { it.after })
+        val destinationId = 56L
+        val imported = beforeUndo.watchChanges(destinationId, emptyList())
+        val undone = edits.stillCurrent(edits.map { it.after }).map { it.restoredAt(20) }
+        val afterUndo = ExportEntry(title = entry.title).withEpisodeWatch(source, undone)
+        val merged = afterUndo.watchChanges(destinationId, imported)
+        assertEquals(3, merged.size)
+        assertTrue(merged.all { it.entryId == destinationId && it.updatedAt > 20 })
+        val restored = afterUndo.applyWatchBaseline(entry.copy(id = destinationId)).watchFor(1, merged)
+        assertTrue(restored.watched(2))
+        assertFalse(restored.watched(3))
+        assertFalse(restored.watched(8))
+        assertTrue(beforeUndo.watchChanges(destinationId, merged).isEmpty())
+        assertTrue(afterUndo.watchChanges(destinationId, merged).isEmpty())
+    }
+
+    @Test fun completionBecomesInvalidIfAnEpisodeIsUnmarkedOrStatusChanges() {
+        val season = entry.copy(animeType = "season", seasonNumber = 1, totalEpisodes = 3,
+            currentEpisode = 2, watchStatus = WatchStatus.WATCHING.raw)
+        val last = watchEdits(season, 1, setOf(3), true, emptyList(), 30).single().after
+        assertTrue(season.canConfirmWatchCompletion(listOf(last)))
+        val gap = watchEdits(season, 1, setOf(1), false, listOf(last), 31).single().after
+        assertFalse(season.canConfirmWatchCompletion(listOf(last, gap)))
+        assertFalse(season.copy(watchStatus = WatchStatus.DROPPED.raw).canConfirmWatchCompletion(listOf(last)))
+    }
+
+    @Test fun refreshBypassesFullCacheAndNewSeasonTotalsInvalidateOldCache() {
+        val cached = (1..11).map { EpisodeInfo(it, title = "Episode $it") }
+        assertTrue(canUseSeasonCache(cached, 11, emptySet(), force = false))
+        assertFalse(canUseSeasonCache(cached, 11, emptySet(), force = true))
+        assertFalse(canUseSeasonCache(cached, 12, emptySet(), force = false))
+        assertFalse(canUseSeasonCache(cached, null, setOf(12), force = false))
+    }
+
+    @Serializable
+    private data class LegacyExport(val entries: List<LegacyEntry>)
+
+    @Serializable
+    private data class LegacyEntry(val androidCurrentEpisode: Int?, val androidSeasonProgress: Map<Int, Int>?)
 }

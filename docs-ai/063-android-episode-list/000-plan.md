@@ -23,3 +23,4 @@ Check sparse records, legacy data, specials, filtering and long seasons. Preserv
 - 2026-12-27 — [Sheet gesture handling, compact controls and artwork color](002-sheet-gestures.md)
 - 2026-12-27 · [Active season and episode navigation](003-active-season.md)
 - 2026-12-27 · [Pinned episode controls and sheet dismissal](004-pinned-episode-controls.md)
+- 2026-12-27 · [Episode progress compatibility](005-progress-compatibility.md)

@@ -8,6 +8,8 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 @Entity(
     tableName = "episode_watch",
@@ -44,9 +46,6 @@ interface EpisodeWatchDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(records: List<EpisodeWatch>)
-
-    @Query("DELETE FROM episode_watch WHERE entryId = :id AND season = :season AND number = :number")
-    suspend fun remove(id: Long, season: Int, number: Int)
 }
 
 // A legacy prefix stays immutable. Explicit false values represent gaps inside it.
@@ -76,12 +75,52 @@ internal fun EntryEntity.watchFor(season: Int, rows: List<EpisodeWatch>) = Seaso
 )
 
 internal fun ExportEntry.seasonWatches(): Map<Int, SeasonWatch> {
-    val defaults = androidSeasonProgress.orEmpty().toMutableMap()
-    androidCurrentEpisode?.let { defaults.putIfAbsent(seasonNumber ?: 1, it) }
+    val defaults = androidEpisodeWatchBaselineV1 ?: androidSeasonProgress.orEmpty().toMutableMap().apply {
+        androidCurrentEpisode?.let { putIfAbsent(seasonNumber ?: 1, it) }
+    }
     val overrides = androidEpisodeWatch.groupBy { it.season }
     return (defaults.keys + overrides.keys).associateWith { season ->
         SeasonWatch(defaults[season] ?: 0, overrides[season].orEmpty().associate { it.number to it.watched })
     }
+}
+
+internal fun ExportEntry.withEpisodeWatch(entry: EntryEntity, rows: List<EpisodeWatch>): ExportEntry {
+    val main = entry.seasonNumber ?: 1
+    val baseline = MetadataCodec.seasonProgress(entry).filterKeys { it >= 0 }.toMutableMap()
+    entry.currentEpisode?.let { baseline.putIfAbsent(main, it) }
+    if (baseline.isEmpty() && rows.isEmpty()) return this
+    val full = copy(
+        androidEpisodeWatchBaselineV1 = baseline,
+        androidEpisodeWatch = rows.map { ExportWatch(it.season, it.number, it.watched, it.updatedAt) },
+    )
+    val compatible = full.seasonWatches().mapValues { it.value.continuous() }
+    return full.copy(
+        androidCurrentEpisode = compatible[main],
+        androidSeasonProgress = compatible,
+    )
+}
+
+internal fun ExportEntry.applyWatchBaseline(entry: EntryEntity): EntryEntity {
+    val versioned = androidEpisodeWatchBaselineV1
+    val main = seasonNumber ?: 1
+    val current = if (versioned != null) versioned[main] else androidCurrentEpisode
+    val progress = if (versioned != null) MetadataCodec.seasonProgress(entry) + versioned else androidSeasonProgress
+    return entry.copy(
+        currentEpisode = current?.coerceAtLeast(0) ?: entry.currentEpisode,
+        seasonProgressJson = progress?.let {
+            Json.encodeToString(it.filterKeys { season -> season >= 0 }.mapValues { (_, count) -> count.coerceAtLeast(0) })
+        } ?: entry.seasonProgressJson,
+    )
+}
+
+internal fun ExportEntry.watchChanges(entryId: Long, records: List<EpisodeWatch>): List<EpisodeWatch> {
+    val local = records.associateBy { it.season to it.number }
+    return androidEpisodeWatch
+        .filter { it.season >= 0 && it.number > 0 && it.updatedAt in 0 until Long.MAX_VALUE }
+        .sortedByDescending { it.updatedAt }
+        .distinctBy { it.season to it.number }
+        .filter { (local[it.season to it.number]?.updatedAt ?: -1L) < it.updatedAt }
+        .map { EpisodeWatch(entryId, it.season, it.number, it.watched, it.updatedAt) }
 }
 
 internal data class WatchBatch(
@@ -112,7 +151,13 @@ internal fun EntryEntity.watchCompleted(rows: List<EpisodeWatch>): Boolean {
     }
 }
 
-internal data class WatchEdit(val before: EpisodeWatch?, val after: EpisodeWatch)
+internal fun EntryEntity.canConfirmWatchCompletion(rows: List<EpisodeWatch>): Boolean =
+    watchStatus == WatchStatus.WATCHING.raw && watchCompleted(rows)
+
+internal data class WatchEdit(val previouslyWatched: Boolean, val after: EpisodeWatch) {
+    fun restoredAt(now: Long): EpisodeWatch =
+        after.copy(watched = previouslyWatched, updatedAt = maxOf(now, after.updatedAt + 1))
+}
 
 internal fun watchEdits(
     entry: EntryEntity,
@@ -127,9 +172,10 @@ internal fun watchEdits(
     val prefix = entry.progressForSeason(season)
     return numbers.mapNotNull { number ->
         val old = previous[number]
-        if ((old?.watched ?: (number <= prefix)) == watched) return@mapNotNull null
+        val previousValue = old?.watched ?: (number <= prefix)
+        if (previousValue == watched) return@mapNotNull null
         val stamp = maxOf(now, (old?.updatedAt ?: 0L) + 1)
-        WatchEdit(old, EpisodeWatch(entry.id, season, number, watched, stamp))
+        WatchEdit(previousValue, EpisodeWatch(entry.id, season, number, watched, stamp))
     }
 }
 

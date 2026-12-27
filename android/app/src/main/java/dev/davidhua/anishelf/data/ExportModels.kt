@@ -43,6 +43,8 @@ data class ExportEntry(
     val androidCurrentEpisode: Int? = null,
     val androidSeasonProgress: Map<Int, Int>? = null,
     val androidEpisodeWatch: List<ExportWatch> = emptyList(),
+    // Presence identifies backups whose legacy fields are projections, rather than the override baseline.
+    val androidEpisodeWatchBaselineV1: Map<Int, Int>? = null,
     val bookmarkedEpisodes: List<ExportAnchor> = emptyList(),
     val categoryNames: List<String> = emptyList(),
     val tmdbId: Int? = null,

@@ -68,6 +68,15 @@ internal fun isContinuousRange(numbers: List<Int>, first: Int?, last: Int?): Boo
     return start >= 0 && end >= start && end - start == last - first
 }
 
+internal const val MaxManualWatchEpisodes = 1000
+
+internal fun manualWatchRange(first: String, last: String): IntRange? {
+    val start = first.trim().toIntOrNull()?.takeIf { it > 0 } ?: return null
+    val end = if (last.isBlank()) start else last.trim().toIntOrNull() ?: return null
+    if (end < start || end - start >= MaxManualWatchEpisodes) return null
+    return start..end
+}
+
 internal fun episodeAnchor(episodes: List<EpisodeInfo>, number: Int): Int {
     val index = episodes.binarySearchBy(number) { it.number }
     if (index >= 0) return index
