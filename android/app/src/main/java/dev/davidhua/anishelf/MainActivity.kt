@@ -82,6 +82,7 @@ import dev.davidhua.anishelf.ui.CategoryDetailScreen
 import dev.davidhua.anishelf.ui.CategoryDetailViewModel
 import dev.davidhua.anishelf.ui.DetailViewModel
 import dev.davidhua.anishelf.ui.EntryDetailScreen
+import dev.davidhua.anishelf.ui.EpisodesScreen
 import dev.davidhua.anishelf.ui.EpisodeDetailScreen
 import dev.davidhua.anishelf.ui.EpisodeDetailViewModel
 import dev.davidhua.anishelf.ui.LibraryScreen
@@ -383,22 +384,39 @@ private fun AppRoot(reduceAnimations: Boolean) {
             composable("entry/{id}", arguments = listOf(navArgument("id") { type = NavType.LongType })) { entry ->
                 val vm: DetailViewModel = viewModel()
                 val entryId = entry.arguments?.getLong("id") ?: 0L
-                val reopenEpisodes by entry.savedStateHandle
-                    .getStateFlow("reopenEpisodes", false)
-                    .collectAsStateWithLifecycle(minActiveState = androidx.lifecycle.Lifecycle.State.RESUMED)
                 EntryDetailScreen(
                     vm = vm,
                     onBack = { nav.popBackStack() },
                     onOpenEntry = { id -> nav.navigate("entry/$id") },
-                    onOpenEpisode = { season, number ->
-                        entry.savedStateHandle["reopenEpisodes"] = true
-                        nav.navigate("episode/$entryId/$season/$number")
+                    onOpenEpisodes = { season ->
+                        nav.navigate("episodes/$entryId?season=${season ?: -1}") { launchSingleTop = true }
                     },
                     onOpenNotebook = { season, number -> nav.navigate("notebook/$entryId/$season/$number") },
                     onOpenUrl = { url -> openExternal(context, url) },
                     onOpenCategory = { id -> nav.navigate("category/$id") },
-                    reopenEpisodes = reopenEpisodes,
-                    onReopenConsumed = { entry.savedStateHandle["reopenEpisodes"] = false },
+                )
+            }
+
+            composable(
+                route = "episodes/{id}?season={season}",
+                arguments = listOf(
+                    navArgument("id") { type = NavType.LongType },
+                    navArgument("season") { type = NavType.IntType; defaultValue = -1 },
+                ),
+            ) { episodes ->
+                val id = requireNotNull(episodes.arguments).getLong("id")
+                val season = episodes.arguments?.getInt("season")?.takeIf { it >= 0 }
+                val detailEntry = remember(episodes) {
+                    runCatching { nav.getBackStackEntry("entry/$id") }.getOrNull()
+                }
+                val vm: DetailViewModel = viewModel(viewModelStoreOwner = detailEntry ?: episodes)
+                EpisodesScreen(
+                    vm = vm,
+                    initialSeason = season,
+                    onBack = { nav.popBackStack() },
+                    onOpenEpisode = { episodeSeason, number ->
+                        nav.navigate("episode/$id/$episodeSeason/$number") { launchSingleTop = true }
+                    },
                 )
             }
 
@@ -436,9 +454,19 @@ private fun AppRoot(reduceAnimations: Boolean) {
                     navArgument("season") { type = NavType.IntType },
                     navArgument("number") { type = NavType.IntType },
                 ),
-            ) {
+            ) { episode ->
                 val vm: EpisodeDetailViewModel = viewModel()
+                val detailEntry = remember(episode) {
+                    val id = episode.arguments?.getLong("id")
+                    id?.let { runCatching { nav.getBackStackEntry("entry/$it") }.getOrNull() }
+                }
+                val posterAccent = if (detailEntry != null) {
+                    val detailVm: DetailViewModel = viewModel(viewModelStoreOwner = detailEntry)
+                    val accent by detailVm.posterAccent.collectAsStateWithLifecycle()
+                    accent
+                } else null
                 EpisodeDetailScreen(
+                    posterAccent = posterAccent,
                     vm = vm,
                     onBack = { nav.popBackStack() },
                     onOpenNotebook = { number ->

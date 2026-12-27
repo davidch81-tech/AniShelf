@@ -1,6 +1,7 @@
 package dev.davidhua.anishelf.ui
 
 import android.app.Application
+import dev.davidhua.anishelf.data.WatchBatch
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -180,7 +181,7 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
                 val bitmap = drawable.toBitmap(48, 48)
                 dominantColor(bitmap)
             }.getOrNull()
-            if (color != null) _posterAccent.value = color
+            if (accentKey == url && _detailColorMode.value == "poster") _posterAccent.value = color
         }
     }
 
@@ -349,22 +350,55 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
         viewModelScope.launch { repository.setDates(id, current.dateStarted, value) }
     }
 
-    fun changeSeasonProgress(season: Int, delta: Int) {
-        viewModelScope.launch { repository.changeSeasonProgress(id, season, delta) }
+    internal val watchRows = repository.observeWatch(id)
+        .stateIn(viewModelScope, SharingStarted.Lazily, null)
+
+    internal var episodeLayout: EpisodeLayout
+        get() = EpisodeLayout.entries.find { it.name == container.prefs.episodeLayout } ?: EpisodeLayout.List
+        set(value) { container.prefs.episodeLayout = value.name }
+
+    private val _completionPrompt = MutableStateFlow(false)
+    internal val completionPrompt = _completionPrompt.asStateFlow()
+
+    internal fun finishCompletion(confirm: Boolean) {
+        _completionPrompt.value = false
+        if (confirm) setStatus(WatchStatus.WATCHED)
     }
 
-    fun setSeasonProgress(season: Int, episode: Int) {
-        viewModelScope.launch { repository.setSeasonProgress(id, season, episode) }
+    private val pendingUndo = MutableStateFlow<WatchBatch?>(null)
+    internal val undo = pendingUndo.asStateFlow()
+
+    internal fun dismissUndo(batch: WatchBatch) {
+        if (pendingUndo.compareAndSet(batch, null) && batch.completed) _completionPrompt.value = true
     }
 
-    fun changeProgress(delta: Int) {
-        val current = entry.value ?: return
-        val target = (current.currentEpisode ?: 0) + delta
-        viewModelScope.launch { repository.setProgress(id, target) }
+    internal fun undoWatch(batch: WatchBatch) {
+        if (!pendingUndo.compareAndSet(batch, null)) return
+        updateWatch {
+            val count = repository.undoEpisodes(id, batch)
+            _events.emit("已撤销 $count 集的更改")
+        }
     }
 
-    fun setProgress(episode: Int) {
-        viewModelScope.launch { repository.setProgress(id, episode) }
+    internal fun markEpisodes(season: Int, numbers: Set<Int>, watched: Boolean, batch: Boolean) {
+        updateWatch {
+            val changes = repository.markEpisodes(id, season, numbers, watched)
+            if (changes.edits.isEmpty()) _events.emit("观看状态已是目标状态")
+            else if (batch) pendingUndo.value = changes
+            else _completionPrompt.value = changes.completed
+        }
+    }
+
+    private fun updateWatch(block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                _events.emit("观看记录更新失败，请重试")
+            }
+        }
     }
 
     fun delete(onDone: () -> Unit) {

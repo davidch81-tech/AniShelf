@@ -298,7 +298,7 @@ class TmdbClient(
                     tmdbSeasonId = season.int("id"),
 
                 )
-            }?.filter { it.seasonNumber > 0 }.orEmpty(),
+            }?.filter { it.seasonNumber > 0 || (it.seasonNumber == 0 && it.episodeCount > 0) }.orEmpty(),
             genres = parseGenres(o),
             tagline = tagline,
             originalLanguage = original,

@@ -42,6 +42,7 @@ data class ExportEntry(
     val episodeNotes: List<ExportEpisodeNote> = emptyList(),
     val androidCurrentEpisode: Int? = null,
     val androidSeasonProgress: Map<Int, Int>? = null,
+    val androidEpisodeWatch: List<ExportWatch> = emptyList(),
     val bookmarkedEpisodes: List<ExportAnchor> = emptyList(),
     val categoryNames: List<String> = emptyList(),
     val tmdbId: Int? = null,

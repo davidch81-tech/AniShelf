@@ -38,6 +38,10 @@ class Prefs(context: Context) {
         local.edit().putBoolean("first_run_complete", true).apply()
     }
 
+    var episodeLayout: String
+        get() = sp.getString("episode_layout", "List").orEmpty()
+        set(value) = sp.edit().putString("episode_layout", value).apply()
+
     var airingTimeLookup: Boolean
         get() = sp.getBoolean("airing_time_lookup", true)
         set(value) = sp.edit().putBoolean("airing_time_lookup", value).apply()

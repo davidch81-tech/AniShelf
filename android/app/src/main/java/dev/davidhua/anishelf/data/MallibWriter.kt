@@ -93,8 +93,7 @@ internal object MallibWriter {
                             put("ZGENREIDS", appleStringArray(emptyList()).encodeToByteArray())
                         })
                     }
-                    val progress = entry.androidSeasonProgress.orEmpty().toMutableMap()
-                    entry.androidCurrentEpisode?.let { progress.putIfAbsent(entry.seasonNumber ?: 1, it) }
+                    val progress = entry.seasonWatches().mapValues { it.value.continuous() }
                     progress.forEach { (season, watched) ->
                         db.insertOrThrow("ZANIMEENTRYEPISODEPROGRESS", null, modelRow(++progressId, 4).apply {
                             put("ZENTRY", id)

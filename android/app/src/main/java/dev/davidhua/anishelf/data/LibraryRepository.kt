@@ -12,6 +12,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -47,7 +49,19 @@ class LibraryRepository(
     // encodeDefaults：导出 JSON 时把空列表/false/0 也写出来，保证和 iOS 格式一致
     private val json = Json { ignoreUnknownKeys = true; isLenient = true; encodeDefaults = true }
 
-    fun observeEntries(): Flow<List<EntryEntity>> = entries.observeAll()
+    private val watch = db.episodeWatchDao()
+
+    // List consumers display counts. Detail and backup paths read the original prefix from Room.
+    fun observeEntries(): Flow<List<EntryEntity>> =
+        combine(entries.observeAll(), watch.observeMainSeasons()) { library, records ->
+            val byEntry = records.groupBy { it.entryId }
+            library.map { entry ->
+                val rows = byEntry[entry.id] ?: return@map entry
+                entry.copy(currentEpisode = entry.watchFor(entry.seasonNumber ?: 1, rows).count)
+            }
+        }.flowOn(Dispatchers.Default)
+
+    internal fun observeWatch(id: Long) = watch.observe(id)
 
     fun observeEntry(id: Long): Flow<EntryEntity?> = entries.observeById(id)
 
@@ -255,12 +269,7 @@ class LibraryRepository(
     private fun buildSeasonList(detail: TvDetails): List<SeasonSummary> {
         val parsed = detail.seasonsList
         val declared = detail.seasons ?: 0
-        if (declared <= parsed.size) return parsed
-        val episodesPerSeason = if (declared > 0 && (detail.totalEpisodes ?: 0) > 0) {
-            (detail.totalEpisodes!! + declared - 1) / declared
-        } else {
-            0
-        }
+        if (declared <= parsed.count { it.seasonNumber > 0 }) return parsed
         val existingNumbers = parsed.map { it.seasonNumber }.toSet()
         val missing = (1..declared)
             .filter { it !in existingNumbers }
@@ -268,7 +277,7 @@ class LibraryRepository(
                 SeasonSummary(
                     seasonNumber = number,
                     name = "第 $number 季",
-                    episodeCount = episodesPerSeason,
+                    episodeCount = 0,
                 )
             }
         return (parsed + missing).sortedBy { it.seasonNumber }
@@ -294,40 +303,19 @@ class LibraryRepository(
         val tmdbId = entry.tmdbId
             ?: return@withContext Result.failure(IllegalStateException("这条还没有匹配到 TMDb"))
         val existing = MetadataCodec.seasons(entry)
-        if (!force && existing.size >= 2) return@withContext Result.success(existing.size)
+        if (!force && existing.count { it.seasonNumber > 0 } >= 2) return@withContext Result.success(existing.size)
         val detail = runCatching { tmdb.tvDetails(tmdbId) }
             .getOrElse { return@withContext Result.failure(it) }
         val fullSeasons = buildSeasonList(detail)
         if (fullSeasons.isNotEmpty()) {
-            entries.update(
-                entry.copy(
+            db.withTransaction {
+                val current = entries.getById(entryId) ?: return@withTransaction
+                if (current.tmdbId != tmdbId) return@withTransaction
+                entries.update(current.copy(
                     seasonsJson = json.encodeToString(fullSeasons),
-                    totalEpisodes = detail.totalEpisodes ?: entry.totalEpisodes,
+                    totalEpisodes = detail.totalEpisodes ?: current.totalEpisodes,
                     updatedAt = System.currentTimeMillis(),
-                ),
-            )
-        }
-        // 顺手把每个季的分集灌进缓存，这样即使季列表缺失，也能从分集反推出每一季
-        runCatching {
-            val cached = MetadataCodec.episodes(entry)
-            val missingSeasons = fullSeasons
-                .map { it.seasonNumber }
-                .filter { number -> cached.none { it.seasonNumber == number } }
-            if (missingSeasons.isNotEmpty() && missingSeasons.size <= 8) {
-                val extra = missingSeasons.flatMap { number ->
-                    runCatching { tmdb.seasonEpisodes(tmdbId, number) }.getOrDefault(emptyList())
-                }
-                if (extra.isNotEmpty()) {
-                    val merged = (cached + extra)
-                        .distinctBy { it.seasonNumber to it.number }
-                        .sortedWith(compareBy({ it.seasonNumber }, { it.number }))
-                    entries.update(
-                        entry.copy(
-                            episodesJson = json.encodeToString(merged),
-                            updatedAt = System.currentTimeMillis(),
-                        ),
-                    )
-                }
+                ))
             }
         }
         Result.success(if (fullSeasons.isNotEmpty()) fullSeasons.size else existing.size)
@@ -343,7 +331,11 @@ class LibraryRepository(
         val entry = entries.getById(entryId) ?: return@withContext
         val tmdbId = entry.tmdbId ?: return@withContext
         val cached = MetadataCodec.episodes(entry).filter { it.seasonNumber == seasonNumber }
-        if (cached.isNotEmpty() && cached.map { it.number }.containsAll(requiredEpisodes)) return@withContext
+        val expected = MetadataCodec.seasons(entry).find { it.seasonNumber == seasonNumber }?.episodeCount
+            ?: entry.totalEpisodes?.takeIf { entry.animeType == "season" && entry.seasonNumber == seasonNumber }
+        if (cached.isNotEmpty() && cached.size >= (expected ?: 0) &&
+            cached.map { it.number }.containsAll(requiredEpisodes)
+        ) return@withContext
         val fresh = try {
             tmdb.seasonEpisodes(tmdbId, seasonNumber)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -542,6 +534,16 @@ class LibraryRepository(
                 )
                 val entryId = if (existing == null) entries.insert(entity) else existing.id.also { entries.update(entity) }
 
+                if (item.androidEpisodeWatch.isNotEmpty()) {
+                    val local = watch.records(entryId).associateBy { it.season to it.number }
+                    val changes = item.androidEpisodeWatch
+                        .filter { it.season >= 0 && it.number > 0 && it.updatedAt in 0 until Long.MAX_VALUE }
+                        .sortedByDescending { it.updatedAt }
+                        .distinctBy { it.season to it.number }
+                        .filter { (local[it.season to it.number]?.updatedAt ?: -1L) < it.updatedAt }
+                        .map { EpisodeWatch(entryId, it.season, it.number, it.watched, it.updatedAt) }
+                    watch.put(changes)
+                }
                 val currentNotes = notes.getFor(entryId).associateBy { it.seasonNumber to it.episodeNumber }
                 val importedNotes = item.episodeNotes.filter { it.text.isNotBlank() && it.anchor.episodeNumber > 0 }
                     .mapNotNull { note ->
@@ -752,7 +754,12 @@ class LibraryRepository(
                             productionCompaniesJson = json.encodeToString(detail.productionCompanies),
                             releaseDate = current.releaseDate?.takeIf(String::isNotBlank) ?: detail.releaseDate?.takeIf(String::isNotBlank),
                             tagline = tagline ?: current.tagline,
-                            episodesJson = if (allEpisodes.isEmpty()) current.episodesJson else json.encodeToString(allEpisodes),
+                            episodesJson = if (allEpisodes.isEmpty()) current.episodesJson else {
+                                // A partial refresh can omit specials or seasons fetched while it was in flight.
+                                val refreshed = allEpisodes.map { it.seasonNumber }.toSet()
+                                val retained = MetadataCodec.episodes(current).filter { it.seasonNumber !in refreshed }
+                                json.encodeToString(allEpisodes + retained)
+                            },
                             totalEpisodes = when {
                                 current.animeType == "season" && episodes.isNotEmpty() -> episodes.size
                                 detail.totalEpisodes != null && detail.totalEpisodes > 0 -> detail.totalEpisodes
@@ -809,6 +816,9 @@ class LibraryRepository(
                     },
                     bookmarkedEpisodes = favorites.getFor(entry.id).map { ExportAnchor(it.seasonNumber, it.episodeNumber) },
                     categoryNames = refs[entry.id].orEmpty().mapNotNull { categoryNames[it.categoryId] },
+                    androidEpisodeWatch = watch.records(entry.id).map {
+                        ExportWatch(it.season, it.number, it.watched, it.updatedAt)
+                    },
                     androidCurrentEpisode = entry.currentEpisode,
                     androidSeasonProgress = MetadataCodec.seasonProgress(entry).takeIf { it.isNotEmpty() },
                     isRewatching = entry.isRewatching == true,
@@ -849,8 +859,9 @@ class LibraryRepository(
 
     // ---------------------------------------------------------------- 修改
 
-    suspend fun setStatus(id: Long, status: WatchStatus) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(id) ?: return@withContext
+    suspend fun setStatus(id: Long, status: WatchStatus) = db.withTransaction {
+        val entry = entries.getById(id) ?: return@withTransaction
+        if (entry.watchStatus == status.raw) return@withTransaction
         val today = LocalDate.now().toString()
         val updated = when (status) {
             WatchStatus.PLANNED -> entry.copy(
@@ -870,7 +881,13 @@ class LibraryRepository(
             )
             WatchStatus.DROPPED -> entry.copy(watchStatus = status.raw)
         }
-        entries.update(updated.copy(updatedAt = System.currentTimeMillis()))
+        entries.update(updated.copy(
+            isRewatching = entry.isRewatching == true && status == WatchStatus.WATCHING,
+            rewatchCount = if (entry.isRewatching == true && status == WatchStatus.WATCHED) {
+                (entry.rewatchCount ?: 0) + 1
+            } else entry.rewatchCount,
+            updatedAt = System.currentTimeMillis(),
+        ))
     }
 
     suspend fun setScore(id: Long, score: Double?) = withContext(Dispatchers.IO) {
@@ -898,51 +915,42 @@ class LibraryRepository(
         entries.updateNotes(id, text, System.currentTimeMillis())
     }
 
-    suspend fun setSeasonProgress(entryId: Long, season: Int, episode: Int) =
-        editSeasonProgress(entryId, season) { episode }
-
-    suspend fun changeSeasonProgress(entryId: Long, season: Int, delta: Int) =
-        editSeasonProgress(entryId, season) { it + delta }
-
-    private suspend fun editSeasonProgress(entryId: Long, season: Int, transform: (Int) -> Int) {
-        db.withTransaction {
-            val entry = entries.getById(entryId) ?: return@withTransaction
-            val map = MetadataCodec.seasonProgress(entry).toMutableMap()
-            val previousSeason = entry.seasonNumber ?: 1
-            map.putIfAbsent(previousSeason, entry.currentEpisode ?: 0)
-            val max = MetadataCodec.seasons(entry).firstOrNull { it.seasonNumber == season }
-                ?.episodeCount?.takeIf { it > 0 }
-                ?: entry.totalEpisodes?.takeIf { MetadataCodec.seasons(entry).size <= 1 && season == previousSeason && it > 0 }
-                ?: Int.MAX_VALUE
-            val next = transform(entry.progressForSeason(season)).coerceIn(0, max)
-            map[season] = next
-            entries.update(entry.copy(
-                seasonProgressJson = json.encodeToString(map.toMap()),
-                currentEpisode = if (season == previousSeason) next else entry.currentEpisode,
-                watchStatus = if (next > 0 && entry.watchStatus == WatchStatus.PLANNED.raw) WatchStatus.WATCHING.raw else entry.watchStatus,
-                updatedAt = System.currentTimeMillis(),
-            ))
-        }
+    internal suspend fun markEpisodes(
+        id: Long,
+        season: Int,
+        numbers: Set<Int>,
+        watched: Boolean,
+    ): WatchBatch = db.withTransaction {
+        val entry = checkNotNull(entries.getById(id))
+        val now = System.currentTimeMillis()
+        val before = watch.records(id)
+        val edits = watchEdits(entry, season, numbers, watched, before, now)
+        if (edits.isEmpty()) return@withTransaction WatchBatch(emptyList())
+        watch.put(edits.map { it.after })
+        val start = watched && entry.watchStatus == WatchStatus.PLANNED.raw
+        if (start) entries.update(entry.copy(watchStatus = WatchStatus.WATCHING.raw, updatedAt = now))
+        val completed = watched && season > 0 &&
+            (start || entry.watchStatus == WatchStatus.WATCHING.raw) &&
+            !entry.watchCompleted(before) && entry.watchCompleted(watch.records(id))
+        WatchBatch(edits, startedAt = now.takeIf { start }, completed = completed)
     }
 
-    suspend fun setProgress(id: Long, episode: Int) = withContext(Dispatchers.IO) {
-        val entry = entries.getById(id) ?: return@withContext
-        val total = entry.totalEpisodes
-        val clamped = if (total != null && total > 0) episode.coerceIn(0, total) else episode.coerceAtLeast(0)
-        val progress = MetadataCodec.seasonProgress(entry)
-        entries.update(
-            entry.copy(
-                currentEpisode = clamped,
-                seasonProgressJson = if (progress.isEmpty()) entry.seasonProgressJson else
-                    json.encodeToString(progress + ((entry.seasonNumber ?: 1) to clamped)),
-                watchStatus = if (clamped > 0 && entry.watchStatus == WatchStatus.PLANNED.raw) {
-                    WatchStatus.WATCHING.raw
-                } else {
-                    entry.watchStatus
-                },
-                updatedAt = System.currentTimeMillis(),
-            ),
-        )
+    internal suspend fun undoEpisodes(id: Long, batch: WatchBatch): Int = db.withTransaction {
+        val records = watch.records(id)
+        val valid = batch.edits.stillCurrent(records)
+        watch.put(valid.mapNotNull { it.before })
+        for ((before, after) in valid) {
+            if (before == null) watch.remove(id, after.season, after.number)
+        }
+        // Revert an automatic transition only if no subsequent tracking action superseded it.
+        val start = batch.startedAt
+        if (start != null && valid.size == batch.edits.size && records.none { it.updatedAt > start }) {
+            val current = entries.getById(id)
+            if (current?.watchStatus == WatchStatus.WATCHING.raw && current.updatedAt == start) {
+                entries.update(current.copy(watchStatus = WatchStatus.PLANNED.raw))
+            }
+        }
+        valid.size
     }
 
     suspend fun deleteEntry(id: Long) = withContext(Dispatchers.IO) {
