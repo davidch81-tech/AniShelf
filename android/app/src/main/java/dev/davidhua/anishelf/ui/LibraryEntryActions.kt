@@ -2,26 +2,21 @@ package dev.davidhua.anishelf.ui
 
 import androidx.compose.runtime.LaunchedEffect
 import android.graphics.Bitmap
-import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.CollectionsBookmark
-import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarHostState
@@ -33,7 +28,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -105,40 +99,16 @@ internal fun LibraryEntryActions(
             LaunchedEffect(showProviders) { menuScroll.scrollTo(0) }
             Column(Modifier.fillMaxWidth().verticalScroll(menuScroll).padding(bottom = 12.dp)) {
                 if (showProviders) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 24.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        IconButton(onClick = { showProviders = false }) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回作品操作")
-                        }
-                        SheetTitle("搜索平台")
-                    }
-                    Text(
-                        entry.title,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+                    EntryOpenPlatforms(
+                        entry,
+                        loadSocialLinks = vm::socialLinks,
+                        onBack = { showProviders = false },
+                        onOpenUrl = { url ->
+                            showProviders = false
+                            onDismiss()
+                            onOpenUrl(url)
+                        },
                     )
-                    val query = Uri.encode(entry.title)
-                    val providers = listOf(
-                        "哔哩哔哩" to "bilibili://search?keyword=$query",
-                        "YouTube" to "https://www.youtube.com/results?search_query=$query",
-                        "Netflix" to "https://www.netflix.com/search?q=$query",
-                    )
-                    providers.forEach { (name, url) ->
-                        DropdownMenuItem(
-                            text = { Text(name) },
-                            trailingIcon = { Icon(Icons.AutoMirrored.Outlined.OpenInNew, null) },
-                            onClick = {
-                                showProviders = false
-                                onDismiss()
-                                onOpenUrl(url)
-                            },
-                        )
-                    }
                 } else {
                     Text(
                         text = entry.title,

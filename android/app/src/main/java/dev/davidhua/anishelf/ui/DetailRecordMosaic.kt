@@ -222,7 +222,9 @@ internal fun DetailRecordMosaic(
                             Text("我的评分", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                             if (item.score != null) TextButton(onClick = { vm.setScore(null) }) { Text("清除") }
                         }
-                        StarRating(item.score, vm::setScore)
+                        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            StarRating(item.score, vm::setScore)
+                        }
                     }
                     RecordPanel.Progress -> {
                         ChoiceButtons(WatchStatus.entries.map { it to it.label }, status, vm::setStatus)

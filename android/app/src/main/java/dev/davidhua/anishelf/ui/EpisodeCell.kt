@@ -49,7 +49,6 @@ internal fun EpisodeCell(
 ) {
     val colors = MaterialTheme.colorScheme
     val compact = mode == EpisodeLayout.Numbers
-    val quickMark = compact && !selecting
     val corner = if (watched) 40.dp else 12.dp
     val radius = if (reduced) corner else animateDpAsState(corner, label = "观看标记").value
     val tint = when {
@@ -65,7 +64,7 @@ internal fun EpisodeCell(
     val click = Modifier.combinedClickable(
         onClickLabel = if (selecting) "切换选择" else "查看分集详情",
         onClick = onClick,
-        onLongClickLabel = if (quickMark) action else "批量选择",
+        onLongClickLabel = if (selecting) "选中本集" else "批量选择",
         onLongClick = onLongClick,
     ).semantics {
         stateDescription = state

@@ -89,6 +89,11 @@ class LibraryRepository(
 
     internal fun observeWatch(id: Long) = watch.observe(id)
 
+    internal suspend fun socialLinks(entry: EntryEntity): List<TmdbSocialLink> {
+        val tmdbId = entry.tmdbId ?: return emptyList()
+        return tmdb.socialLinks(tmdbId, isMovie = entry.mediaType == "movie" || entry.animeType == "movie")
+    }
+
     fun observeEntry(id: Long): Flow<EntryEntity?> = entries.observeById(id)
 
     internal fun observeNotebookMetadata() = notes.observeNotebookMetadata()
@@ -340,9 +345,18 @@ class LibraryRepository(
     }
 
     /** 确保拿到完整季列表（老条目可能只存了一季）。 */
-    /** 清掉 TMDb 匹配结果，重新搜一次（用于匹配错的作品）。 */
-    suspend fun clearTmdbMatch(entryId: Long) = withContext(Dispatchers.IO) {
-        entries.clearTmdbMatch(entryId, System.currentTimeMillis())
+    suspend fun rematchTmdb(entryId: Long): Boolean = withContext(Dispatchers.IO) {
+        val original = entries.getById(entryId) ?: return@withContext false
+        val hit = matchEntry(original) ?: return@withContext false
+        db.withTransaction {
+            val current = entries.getById(entryId) ?: return@withTransaction false
+            if (current.title != original.title || current.tmdbId != original.tmdbId ||
+                current.mediaType != original.mediaType
+            ) return@withTransaction false
+            entries.clearTmdbMatch(entryId, System.currentTimeMillis())
+            check(applyTmdbMatch(current, hit))
+            true
+        }
     }
 
     suspend fun ensureSeasons(entryId: Long, force: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {

@@ -11,12 +11,7 @@ import dev.davidhua.anishelf.ui.theme.blendSchemes
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import android.content.Context
-import android.content.Intent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,20 +32,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.outlined.LiveTv
 import androidx.compose.material.icons.outlined.MoreHoriz
-import androidx.compose.material.icons.outlined.Movie
-import androidx.compose.material.icons.outlined.PlayCircleOutline
-import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Share
-import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
@@ -201,15 +187,14 @@ internal fun DetailNavigationBar(
 @Composable
 internal fun DetailQuickActions(
     isFavorite: Boolean,
-    activePanel: String?,
-    onSearchClick: () -> Unit,
+    onOpenClick: () -> Unit,
     onShareClick: () -> Unit,
     onFavoriteToggle: () -> Unit,
     onMoreClick: () -> Unit,
 ) {
     val haptics = rememberHaptics()
     data class ActionDef(
-        val key: String,
+        val favorite: Boolean,
         val icon: ImageVector,
         val label: String,
         val checked: Boolean,
@@ -217,10 +202,10 @@ internal fun DetailQuickActions(
     )
 
     val items = listOf(
-        ActionDef("search", Icons.Outlined.Search, "搜索", activePanel == "search", onSearchClick),
-        ActionDef("share", Icons.Outlined.Share, "分享", false, onShareClick),
+        ActionDef(false, Icons.AutoMirrored.Outlined.OpenInNew, "打开", false, onOpenClick),
+        ActionDef(false, Icons.Outlined.Share, "分享", false, onShareClick),
         ActionDef(
-            "fav",
+            true,
             if (isFavorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
             if (isFavorite) "已收藏" else "收藏",
             isFavorite,
@@ -228,7 +213,7 @@ internal fun DetailQuickActions(
             haptics.toggle(!isFavorite)
             onFavoriteToggle()
         },
-        ActionDef("more", Icons.Outlined.MoreHoriz, "更多", activePanel == "more", onMoreClick),
+        ActionDef(false, Icons.Outlined.MoreHoriz, "更多", false, onMoreClick),
     )
 
     BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -261,7 +246,7 @@ internal fun DetailQuickActions(
                                 )
                             }
                         }
-                        if (action.key == "share") {
+                        if (!action.favorite) {
                             Button(
                                 onClick = action.onClick,
                                 modifier = modifier,
@@ -274,19 +259,16 @@ internal fun DetailQuickActions(
                                 content = content,
                             )
                         } else {
-                            val favorite = action.key == "fav"
                             ToggleButton(
                                 checked = action.checked,
                                 onCheckedChange = { action.onClick() },
-                                modifier = if (favorite) modifier else modifier.semantics {
-                                    stateDescription = if (action.checked) "已展开" else "已收起"
-                                },
+                                modifier = modifier,
                                 shapes = shapes,
                                 colors = ToggleButtonDefaults.toggleButtonColors(
                                     containerColor = colors.surfaceContainerHighest,
                                     contentColor = colors.onSurface,
-                                    checkedContainerColor = if (favorite) colors.primary else colors.primaryContainer,
-                                    checkedContentColor = if (favorite) colors.onPrimary else colors.onPrimaryContainer,
+                                    checkedContainerColor = colors.primary,
+                                    checkedContentColor = colors.onPrimary,
                                 ),
                                 contentPadding = padding,
                                 content = content,
@@ -296,116 +278,5 @@ internal fun DetailQuickActions(
                 }
             }
         }
-    }
-}
-
-@Composable
-internal fun DetailActionPanel(
-    panel: String,
-    item: EntryEntity,
-    refreshing: Boolean,
-    onDismiss: () -> Unit,
-    onOpenUrl: (String) -> Unit,
-    onRefresh: () -> Unit,
-    onAddToCategory: () -> Unit,
-    onRematch: () -> Unit,
-    onDelete: () -> Unit,
-) {
-    val encoded = remember(item.title) { android.net.Uri.encode(item.title) }
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = if (panel == "search") "外部平台搜索" else "资料维护",
-                    style = MaterialTheme.typography.titleSmall,
-                    modifier = Modifier.weight(1f),
-                )
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Outlined.Close, contentDescription = "关闭", modifier = Modifier.size(16.dp))
-                }
-            }
-            if (panel == "search") {
-                tmdbPageUrl(item)?.let { url ->
-                    InlinePanelRow(Icons.Outlined.Movie, "TMDb 专页") { onOpenUrl(url) }
-                }
-                InlinePanelRow(Icons.Outlined.PlayCircleOutline, "在 VidHub 搜索") {
-                    onOpenUrl("vidhub://search?keyword=$encoded")
-                }
-                InlinePanelRow(Icons.Outlined.LiveTv, "在 Bilibili 搜索") {
-                    onOpenUrl("bilibili://search?keyword=$encoded")
-                }
-                InlinePanelRow(Icons.Outlined.SmartDisplay, "在 YouTube 搜索") {
-                    onOpenUrl("https://www.youtube.com/results?search_query=$encoded")
-                }
-            } else {
-                InlinePanelRow(
-                    Icons.Outlined.Refresh,
-                    if (refreshing) "正在刷新…" else "刷新元数据",
-                    enabled = !refreshing,
-                    onClick = onRefresh,
-                )
-                InlinePanelRow(Icons.AutoMirrored.Outlined.Label, "添加到分类", onClick = onAddToCategory)
-                InlinePanelRow(Icons.Outlined.Movie, "重新匹配 TMDb", onClick = onRematch)
-                InlinePanelRow(
-                    Icons.Outlined.Delete,
-                    "从资料库删除",
-                    tint = MaterialTheme.colorScheme.error,
-                    onClick = onDelete,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun InlinePanelRow(
-    icon: ImageVector,
-    label: String,
-    enabled: Boolean = true,
-    tint: Color = MaterialTheme.colorScheme.onSurface,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .heightIn(min = 48.dp)
-            .padding(horizontal = 6.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(10.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyMedium,
-            color = if (enabled) tint else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Icon(
-            Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(16.dp),
-        )
-    }
-}
-
-internal fun shareTitle(context: Context, item: EntryEntity) {
-    val text = listOfNotNull(item.title, tmdbPageUrl(item)).joinToString("\n")
-    val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
-    try {
-        context.startActivity(Intent.createChooser(intent, null))
-    } catch (_: android.content.ActivityNotFoundException) {
-        android.widget.Toast.makeText(context, "未找到可分享的应用", android.widget.Toast.LENGTH_SHORT).show()
-    } catch (_: SecurityException) {
-        android.widget.Toast.makeText(context, "系统限制了分享操作", android.widget.Toast.LENGTH_SHORT).show()
     }
 }

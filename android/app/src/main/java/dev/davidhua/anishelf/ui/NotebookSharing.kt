@@ -134,7 +134,7 @@ private fun cleanSharedImages(cache: File, now: Long) {
     }
 }
 
-internal suspend fun withNotebookPreview(cache: File, show: suspend (File) -> Unit) {
+internal suspend fun withSharePreview(cache: File, show: suspend (File) -> Unit) {
     val preview = cache.resolve("notebook-preview/note-${UUID.randomUUID()}.png")
     try {
         show(preview)
@@ -160,7 +160,7 @@ internal fun simpleNotebookPalette(dark: Boolean): NotebookImagePalette = if (da
         Color.rgb(32, 35, 44), Color.rgb(64, 80, 108))
 }
 
-private suspend fun loadShareArtwork(context: Context, url: String?, size: Int): Bitmap? {
+internal suspend fun loadShareArtwork(context: Context, url: String?, size: Int): Bitmap? {
     if (url == null) return null
     return try {
         context.imageLoader.execute(
@@ -357,7 +357,10 @@ internal suspend fun renderNotebookShareImage(
         }
     }
 
-internal suspend fun shareNotebookImage(context: Context, title: String, file: File) {
+internal suspend fun shareNotebookImage(context: Context, title: String, file: File) =
+    sharePngImage(context, title, file, "分享笔记图片")
+
+internal suspend fun sharePngImage(context: Context, title: String, file: File, chooserTitle: String) {
     // The receiver may read the URI after the preview sheet has closed.
     val shared = context.cacheDir.resolve("notebook-share/note-${UUID.randomUUID()}.png")
     try {
@@ -371,7 +374,7 @@ internal suspend fun shareNotebookImage(context: Context, title: String, file: F
             .putExtra(Intent.EXTRA_STREAM, uri)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         intent.clipData = ClipData.newUri(context.contentResolver, title, uri)
-        context.startActivity(Intent.createChooser(intent, "分享笔记图片"))
+        openShareChooser(context, intent, chooserTitle)
     } catch (failure: Exception) {
         withContext(NonCancellable + Dispatchers.IO) { shared.delete() }
         throw failure
@@ -379,8 +382,11 @@ internal suspend fun shareNotebookImage(context: Context, title: String, file: F
 }
 
 @Suppress("DEPRECATION")
-internal suspend fun saveNotebookShareImage(context: Context, source: File) = withContext(Dispatchers.IO) {
-    val name = "AniShelf-${source.nameWithoutExtension}.png"
+internal suspend fun saveShareImageToGallery(
+    context: Context,
+    source: File,
+    name: String = "AniShelf-${source.nameWithoutExtension}.png",
+) = withContext(Dispatchers.IO) {
     val album = "${Environment.DIRECTORY_PICTURES}/AniShelf"
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
         val resolver = context.contentResolver

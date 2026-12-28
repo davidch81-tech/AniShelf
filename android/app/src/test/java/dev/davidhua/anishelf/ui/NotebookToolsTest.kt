@@ -27,7 +27,7 @@ class NotebookToolsTest {
         try {
             val shared = cache.resolve("notebook-share/note-sent.png")
             val job = launch(start = CoroutineStart.UNDISPATCHED) {
-                withNotebookPreview(cache) { preview ->
+                withSharePreview(cache) { preview ->
                     preview.parentFile!!.mkdirs()
                     preview.writeText("preview")
                     preview.copyTo(shared)

@@ -34,6 +34,8 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
     private val ai = container.ai
     private val id: Long = state.get<Long>("id") ?: 0L
 
+    internal suspend fun socialLinks(entry: EntryEntity) = repository.socialLinks(entry)
+
     internal val entryRecord = repository.observeEntry(id).map { LocalRecord(it) }
         .stateIn(viewModelScope, SharingStarted.Lazily, null)
 
@@ -222,17 +224,24 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
     }
 
     fun rematch() {
+        if (_refreshing.value) return
+        _refreshing.value = true
         viewModelScope.launch {
-            runCatching {
-                repository.clearTmdbMatch(id)
-                repository.enrich(id, force = true)
-                repository.ensureSeasons(id)
-            }.onSuccess {
-                val item = entry.value
-                _events.emit(
-                    if (item?.tmdbId != null) "已重新匹配：${item.title}" else "重新匹配失败，请检查网络或 API Key",
-                )
-            }.onFailure { _events.emit(it.message ?: "重新匹配失败") }
+            try {
+                if (repository.rematchTmdb(id)) {
+                    repository.enrich(id, force = true)
+                    repository.ensureSeasons(id)
+                    _events.emit("已更新 TMDb 匹配")
+                } else {
+                    _events.emit("未找到可用的 TMDb 匹配，请检查网络或 API Key")
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _events.emit("重新匹配失败，请重试")
+            } finally {
+                _refreshing.value = false
+            }
         }
     }
 

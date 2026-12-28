@@ -492,14 +492,20 @@ private fun AppRoot(reduceAnimations: Boolean) {
                     navArgument("number") { type = NavType.IntType },
                 ),
             ) { episode ->
+                val id = requireNotNull(episode.arguments).getLong("id")
                 val vm: EpisodeDetailViewModel = viewModel()
                 EpisodeDetailScreen(
                     posterAccent = detailArtworkViewModel(nav, episode)?.posterAccent,
                     vm = vm,
                     onBack = { nav.popBackStack() },
                     onOpenNotebook = { number ->
-                        val id = vm.entry.value?.id
-                        if (id != null) nav.navigate("notebook/$id/${vm.season}/$number")
+                        val entryId = vm.entry.value?.id
+                        if (entryId != null) nav.navigate("notebook/$entryId/${vm.season}/$number")
+                    },
+                    onOpenSeasonEpisode = { season, number ->
+                        nav.navigate("episode/$id/$season/$number") {
+                            popUpTo(episode.destination.id) { inclusive = true }
+                        }
                     },
                 )
             }

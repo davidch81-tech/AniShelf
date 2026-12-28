@@ -3,9 +3,10 @@ package dev.davidhua.anishelf.ui
 import androidx.compose.ui.semantics.semantics
 import dev.davidhua.anishelf.ui.theme.GroupedItemSpacing
 import dev.davidhua.anishelf.ui.theme.ArtworkColorTheme
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,7 +60,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -70,6 +70,8 @@ import coil.compose.SubcomposeAsyncImage
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.MetadataCodec
 import java.time.LocalDate
+
+private enum class DetailActionSheet { Open, Share, More, Match }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -111,9 +113,7 @@ fun EntryDetailScreen(
             else (listState.firstVisibleItemScrollOffset / collapseDistance).coerceIn(0f, 1f)
         }
     }
-    var actionPanel by rememberSaveable { mutableStateOf<String?>(null) }
-    BackHandler(enabled = actionPanel != null) { actionPanel = null }
-    val context = LocalContext.current
+    var actionSheet by rememberSaveable { mutableStateOf<DetailActionSheet?>(null) }
 
     ArtworkColorTheme(colors = detailScheme) {
         DetailCompletionPrompt(vm)
@@ -158,49 +158,14 @@ fun EntryDetailScreen(
                         }
                         item("identity") { DetailIdentity(item, showDetailLogo) }
                         item("actions") {
-                            Column(
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
+                            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                                 DetailQuickActions(
                                     isFavorite = item.favorite,
-                                    activePanel = actionPanel,
-                                    onSearchClick = { actionPanel = "search".takeUnless { it == actionPanel } },
-                                    onShareClick = {
-                                        actionPanel = null
-                                        shareTitle(context, item)
-                                    },
+                                    onOpenClick = { actionSheet = DetailActionSheet.Open },
+                                    onShareClick = { actionSheet = DetailActionSheet.Share },
                                     onFavoriteToggle = vm::toggleFavorite,
-                                    onMoreClick = { actionPanel = "more".takeUnless { it == actionPanel } },
+                                    onMoreClick = { actionSheet = DetailActionSheet.More },
                                 )
-                                actionPanel?.let { panel ->
-                                    DetailActionPanel(
-                                        panel = panel,
-                                        item = item,
-                                        refreshing = refreshing,
-                                        onDismiss = { actionPanel = null },
-                                        onOpenUrl = { url ->
-                                            actionPanel = null
-                                            onOpenUrl(url)
-                                        },
-                                        onRefresh = {
-                                            actionPanel = null
-                                            vm.refreshData()
-                                        },
-                                        onAddToCategory = {
-                                            actionPanel = null
-                                            showCategories = true
-                                        },
-                                        onRematch = {
-                                            actionPanel = null
-                                            vm.rematch()
-                                        },
-                                        onDelete = {
-                                            actionPanel = null
-                                            showDelete = true
-                                        },
-                                    )
-                                }
                             }
                         }
                         item("record") {
@@ -221,6 +186,38 @@ fun EntryDetailScreen(
                     }
                     DetailNavigationBar(item.title, scrollProgress, reduceMotion, onBack)
                 }
+            }
+        }
+
+        if (entry != null) {
+            val dismiss = { actionSheet = null }
+            when (actionSheet) {
+                DetailActionSheet.Open -> AppSheet(onDismiss = dismiss) {
+                    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+                        EntryOpenPlatforms(entry, loadSocialLinks = vm::socialLinks, onOpenUrl = { url ->
+                            dismiss()
+                            onOpenUrl(url)
+                        })
+                    }
+                }
+                DetailActionSheet.Share -> EntryShareSheet(entry, onDismiss = dismiss)
+                DetailActionSheet.More -> DetailMaintenanceSheet(
+                    refreshing = refreshing,
+                    onDismiss = dismiss,
+                    onViewMatch = { actionSheet = DetailActionSheet.Match },
+                    onRefresh = { dismiss(); vm.refreshData() },
+                    onAddToCategory = { dismiss(); showCategories = true },
+                    onDelete = { dismiss(); showDelete = true },
+                )
+                DetailActionSheet.Match -> EntryMatchSheet(
+                    entry = entry,
+                    refreshing = refreshing,
+                    onDismiss = dismiss,
+                    onBack = { actionSheet = DetailActionSheet.More },
+                    onOpenUrl = { url -> dismiss(); onOpenUrl(url) },
+                    onRematch = { dismiss(); vm.rematch() },
+                )
+                null -> Unit
             }
         }
 

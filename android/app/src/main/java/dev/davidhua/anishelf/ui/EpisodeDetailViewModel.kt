@@ -83,15 +83,29 @@ class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : Androi
         _episodeError.value = null
         episodeJob = viewModelScope.launch {
             try {
-                repository.loadSeasonEpisodes(entryId, season, setOf(number), reportFailure = true)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _episodeError.value = getApplication<Application>()
-                    .networkFailure("无法加载分集，请检查网络或 TMDb 配置。")
+                _episodeError.value = fetchEpisodes(season, setOf(number))
             } finally {
                 _loadingEpisodes.value = false
             }
+        }
+    }
+
+    private var checkedSeasonCatalog = false
+
+    internal suspend fun ensurePickerSeasons() {
+        if (!checkedSeasonCatalog) checkedSeasonCatalog = repository.ensureSeasons(entryId).isSuccess
+    }
+
+    internal suspend fun loadPickerSeason(seasonNumber: Int): String? = fetchEpisodes(seasonNumber)
+
+    private suspend fun fetchEpisodes(seasonNumber: Int, required: Set<Int> = emptySet()): String? {
+        return try {
+            repository.loadSeasonEpisodes(entryId, seasonNumber, required, reportFailure = true)
+            null
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            getApplication<Application>().networkFailure("无法加载分集，请检查网络或 TMDb 配置。")
         }
     }
 
