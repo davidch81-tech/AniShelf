@@ -59,6 +59,7 @@ import dev.davidhua.anishelf.data.MetadataCodec
 import dev.davidhua.anishelf.data.SeasonSummary
 import dev.davidhua.anishelf.data.SeasonWatch
 import dev.davidhua.anishelf.data.watchFor
+import dev.davidhua.anishelf.data.isTmdbMovie
 
 private const val EpisodeColumns = 5
 internal const val EpisodePickerPageSize = 30
@@ -69,6 +70,10 @@ internal fun EpisodePickerDialog(
     currentEpisodes: List<EpisodeInfo>,
     currentSeason: Int,
     currentNumber: Int,
+    currentLoading: Boolean,
+    currentFailure: String?,
+    onRetryCurrentSeason: () -> Unit,
+    onLoadCatalog: suspend (Int) -> String?,
     watchRows: List<EpisodeWatch>?,
     onLoadSeason: suspend (Int) -> String?,
     onDismiss: () -> Unit,
@@ -90,6 +95,16 @@ internal fun EpisodePickerDialog(
     }
     val watch = remember(entry, number, watchRows) { watchRows?.let { entry.watchFor(number, it) } }
 
+    val catalogId = entry.tmdbId?.takeUnless { entry.isTmdbMovie || entry.animeType == "movie" }
+    var catalogAttempts by remember(catalogId) { mutableIntStateOf(0) }
+    var catalogFailure by remember(catalogId) { mutableStateOf<String?>(null) }
+    if (catalogId != null) {
+        LaunchedEffect(catalogId, catalogAttempts) {
+            catalogFailure = null
+            catalogFailure = onLoadCatalog(catalogId)
+        }
+    }
+
     var attempts by remember(number) { mutableIntStateOf(0) }
     var loading by remember(number) { mutableStateOf(!isCurrentSeason) }
     var failure by remember(number) { mutableStateOf<String?>(null) }
@@ -107,9 +122,14 @@ internal fun EpisodePickerDialog(
         seasonTotal = season.episodeCount,
         currentNumber = currentNumber.takeIf { isCurrentSeason },
         watch = watch,
-        loading = loading,
-        failure = failure,
-        onRetry = { attempts++ },
+        loading = if (isCurrentSeason) currentLoading else loading,
+        failure = if (isCurrentSeason) currentFailure else failure,
+        onRetry = {
+            if (isCurrentSeason) onRetryCurrentSeason() else attempts++
+        },
+        catalogNotice = {
+            catalogFailure?.let { RetryNotice(it) { catalogAttempts++ } }
+        },
         seasonSelector = {
             if (seasons.size > 1) {
                 EpisodeSeasonSelector(seasons, season) { requestedSeason = it }
@@ -130,6 +150,7 @@ private fun SeasonEpisodePicker(
     loading: Boolean,
     failure: String?,
     onRetry: () -> Unit,
+    catalogNotice: @Composable () -> Unit,
     seasonSelector: @Composable () -> Unit,
     onDismiss: () -> Unit,
     onSelect: (Int) -> Unit,
@@ -200,6 +221,7 @@ private fun SeasonEpisodePicker(
                 if (failure != null && episodes.isNotEmpty()) {
                     RetryNotice(failure, onRetry)
                 }
+                catalogNotice()
             }
         },
         text = {

@@ -172,15 +172,16 @@ fun EpisodeDetailScreen(
                 val pageIndex = pagerState.currentPage.coerceIn(episodes.indices)
                 val current = episodes[pageIndex]
                 if (showEpisodePicker && entry != null) {
-                    LaunchedEffect(entry.tmdbId) {
-                        if (entry.tmdbId != null) vm.ensurePickerSeasons()
-                    }
                     val watchRows by vm.watchRows.collectAsStateWithLifecycle()
                     EpisodePickerDialog(
                         entry = entry,
                         currentEpisodes = episodes,
                         currentSeason = vm.season,
                         currentNumber = current.number,
+                        currentLoading = loading,
+                        currentFailure = failure,
+                        onRetryCurrentSeason = vm::loadEpisodes,
+                        onLoadCatalog = vm::ensurePickerSeasons,
                         watchRows = watchRows,
                         onLoadSeason = vm::loadPickerSeason,
                         onDismiss = { showEpisodePicker = false },

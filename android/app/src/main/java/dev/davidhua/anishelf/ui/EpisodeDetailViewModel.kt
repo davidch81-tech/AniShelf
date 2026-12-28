@@ -90,10 +90,18 @@ class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : Androi
         }
     }
 
-    private var checkedSeasonCatalog = false
+    private var checkedSeasonCatalogId: Int? = null
 
-    internal suspend fun ensurePickerSeasons() {
-        if (!checkedSeasonCatalog) checkedSeasonCatalog = repository.ensureSeasons(entryId).isSuccess
+    internal suspend fun ensurePickerSeasons(tmdbId: Int): String? {
+        if (checkedSeasonCatalogId == tmdbId) return null
+        val result = repository.ensureSeasons(entryId)
+        val failure = result.exceptionOrNull()
+        if (failure is kotlinx.coroutines.CancellationException) throw failure
+        if (failure != null) {
+            return getApplication<Application>().networkFailure("无法加载分季，请检查网络或 TMDb 配置。")
+        }
+        checkedSeasonCatalogId = tmdbId
+        return null
     }
 
     internal suspend fun loadPickerSeason(seasonNumber: Int): String? = fetchEpisodes(seasonNumber)
