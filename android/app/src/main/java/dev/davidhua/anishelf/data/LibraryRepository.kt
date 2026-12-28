@@ -375,7 +375,8 @@ class LibraryRepository(
                 if (current.tmdbId != tmdbId) return@withTransaction
                 entries.update(current.copy(
                     seasonsJson = json.encodeToString(fullSeasons),
-                    totalEpisodes = detail.totalEpisodes ?: current.totalEpisodes,
+                    totalEpisodes = if (current.animeType == "season") current.totalEpisodes
+                        else detail.totalEpisodes ?: current.totalEpisodes,
                     updatedAt = System.currentTimeMillis(),
                 ))
             }
@@ -394,8 +395,7 @@ class LibraryRepository(
         val entry = entries.getById(entryId) ?: return@withContext
         val tmdbId = entry.tmdbId ?: return@withContext
         val cached = MetadataCodec.episodes(entry).filter { it.seasonNumber == seasonNumber }
-        val expected = MetadataCodec.seasons(entry).find { it.seasonNumber == seasonNumber }?.episodeCount
-            ?: entry.totalEpisodes?.takeIf { entry.animeType == "season" && entry.seasonNumber == seasonNumber }
+        val expected = entry.expectedEpisodeCount(seasonNumber)
         if (canUseSeasonCache(cached, expected, requiredEpisodes, force)) return@withContext
         val fresh = try {
             tmdb.seasonEpisodes(tmdbId, seasonNumber)

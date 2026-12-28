@@ -210,6 +210,10 @@ class EpisodeWatchTest {
         assertFalse(canUseSeasonCache(cached, 11, emptySet(), force = true))
         assertFalse(canUseSeasonCache(cached, 12, emptySet(), force = false))
         assertFalse(canUseSeasonCache(cached, null, setOf(12), force = false))
+        val legacy = entry.copy(animeType = "season", seasonNumber = 1, totalEpisodes = 11, seasonsJson = null)
+        val refreshed = legacy.copy(seasonsJson = """[{"seasonNumber":1,"name":"Season 1","episodeCount":12}]""")
+        assertTrue(canUseSeasonCache(cached, legacy.expectedEpisodeCount(1), emptySet(), force = false))
+        assertFalse(canUseSeasonCache(cached, refreshed.expectedEpisodeCount(1), emptySet(), force = false))
     }
 
     @Serializable

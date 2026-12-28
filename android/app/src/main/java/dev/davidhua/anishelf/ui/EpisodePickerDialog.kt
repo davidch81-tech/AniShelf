@@ -60,6 +60,7 @@ import dev.davidhua.anishelf.data.SeasonSummary
 import dev.davidhua.anishelf.data.SeasonWatch
 import dev.davidhua.anishelf.data.watchFor
 import dev.davidhua.anishelf.data.isTmdbMovie
+import dev.davidhua.anishelf.data.expectedEpisodeCount
 
 private const val EpisodeColumns = 5
 internal const val EpisodePickerPageSize = 30
@@ -109,7 +110,8 @@ internal fun EpisodePickerDialog(
     var loading by remember(number) { mutableStateOf(!isCurrentSeason) }
     var failure by remember(number) { mutableStateOf<String?>(null) }
     if (!isCurrentSeason) {
-        LaunchedEffect(number, attempts) {
+        val expected = remember(entry, number) { entry.expectedEpisodeCount(number) }
+        LaunchedEffect(entry.tmdbId, number, expected, attempts) {
             loading = true
             failure = null
             failure = onLoadSeason(number)
