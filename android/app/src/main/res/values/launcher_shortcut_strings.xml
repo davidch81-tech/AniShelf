@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_categories">Categories</string>
+    <string name="shortcut_schedule">Schedule</string>
+    <string name="shortcut_notebook">Notebook</string>
+    <string name="shortcut_search">Search</string>
+</resources>

@@ -22,6 +22,7 @@ import androidx.core.net.toUri
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.view.ViewTreeObserver
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -54,6 +55,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +70,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.davidhua.anishelf.ui.installVariantDestinations
 import dev.davidhua.anishelf.ui.VariantAboutTools
@@ -78,6 +81,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.createGraph
 import androidx.navigation.navArgument
 import dev.davidhua.anishelf.ui.CategoriesScreen
 import dev.davidhua.anishelf.ui.CategoryDetailScreen
@@ -100,11 +104,23 @@ import dev.davidhua.anishelf.ui.LibraryNotebookScreen
 import dev.davidhua.anishelf.ui.theme.AniShelfTheme
 
 class MainActivity : ComponentActivity() {
+    private var pendingShortcut by mutableStateOf<LauncherShortcut?>(null)
+    private var shortcutDrawPending = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val shortcutAction = if (savedInstanceState == null) {
+            intent.action
+        } else {
+            savedInstanceState.getString("pendingLauncherShortcut")
+        }
+        pendingShortcut = LauncherShortcut.fromAction(shortcutAction)
+        val container = (application as AniShelfApp).container
+        if (pendingShortcut != null && !container.prefs.needsFirstRunSetup) {
+            deferShortcutDraw()
+        }
         enableEdgeToEdge()
         setContent {
-            val container = (application as AniShelfApp).container
             val mode by container.theme.mode.collectAsStateWithLifecycle()
             val accent by container.theme.accent.collectAsStateWithLifecycle()
             val hideLandscapeStatusBar by container.hideLandscapeStatusBar.collectAsStateWithLifecycle()
@@ -153,6 +169,7 @@ class MainActivity : ComponentActivity() {
                                 val next = FirstRunStep.entries.getOrNull(setupStep.ordinal + 1)
                                 if (next == null) {
                                     container.prefs.finishFirstRunSetup()
+                                    if (pendingShortcut != null) deferShortcutDraw()
                                     needsSetup = false
                                 } else {
                                     setupStep = next
@@ -160,11 +177,43 @@ class MainActivity : ComponentActivity() {
                             },
                         )
                     } else {
-                        AppRoot(reduceAnimations)
+                        AppRoot(
+                            reduceAnimations = reduceAnimations,
+                            shortcut = pendingShortcut,
+                            onShortcutHandled = { pendingShortcut = null },
+                            onShortcutContentReady = { shortcutDrawPending = false },
+                        )
                     }
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val shortcut = LauncherShortcut.fromAction(intent.action) ?: return
+        if (!(application as AniShelfApp).container.prefs.needsFirstRunSetup) {
+            deferShortcutDraw()
+        }
+        pendingShortcut = shortcut
+    }
+
+    private fun deferShortcutDraw() {
+        if (shortcutDrawPending) return
+        shortcutDrawPending = true
+        val decorView = window.decorView
+        decorView.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (shortcutDrawPending) return false
+                decorView.viewTreeObserver.removeOnPreDrawListener(this)
+                return true
+            }
+        })
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString("pendingLauncherShortcut", pendingShortcut?.action)
     }
 }
 
@@ -209,14 +258,20 @@ private fun detailArtworkViewModel(nav: NavHostController, destination: NavBackS
 }
 
 @Composable
-private fun AppRoot(reduceAnimations: Boolean) {
+private fun AppRoot(
+    reduceAnimations: Boolean,
+    shortcut: LauncherShortcut?,
+    onShortcutHandled: () -> Unit,
+    onShortcutContentReady: () -> Unit,
+) {
     val nav = rememberNavController()
     val backStackEntry by nav.currentBackStackEntryAsState()
     val route = backStackEntry?.destination?.route
     val context = LocalContext.current
     var barVisible by remember { mutableStateOf(true) }
-    val isLandscape = androidx.compose.ui.platform.LocalConfiguration.current.orientation ==
-        android.content.res.Configuration.ORIENTATION_LANDSCAPE
+    var showNavHost by remember { mutableStateOf(shortcut == null) }
+    var shortcutEntryId by remember { mutableStateOf<String?>(null) }
+    val viewModelStoreOwner = checkNotNull(LocalViewModelStoreOwner.current)
 
     LaunchedEffect(route) { barVisible = true }
     val touchExploration = rememberTouchExploration()
@@ -246,57 +301,8 @@ private fun AppRoot(reduceAnimations: Boolean) {
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        NavHost(
-            navController = nav,
-            startDestination = "library",
-            modifier = Modifier.fillMaxSize(),
-            enterTransition = {
-                when {
-                    reduceAnimations -> EnterTransition.None
-                    isDetailNotebookPair(initialState, targetState) -> fadeIn(tween(NotebookCrossfadeMillis))
-                    initialState.destination.route == "library" && targetState.destination.route == "entry/{id}" &&
-                        dev.davidhua.anishelf.ui.theme.OrientationPolicy.coverFlowActive -> fadeIn(tween(320))
-                    else -> slideIntoContainer(
-                        AnimatedContentTransitionScope.SlideDirection.Left,
-                        tween(300),
-                    ) + if (sharesArtwork(initialState, targetState)) EnterTransition.None else fadeIn(tween(200))
-                }
-            },
-            exitTransition = {
-                when {
-                    reduceAnimations -> ExitTransition.None
-                    isDetailNotebookPair(initialState, targetState) -> ExitTransition.KeepUntilTransitionsFinished
-                    initialState.destination.route == "library" && targetState.destination.route == "entry/{id}" &&
-                        dev.davidhua.anishelf.ui.theme.OrientationPolicy.coverFlowActive -> fadeOut(tween(320))
-                    else -> slideOutOfContainer(
-                        AnimatedContentTransitionScope.SlideDirection.Left,
-                        tween(300),
-                    ) + if (sharesArtwork(initialState, targetState)) ExitTransition.None else fadeOut(tween(200))
-                }
-            },
-            popEnterTransition = {
-                if (reduceAnimations || isDetailNotebookPair(initialState, targetState)) EnterTransition.None
-                else if (targetState.destination.route == "library" &&
-                    initialState.savedStateHandle.get<Boolean>("fromCoverFlow") == true
-                ) fadeIn(tween(260))
-                else slideIntoContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Right,
-                    tween(300),
-                ) + if (sharesArtwork(initialState, targetState)) EnterTransition.None else fadeIn(tween(200))
-            },
-            popExitTransition = {
-                if (reduceAnimations) ExitTransition.None
-                else if (isDetailNotebookPair(initialState, targetState)) fadeOut(tween(NotebookCrossfadeMillis))
-                else if (targetState.destination.route == "library" &&
-                    initialState.savedStateHandle.get<Boolean>("fromCoverFlow") == true
-                ) fadeOut(tween(260))
-                else slideOutOfContainer(
-                    AnimatedContentTransitionScope.SlideDirection.Right,
-                    tween(300),
-                ) + if (sharesArtwork(initialState, targetState)) ExitTransition.None else fadeOut(tween(200))
-            },
-        ) {
+    val graph = remember(nav, context, libraryBackdrop, categoriesBackdrop, scheduleBackdrop) {
+        nav.createGraph(startDestination = "library") {
             composable("library") {
                 val vm: LibraryViewModel = viewModel()
                 val openLibraryEntry: (Long) -> Unit = { id ->
@@ -511,11 +517,91 @@ private fun AppRoot(reduceAnimations: Boolean) {
             }
             installVariantDestinations(nav)
         }
+    }
+
+    LaunchedEffect(shortcut) {
+        if (shortcut != null) {
+            if (!showNavHost) {
+                // Prepare the library and shortcut back stack before mounting the first screen.
+                nav.setViewModelStore(viewModelStoreOwner.viewModelStore)
+                nav.graph = graph
+            }
+            if (nav.currentDestination?.route != shortcut.route) {
+                nav.navigate(shortcut.route)
+                shortcutEntryId = nav.currentBackStackEntry?.id
+            }
+            showNavHost = true
+            onShortcutHandled()
+        }
+    }
+
+    if (!showNavHost) return
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        NavHost(
+            navController = nav,
+            graph = graph,
+            modifier = Modifier.fillMaxSize(),
+            enterTransition = {
+                when {
+                    reduceAnimations || targetState.id == shortcutEntryId -> EnterTransition.None
+                    isDetailNotebookPair(initialState, targetState) -> fadeIn(tween(NotebookCrossfadeMillis))
+                    initialState.destination.route == "library" && targetState.destination.route == "entry/{id}" &&
+                        dev.davidhua.anishelf.ui.theme.OrientationPolicy.coverFlowActive -> fadeIn(tween(320))
+                    else -> slideIntoContainer(
+                        AnimatedContentTransitionScope.SlideDirection.Left,
+                        tween(300),
+                    ) + if (sharesArtwork(initialState, targetState)) EnterTransition.None else fadeIn(tween(200))
+                }
+            },
+            exitTransition = {
+                when {
+                    reduceAnimations || targetState.id == shortcutEntryId -> ExitTransition.None
+                    isDetailNotebookPair(initialState, targetState) -> ExitTransition.KeepUntilTransitionsFinished
+                    initialState.destination.route == "library" && targetState.destination.route == "entry/{id}" &&
+                        dev.davidhua.anishelf.ui.theme.OrientationPolicy.coverFlowActive -> fadeOut(tween(320))
+                    else -> slideOutOfContainer(
+                        AnimatedContentTransitionScope.SlideDirection.Left,
+                        tween(300),
+                    ) + if (sharesArtwork(initialState, targetState)) ExitTransition.None else fadeOut(tween(200))
+                }
+            },
+            popEnterTransition = {
+                if (reduceAnimations || isDetailNotebookPair(initialState, targetState)) EnterTransition.None
+                else if (targetState.destination.route == "library" &&
+                    initialState.savedStateHandle.get<Boolean>("fromCoverFlow") == true
+                ) fadeIn(tween(260))
+                else slideIntoContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Right,
+                    tween(300),
+                ) + if (sharesArtwork(initialState, targetState)) EnterTransition.None else fadeIn(tween(200))
+            },
+            popExitTransition = {
+                if (reduceAnimations) ExitTransition.None
+                else if (isDetailNotebookPair(initialState, targetState)) fadeOut(tween(NotebookCrossfadeMillis))
+                else if (targetState.destination.route == "library" &&
+                    initialState.savedStateHandle.get<Boolean>("fromCoverFlow") == true
+                ) fadeOut(tween(260))
+                else slideOutOfContainer(
+                    AnimatedContentTransitionScope.SlideDirection.Right,
+                    tween(300),
+                ) + if (sharesArtwork(initialState, targetState)) ExitTransition.None else fadeOut(tween(200))
+            },
+        )
+
+        SideEffect {
+            val currentEntry = nav.currentBackStackEntry
+            if (shortcutEntryId != currentEntry?.id) shortcutEntryId = null
+            if (shortcut == null && backStackEntry != null && backStackEntry == currentEntry) {
+                onShortcutContentReady()
+            }
+        }
 
         val showTabs = showChrome && (route != "library" || barVisible || touchExploration)
+        val openingFromShortcut = shortcutEntryId != null && backStackEntry?.id == shortcutEntryId
         FloatingTabBar(
             route = route,
-            reducedMotion = reduceAnimations,
+            reducedMotion = reduceAnimations || openingFromShortcut,
             backdrop = visibleBackdrop,
             visible = showTabs,
             onSelect = { target ->

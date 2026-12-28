@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="categories"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_categories"
+        android:shortcutShortLabel="@string/shortcut_categories">
+        <intent
+            android:action="dev.davidhua.anishelf.shortcut.categories"
+            android:targetPackage="dev.davidhua.anishelf"
+            android:targetClass="dev.davidhua.anishelf.LauncherShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="schedule"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_schedule"
+        android:shortcutShortLabel="@string/shortcut_schedule">
+        <intent
+            android:action="dev.davidhua.anishelf.shortcut.schedule"
+            android:targetPackage="dev.davidhua.anishelf"
+            android:targetClass="dev.davidhua.anishelf.LauncherShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="notebook"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_notebook"
+        android:shortcutShortLabel="@string/shortcut_notebook">
+        <intent
+            android:action="dev.davidhua.anishelf.shortcut.notebook"
+            android:targetPackage="dev.davidhua.anishelf"
+            android:targetClass="dev.davidhua.anishelf.LauncherShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_search"
+        android:shortcutShortLabel="@string/shortcut_search">
+        <intent
+            android:action="dev.davidhua.anishelf.shortcut.search"
+            android:targetPackage="dev.davidhua.anishelf"
+            android:targetClass="dev.davidhua.anishelf.LauncherShortcutActivity" />
+    </shortcut>
+</shortcuts>
