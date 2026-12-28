@@ -48,24 +48,21 @@ internal fun episodeSeasons(item: EntryEntity, episodes: List<EpisodeInfo>): Lis
 
 internal data class EpisodeRange(val first: Int, val last: Int, val index: Int)
 
-internal fun episodeRanges(episodes: List<EpisodeInfo>, total: Int): List<EpisodeRange> {
+internal fun episodeRanges(
+    episodes: List<EpisodeInfo>,
+    total: Int,
+    pageSize: Int = 50,
+): List<EpisodeRange> {
     val end = maxOf(total, episodes.lastOrNull()?.number ?: 0)
-    if (end <= 50) return emptyList()
+    if (end <= pageSize) return emptyList()
     return buildList {
         episodes.forEachIndexed { index, episode ->
-            val first = (episode.number - 1) / 50 * 50 + 1
+            val first = (episode.number - 1) / pageSize * pageSize + 1
             if (lastOrNull()?.first != first) {
-                add(EpisodeRange(first, minOf(end.toLong(), first + 49L).toInt(), index))
+                add(EpisodeRange(first, minOf(end.toLong(), first.toLong() + pageSize - 1).toInt(), index))
             }
         }
     }
-}
-
-internal fun isContinuousRange(numbers: List<Int>, first: Int?, last: Int?): Boolean {
-    if (first == null || last == null || first < 1 || first > last) return false
-    val start = numbers.binarySearch(first)
-    val end = numbers.binarySearch(last)
-    return start >= 0 && end >= start && end - start == last - first
 }
 
 internal const val MaxManualWatchEpisodes = 1000

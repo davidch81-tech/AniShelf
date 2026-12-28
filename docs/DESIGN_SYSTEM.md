@@ -39,8 +39,8 @@
 ## 弹窗、菜单和反馈
 
 - **确认与输入**　`InputDialog` 供分类创建、AI、重命名、密钥和提醒输入使用。危险操作用 `ConfirmAction`，说明对象、范围和是否可撤销。取消、返回和点外侧只关闭。动作按钮继承 Material 禁用色，确认只执行一次。日期使用 DatePickerDialog，草稿采用保存、继续编辑、放弃三条独立路径。[对话框](https://developer.android.com/develop/ui/compose/components/dialog)
-- **短菜单**　`AppMenu` 使用 Material DropdownMenu，宽 160–300dp、高度上限 360dp。单选项用 ChoiceMenuItem 标记当前值。普通操作和导出不带选中语义。详情保留搜索、分享、收藏、更多四项操作，搜索和更多原位展开，分享是一次性按钮。[菜单](https://developer.android.com/develop/ui/compose/components/menu)
-- **底部面板**　`AppSheet` 使用官方 ModalBottomSheet，跳过半展开，关闭后移出组合。短内容用 MenuSheet 统一滚动。长列表将标题与条目置于同一个受限高度的 LazyColumn，多选保留独立提交区。保存期间禁用重复操作与关闭，失败保留选择并在当前窗口提示。[底部面板](https://developer.android.com/develop/ui/compose/components/bottom-sheets)与[延迟列表](https://developer.android.com/develop/ui/compose/lists)
+- **短菜单**　`AppMenu` 使用 Material DropdownMenu，宽 160–300dp、高度上限 360dp。单选项用 ChoiceMenuItem 标记当前值。普通操作和导出不带选中语义。详情保留打开、分享、收藏、更多四项操作。收藏直接切换，打开、分享和更多使用底部面板。[菜单](https://developer.android.com/develop/ui/compose/components/menu)
+- **底部面板**　`AppSheet` 使用官方 ModalBottomSheet，跳过半展开，关闭后移出组合。短内容用 MenuSheet 统一滚动。长列表将标题与条目置于同一个受限高度的 LazyColumn，多选保留独立提交区。保存期间禁用重复操作与关闭，失败保留选择并在当前窗口提示。 分享图片与笔记长图以预览为主，附加设置折叠到「更多选项」，导出操作固定在底部。方向图标使用至少 48dp 的触区，并提供方向名称与选中语义。[底部面板](https://developer.android.com/develop/ui/compose/components/bottom-sheets)与[延迟列表](https://developer.android.com/develop/ui/compose/lists)
 - **消息**　`AppSnackbarHost` 处理导航栏和键盘间距，顶层页面额外留出 72dp 避让悬浮控件。分集面板显示时在窗口内承载对应消息。可修复错误使用 SheetError 就地说明，外部应用交接可用 Toast。提醒权限与全局离线状态按 B5 继续核查。[Snackbar](https://developer.android.com/develop/ui/compose/components/snackbar)
 
 ## 手机竖屏导航与标题栏

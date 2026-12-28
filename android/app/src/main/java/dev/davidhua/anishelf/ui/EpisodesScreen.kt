@@ -1,10 +1,18 @@
 package dev.davidhua.anishelf.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -18,6 +26,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -115,7 +124,6 @@ private fun EpisodesContent(
     var selected by remember(key, filter) { mutableStateOf(emptySet<Int>()) }
     var selecting by remember(key, filter) { mutableStateOf(false) }
     var batch by remember(key, filter) { mutableStateOf<Boolean?>(null) }
-    var interval by remember(key) { mutableStateOf(false) }
     var manualWatch by rememberSaveable(key) { mutableStateOf(false) }
     var layoutPicker by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -127,6 +135,14 @@ private fun EpisodesContent(
     val list = rememberLazyListState()
     val grid = rememberLazyGridState()
     val isList = mode == EpisodeLayout.List
+    val topButtonThreshold = with(LocalDensity.current) { 96.dp.roundToPx() }
+    val showBackToTop by remember(isList, list, grid, topButtonThreshold) {
+        derivedStateOf {
+            val index = if (isList) list.firstVisibleItemIndex else grid.firstVisibleItemIndex
+            val offset = if (isList) list.firstVisibleItemScrollOffset else grid.firstVisibleItemScrollOffset
+            index > FirstEpisodeIndex || offset >= topButtonThreshold
+        }
+    }
     val activeNumber by remember(isList, results) {
         derivedStateOf {
             val index = if (isList) list.firstVisibleItemIndex else grid.firstVisibleItemIndex
@@ -157,6 +173,7 @@ private fun EpisodesContent(
     }
     fun switchMode(next: EpisodeLayout) {
         layoutPicker = false
+        if (next == mode) return
         rememberPosition(false)
         mode = next
         vm.episodeLayout = next
@@ -211,9 +228,21 @@ private fun EpisodesContent(
                             Text("分集列表", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.titleLarge)
                         }
-                        IconButton(enabled = records != null && results.isNotEmpty(), onClick = {
-                            selecting = true
-                        }) { Icon(Icons.Outlined.Checklist, "批量选择") }
+                        Box {
+                            IconButton(onClick = { layoutPicker = true }) {
+                                val icon = when (mode) {
+                                    EpisodeLayout.List -> Icons.AutoMirrored.Outlined.ViewList
+                                    EpisodeLayout.Stills -> Icons.Outlined.PhotoLibrary
+                                    EpisodeLayout.Numbers -> Icons.Outlined.GridView
+                                }
+                                Icon(icon, "显示方式，当前为${mode.label}")
+                            }
+                            AppMenu(layoutPicker, { layoutPicker = false }) {
+                                EpisodeLayout.entries.forEach { layout ->
+                                    ChoiceMenuItem(layout.label, checked = layout == mode) { switchMode(layout) }
+                                }
+                            }
+                        }
                         IconButton(onClick = {
                             searching = !searching
                             if (!searching) query = ""
@@ -223,10 +252,6 @@ private fun EpisodesContent(
                         Box {
                             IconButton(onClick = { menu = true }) { Icon(Icons.Outlined.MoreVert, "更多操作") }
                             AppMenu(menu, { menu = false }) {
-                                DropdownMenuItem(text = { Text("显示方式 · ${mode.label}") }, onClick = {
-                                    menu = false
-                                    layoutPicker = true
-                                })
                                 if (ranges.isNotEmpty()) {
                                     DropdownMenuItem(text = { Text("定位集数区间") }, onClick = {
                                         menu = false
@@ -234,10 +259,6 @@ private fun EpisodesContent(
                                         jumping = true
                                     })
                                 }
-                                DropdownMenuItem(text = { Text("连续标记已看…") }, enabled = all.isNotEmpty(), onClick = {
-                                    menu = false
-                                    interval = true
-                                })
                                 DropdownMenuItem(text = { Text("手动记录观看进度…") }, enabled = records != null,
                                     onClick = { menu = false; manualWatch = true })
                                 DropdownMenuItem(text = { Text("分集记录（${notes.size}）") }, enabled = notes.isNotEmpty(),
@@ -247,7 +268,6 @@ private fun EpisodesContent(
                                 DropdownMenuItem(text = { Text("刷新本季分集") },
                                     enabled = hasTmdb && !refreshing && key !in loading,
                                     onClick = { menu = false; vm.loadSeason(key, force = true) })
-                                DropdownMenuItem(text = { Text("回到顶部") }, onClick = { menu = false; scroll(0) })
                             }
                         }
                     }
@@ -261,10 +281,6 @@ private fun EpisodesContent(
                 }
                 if (!compact) SeasonCard(seasons, season, watch.count, reduced, selectSeason)
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
-                    // Layout selection also remains available in the overflow menu.
-                    if (room >= 220.dp) {
-                        ChoiceButtons(EpisodeLayout.entries.map { it to it.label }, mode, ::switchMode)
-                    }
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(WatchFilter.entries) { option ->
                             FilterChip(status == option, { status = option; scroll(0) }, { Text(option.label) })
@@ -325,12 +341,8 @@ private fun EpisodesContent(
                             }
                         },
                         onLongClick = {
-                            if (mode == EpisodeLayout.Numbers && !selecting) {
-                                vm.markEpisodes(key, setOf(number), !watched, batch = false)
-                            } else {
-                                selecting = true
-                                selected = selected + number
-                            }
+                            selecting = true
+                            selected = selected + number
                         },
                         onWatch = {
                             haptics.tick()
@@ -338,35 +350,37 @@ private fun EpisodesContent(
                         },
                     )
                 }
-                val content = Modifier.weight(1f).fillMaxWidth()
-                val padding = PaddingValues(bottom = 16.dp)
-                if (isList) {
-                    LazyColumn(content, state = list, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        item("notices") { notices() }
-                        itemsIndexed(visible, key = { _, episode -> "$key-${episode.number}" }) { index, episode ->
-                            cell(index, episode)
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    val content = Modifier.fillMaxSize()
+                    val padding = PaddingValues(bottom = if (showBackToTop) 80.dp else 16.dp)
+                    if (isList) {
+                        LazyColumn(content, state = list, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            item("notices") { notices() }
+                            itemsIndexed(visible, key = { _, episode -> "$key-${episode.number}" }) { index, episode ->
+                                cell(index, episode)
+                            }
+                        }
+                    } else {
+                        val width = (60 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+                        val columns = if (mode == EpisodeLayout.Stills) GridCells.Fixed(2) else GridCells.Adaptive(width)
+                        LazyVerticalGrid(columns, content, state = grid, contentPadding = padding,
+                            verticalArrangement = Arrangement.spacedBy(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item("notices", span = { GridItemSpan(maxLineSpan) }) { notices() }
+                            gridItemsIndexed(visible, key = { _, episode -> "$key-${episode.number}" }) { index, episode ->
+                                cell(index, episode)
+                            }
                         }
                     }
-                } else {
-                    val width = (60 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
-                    val columns = if (mode == EpisodeLayout.Stills) GridCells.Fixed(2) else GridCells.Adaptive(width)
-                    LazyVerticalGrid(columns, content, state = grid, contentPadding = padding,
-                        verticalArrangement = Arrangement.spacedBy(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        item("notices", span = { GridItemSpan(maxLineSpan) }) { notices() }
-                        gridItemsIndexed(visible, key = { _, episode -> "$key-${episode.number}" }) { index, episode ->
-                            cell(index, episode)
-                        }
-                    }
+                    EpisodeBackToTop(
+                        visible = showBackToTop,
+                        reduced = reduced,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp),
+                        onClick = { scroll(0) },
+                    )
                 }
             }
         }
 
-        if (layoutPicker) AlertDialog(
-            onDismissRequest = { layoutPicker = false },
-            title = { Text("显示方式") },
-            text = { ChoiceButtons(EpisodeLayout.entries.map { it to it.label }, mode, ::switchMode) },
-            confirmButton = { TextButton(onClick = { layoutPicker = false }) { Text("关闭") } },
-        )
         if (jumping) {
             val number = jumpQuery.trim().toIntOrNull()
             val match = results.indexOfFirst { it.number == number }
@@ -434,7 +448,35 @@ private fun EpisodesContent(
                 action, onDismiss = { batch = null }) { submit(selected, target) }
         }
         if (manualWatch) ManualWatchDialog(season, { manualWatch = false }, ::submit)
-        if (interval && all.isNotEmpty()) RangeDialog(season, all.map { it.number }, { interval = false }) { submit(it, true) }
+    }
+}
+
+@Composable
+private fun EpisodeBackToTop(
+    visible: Boolean,
+    reduced: Boolean,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = if (reduced) EnterTransition.None else fadeIn(),
+        exit = if (reduced) ExitTransition.None else fadeOut(),
+    ) {
+        val colors = MaterialTheme.colorScheme
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.size(56.dp).semantics { role = Role.Button },
+            shape = MaterialTheme.shapes.large,
+            color = colors.primaryContainer,
+            contentColor = colors.onPrimaryContainer,
+            border = BorderStroke(1.dp, colors.outlineVariant),
+        ) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Icon(Icons.Outlined.VerticalAlignTop, "回到顶部")
+            }
+        }
     }
 }
 
@@ -462,24 +504,6 @@ private fun SeasonCard(
                 LinearProgressIndicator(progress = { value }, modifier = Modifier.fillMaxWidth())
             }
         }
-    }
-}
-
-@Composable
-private fun RangeDialog(season: SeasonSummary, numbers: List<Int>, dismiss: () -> Unit, confirm: (Set<Int>) -> Unit) {
-    var first by rememberSaveable { mutableStateOf(numbers.first().toString()) }
-    var last by rememberSaveable { mutableStateOf(numbers.last().toString()) }
-    val start = first.toIntOrNull()
-    val end = last.toIntOrNull()
-    val valid = isContinuousRange(numbers, start, end)
-    InputDialog("连续标记已看", "确认标记", valid, dismiss, {
-        confirm((first.toInt()..last.toInt()).toSet())
-    }) {
-        Text(season.name)
-        val keyboard = KeyboardOptions(keyboardType = KeyboardType.Number)
-        OutlinedTextField(first, { first = it }, label = { Text("从第几集") }, singleLine = true, keyboardOptions = keyboard)
-        OutlinedTextField(last, { last = it }, label = { Text("到第几集") }, singleLine = true, keyboardOptions = keyboard)
-        Text(if (valid) "将标记本季第 $first–$last 集为已看，包含筛选外的分集。" else "请输入本季已加载的连续集数。")
     }
 }
 

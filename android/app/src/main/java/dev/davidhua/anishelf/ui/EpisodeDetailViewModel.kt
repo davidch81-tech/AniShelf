@@ -9,6 +9,7 @@ import dev.davidhua.anishelf.data.EpisodeCredits
 import dev.davidhua.anishelf.data.EpisodeInfo
 import dev.davidhua.anishelf.data.EpisodeNoteEntity
 import dev.davidhua.anishelf.data.MetadataCodec
+import dev.davidhua.anishelf.data.expectedEpisodeCount
 import dev.davidhua.anishelf.data.watchFor
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -17,6 +18,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -73,7 +76,15 @@ class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : Androi
 
     init {
         viewModelScope.launch { repository.enrich(entryId) }
-        loadEpisodes()
+        viewModelScope.launch {
+            entryRecord.mapNotNull { record ->
+                record?.value?.let { it.tmdbId to it.expectedEpisodeCount(season) }
+            }.distinctUntilChanged().collect {
+                // A request that started with the old catalog may have accepted a partial cache.
+                episodeJob?.join()
+                loadEpisodes()
+            }
+        }
         loadCredits(number)
     }
 
@@ -83,15 +94,37 @@ class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : Androi
         _episodeError.value = null
         episodeJob = viewModelScope.launch {
             try {
-                repository.loadSeasonEpisodes(entryId, season, setOf(number), reportFailure = true)
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                _episodeError.value = getApplication<Application>()
-                    .networkFailure("无法加载分集，请检查网络或 TMDb 配置。")
+                _episodeError.value = fetchEpisodes(season, setOf(number))
             } finally {
                 _loadingEpisodes.value = false
             }
+        }
+    }
+
+    private var checkedSeasonCatalogId: Int? = null
+
+    internal suspend fun ensurePickerSeasons(tmdbId: Int): String? {
+        if (checkedSeasonCatalogId == tmdbId) return null
+        val result = repository.ensureSeasons(entryId)
+        val failure = result.exceptionOrNull()
+        if (failure is kotlinx.coroutines.CancellationException) throw failure
+        if (failure != null) {
+            return getApplication<Application>().networkFailure("无法加载分季，请检查网络或 TMDb 配置。")
+        }
+        checkedSeasonCatalogId = tmdbId
+        return null
+    }
+
+    internal suspend fun loadPickerSeason(seasonNumber: Int): String? = fetchEpisodes(seasonNumber)
+
+    private suspend fun fetchEpisodes(seasonNumber: Int, required: Set<Int> = emptySet()): String? {
+        return try {
+            repository.loadSeasonEpisodes(entryId, seasonNumber, required, reportFailure = true)
+            null
+        } catch (cancel: kotlinx.coroutines.CancellationException) {
+            throw cancel
+        } catch (_: Exception) {
+            getApplication<Application>().networkFailure("无法加载分集，请检查网络或 TMDb 配置。")
         }
     }
 

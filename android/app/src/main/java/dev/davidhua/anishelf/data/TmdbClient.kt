@@ -109,6 +109,22 @@ internal fun selectNotebookLogo(logos: List<TmdbLogo>, wanted: String, original:
         ?: logos.firstOrNull { it.language.isNullOrBlank() }
 }
 
+internal data class TmdbSocialLink(val platform: String, val url: String)
+
+private val socialHandle = Regex("[A-Za-z0-9_][A-Za-z0-9_.-]*")
+
+internal fun tmdbSocialLinks(ids: JsonObject): List<TmdbSocialLink> = buildList {
+    fun addAccount(key: String, platform: String, host: String) {
+        val value = (ids[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+        val handle = value?.trim()?.removePrefix("@")?.takeIf(socialHandle::matches) ?: return
+        val url = "https://$host".toHttpUrl().newBuilder().addPathSegment(handle).build()
+        add(TmdbSocialLink(platform, url.toString()))
+    }
+    addAccount("facebook_id", "Facebook", "www.facebook.com")
+    addAccount("twitter_id", "X", "x.com")
+    addAccount("instagram_id", "Instagram", "www.instagram.com")
+}
+
 /**
  * 一个很薄的 TMDb v3 客户端：搜索、剧集/电影详情（带演职员）、分集列表。
  *
@@ -418,11 +434,17 @@ class TmdbClient(
         )
     }
 
-    /** IMDb id，用于向 TVmaze 查具体开播时间。 */
-    suspend fun externalImdbId(tvId: Int): String? {
-        val o = get("tv/$tvId/external_ids")
-        return o.str("imdb_id")?.takeIf { it.startsWith("tt") }
+    private suspend fun externalIds(id: Int, isMovie: Boolean): JsonObject {
+        val type = if (isMovie) "movie" else "tv"
+        return get("$type/$id/external_ids")
     }
+
+    internal suspend fun socialLinks(id: Int, isMovie: Boolean): List<TmdbSocialLink> =
+        tmdbSocialLinks(externalIds(id, isMovie))
+
+    /** IMDb id，用于向 TVmaze 查具体开播时间。 */
+    suspend fun externalImdbId(tvId: Int): String? =
+        externalIds(tvId, isMovie = false).str("imdb_id")?.takeIf { it.startsWith("tt") }
 
     /** 中文 tagline 常为空，回退取英文。 */
     suspend fun englishTagline(tvId: Int, isMovie: Boolean): String? {

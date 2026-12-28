@@ -726,7 +726,7 @@ private fun NotebookShareAction(
         saving = true
         scope.launch {
             try {
-                saveNotebookShareImage(context, image.file)
+                saveShareImageToGallery(context, image.file)
                 Toast.makeText(context, "已保存到相册", Toast.LENGTH_SHORT).show()
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -826,7 +826,7 @@ private fun NotebookShareAction(
         val requested = options
         delay(120)
         try {
-            withNotebookPreview(context.cacheDir) { file ->
+            withSharePreview(context.cacheDir) { file ->
                 val image = renderNotebookShareImage(
                     context, file, exportTitle, item.page.label, episodeTitle, note, requested, palette,
                     edited, watchDate, exportPoster, exportLogo, hideTitleWithLogo,
@@ -1023,7 +1023,7 @@ private fun NotebookShareAction(
 }
 
 @Composable
-private fun ExportOptionGroup(title: String, content: @Composable () -> Unit) {
+internal fun ExportOptionGroup(title: String, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(title, modifier = Modifier.semantics { heading() },
             style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)

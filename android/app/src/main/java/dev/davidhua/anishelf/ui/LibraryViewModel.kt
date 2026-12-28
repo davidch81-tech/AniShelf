@@ -82,6 +82,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val repository = container.repository
     private val prefs = container.prefs
 
+    internal suspend fun socialLinks(entry: EntryEntity) = repository.socialLinks(entry)
+
     val entries: StateFlow<List<EntryEntity>> = repository.observeEntries()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 

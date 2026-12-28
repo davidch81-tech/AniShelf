@@ -17,6 +17,20 @@ class EpisodeBrowserTest {
         assertEquals(1, episodeAnchor(filtered, 1203))
     }
 
+    @Test fun detailPickerUsesThirtyEpisodePagesAndKeepsPartialSeasonIndices() {
+        val season = episodes.take(72)
+        assertTrue(episodeRanges(season.take(30), 30, EpisodePickerPageSize).isEmpty())
+        assertEquals(
+            listOf(EpisodeRange(1, 30, 0), EpisodeRange(31, 60, 30), EpisodeRange(61, 72, 60)),
+            episodeRanges(season, 72, EpisodePickerPageSize),
+        )
+        val cached = season.filter { it.number in setOf(30, 31, 72) }
+        assertEquals(
+            listOf(EpisodeRange(1, 30, 0), EpisodeRange(31, 60, 1), EpisodeRange(61, 72, 2)),
+            episodeRanges(cached, 72, EpisodePickerPageSize),
+        )
+    }
+
     @Test fun filtersIntersectWithinCurrentSeasonAndSupportExactNumbers() {
         val watch = SeasonWatch(0, mapOf(13 to true, 80 to true))
         val filter = EpisodeFilter("episode", WatchFilter.Seen, true, true)
@@ -28,12 +42,7 @@ class EpisodeBrowserTest {
         assertTrue(filter.apply(emptyList(), watch, favorites, notes).isEmpty())
     }
 
-    @Test fun intervalsRequireAllNumbersAndNumericSearchIsExact() {
-        val cached = listOf(1, 2, 4, 5, 6)
-        assertFalse(isContinuousRange(cached, 1, 6))
-        assertFalse(isContinuousRange(cached, 3, 6))
-        assertFalse(isContinuousRange(cached, 6, 1))
-        assertTrue(isContinuousRange(cached, 4, 6))
+    @Test fun numericSearchIsExact() {
         val found = EpisodeFilter("13", WatchFilter.All, false, false)
             .apply(episodes, SeasonWatch(0, emptyMap()), emptySet(), emptySet())
         assertEquals(13, found.single().number)

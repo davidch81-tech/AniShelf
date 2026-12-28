@@ -44,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,6 +69,7 @@ fun EpisodeDetailScreen(
     vm: EpisodeDetailViewModel,
     onBack: () -> Unit,
     onOpenNotebook: (Int) -> Unit,
+    onOpenSeasonEpisode: (Int, Int) -> Unit,
     posterAccent: kotlinx.coroutines.flow.StateFlow<androidx.compose.ui.graphics.Color?>? = null,
 ) = JournalPage(vm.entryRecord, posterAccent) { record ->
     val completion by vm.completionPrompt.collectAsStateWithLifecycle()
@@ -83,6 +85,7 @@ fun EpisodeDetailScreen(
     val haptics = rememberHaptics()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    var showEpisodePicker by rememberSaveable { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         vm.events.collect { snackbar.showSnackbar(it) }
@@ -168,8 +171,41 @@ fun EpisodeDetailScreen(
 
                 val pageIndex = pagerState.currentPage.coerceIn(episodes.indices)
                 val current = episodes[pageIndex]
+                if (showEpisodePicker && entry != null) {
+                    val watchRows by vm.watchRows.collectAsStateWithLifecycle()
+                    EpisodePickerDialog(
+                        entry = entry,
+                        currentEpisodes = episodes,
+                        currentSeason = vm.season,
+                        currentNumber = current.number,
+                        currentLoading = loading,
+                        currentFailure = failure,
+                        onRetryCurrentSeason = vm::loadEpisodes,
+                        onLoadCatalog = vm::ensurePickerSeasons,
+                        watchRows = watchRows,
+                        onLoadSeason = vm::loadPickerSeason,
+                        onDismiss = { showEpisodePicker = false },
+                        onSelect = { season, number ->
+                            showEpisodePicker = false
+                            if (season != vm.season) {
+                                haptics.select()
+                                onOpenSeasonEpisode(season, number)
+                            } else {
+                                val target = episodes.indexOfFirst { it.number == number }
+                                if (target >= 0 && target != pageIndex) {
+                                    haptics.select()
+                                    pagerState.requestScrollToPage(target)
+                                }
+                            }
+                        },
+                    )
+                }
                 EpisodeProgressFooter(
                     pageLabel = "${pageIndex + 1} / ${episodes.size}",
+                    onPickEpisode = {
+                        haptics.tick()
+                        showEpisodePicker = true
+                    },
                     onPrevious = if (pageIndex > 0) ({ scope.launch { pagerState.animateScrollToPage(pageIndex - 1) }; Unit }) else null,
                     onNext = if (pageIndex < episodes.lastIndex) ({ scope.launch { pagerState.animateScrollToPage(pageIndex + 1) }; Unit }) else null,
                     episodeNumber = current.number,
@@ -335,6 +371,7 @@ private fun EpisodePage(
 @Composable
 private fun EpisodeProgressFooter(
     pageLabel: String,
+    onPickEpisode: () -> Unit,
     onPrevious: (() -> Unit)?,
     onNext: (() -> Unit)?,
     episodeNumber: Int,
@@ -352,7 +389,9 @@ private fun EpisodeProgressFooter(
                 IconButton(onClick = { onPrevious?.invoke() }, enabled = onPrevious != null) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowLeft, "上一集")
                 }
-                Text(pageLabel, style = MaterialTheme.typography.labelMedium)
+                TextButton(onClick = onPickEpisode) {
+                    Text(pageLabel, style = MaterialTheme.typography.labelMedium)
+                }
                 IconButton(onClick = { onNext?.invoke() }, enabled = onNext != null) {
                     Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, "下一集")
                 }
