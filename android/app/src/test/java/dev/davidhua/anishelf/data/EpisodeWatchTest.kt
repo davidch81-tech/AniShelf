@@ -214,6 +214,8 @@ class EpisodeWatchTest {
         val refreshed = legacy.copy(seasonsJson = """[{"seasonNumber":1,"name":"Season 1","episodeCount":12}]""")
         assertTrue(canUseSeasonCache(cached, legacy.expectedEpisodeCount(1), emptySet(), force = false))
         assertFalse(canUseSeasonCache(cached, refreshed.expectedEpisodeCount(1), emptySet(), force = false))
+        val placeholder = refreshed.copy(seasonsJson = """[{"seasonNumber":1,"name":"Season 1","episodeCount":0}]""")
+        assertEquals(11, placeholder.expectedEpisodeCount(1))
     }
 
     @Serializable
