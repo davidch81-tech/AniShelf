@@ -1,11 +1,23 @@
 package dev.davidhua.anishelf.ui
 
+import android.text.Layout
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.WatchStatus
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class EntryShareTest {
+    @Test fun captionPositionsKeepMixedScriptsOnTheSamePhysicalEdge() {
+        for (title in listOf("123 العربية", "עברית")) {
+            assertEquals(Layout.Alignment.ALIGN_OPPOSITE, captionAlignment(title, 0f))
+            assertEquals(Layout.Alignment.ALIGN_NORMAL, captionAlignment(title, 1f))
+            assertEquals(Layout.Alignment.ALIGN_CENTER, captionAlignment(title, 0.5f))
+        }
+        val metadata = "观看状态 · 看过"
+        assertEquals(Layout.Alignment.ALIGN_NORMAL, captionAlignment(metadata, 0f))
+        assertEquals(Layout.Alignment.ALIGN_OPPOSITE, captionAlignment(metadata, 1f))
+    }
+
     @Test fun captionKeepsTitleAboveSelectedViewingFields() {
         val entry = EntryEntity(
             title = "Example",

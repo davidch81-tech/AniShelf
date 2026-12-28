@@ -21,6 +21,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.WatchStatus
+import dev.davidhua.anishelf.data.isTmdbMovie
 
 /** TMDb 海报地址。path 形如 "/abc123.jpg"。 */
 fun posterUrl(path: String?, width: Int = 342): String? =
@@ -31,9 +32,9 @@ fun backdropUrl(path: String?): String? =
 
 fun tmdbPageUrl(entry: EntryEntity): String? {
     val id = entry.tmdbId ?: return null
-    return when (entry.animeType) {
-        "movie" -> "https://www.themoviedb.org/movie/$id"
-        "season" -> "https://www.themoviedb.org/tv/$id/season/${entry.seasonNumber ?: 1}"
+    return when {
+        entry.isTmdbMovie -> "https://www.themoviedb.org/movie/$id"
+        entry.animeType == "season" -> "https://www.themoviedb.org/tv/$id/season/${entry.seasonNumber ?: 1}"
         else -> "https://www.themoviedb.org/tv/$id"
     }
 }

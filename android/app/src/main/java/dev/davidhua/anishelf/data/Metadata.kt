@@ -40,6 +40,9 @@ object MetadataCodec {
             ?: emptyList()
 }
 
+// A new TMDb match can have a different media type from the original library entry.
+internal val EntryEntity.isTmdbMovie: Boolean get() = mediaType == "movie"
+
 fun EntryEntity.progressForSeason(season: Int): Int = MetadataCodec.seasonProgress(this)[season]
     ?: if ((seasonNumber ?: 1) == season) currentEpisode ?: 0 else 0
 

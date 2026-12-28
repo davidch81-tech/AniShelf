@@ -197,6 +197,9 @@ private fun SeasonEpisodePicker(
                         else Icon(Icons.Outlined.Edit, "输入集号")
                     }
                 }
+                if (failure != null && episodes.isNotEmpty()) {
+                    RetryNotice(failure, onRetry)
+                }
             }
         },
         text = {

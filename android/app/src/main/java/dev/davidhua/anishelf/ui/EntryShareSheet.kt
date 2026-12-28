@@ -13,9 +13,12 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
 import android.text.Layout
+import android.text.SpannableString
+import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextPaint
 import android.text.TextUtils
+import android.text.style.AlignmentSpan
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -81,6 +84,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.text.TextDirectionHeuristicsCompat
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.WatchStatus
 import dev.davidhua.anishelf.ui.theme.PagePadding
@@ -401,14 +405,30 @@ private fun renderSharePoster(input: SharePreviewInput): Bitmap? {
     }
 }
 
+internal fun captionAlignment(paragraph: String, x: Float): Layout.Alignment {
+    if (x == 0.5f) return Layout.Alignment.ALIGN_CENTER
+    // StaticLayout aligns relative to the first strong character, but the buttons select physical edges.
+    val rtl = TextDirectionHeuristicsCompat.FIRSTSTRONG_LTR.isRtl(paragraph, 0, paragraph.length)
+    return if ((x == 1f) == rtl) Layout.Alignment.ALIGN_NORMAL else Layout.Alignment.ALIGN_OPPOSITE
+}
+
+private fun alignedCaption(text: String, x: Float): SpannableString {
+    val caption = SpannableString(text)
+    var start = 0
+    for (paragraph in text.splitToSequence('\n')) {
+        val end = start + paragraph.length
+        if (end > start) {
+            val span = AlignmentSpan.Standard(captionAlignment(paragraph, x))
+            caption.setSpan(span, start, end, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        start = end + 1
+    }
+    return caption
+}
+
 private fun drawShareCaption(canvas: Canvas, input: SharePreviewInput) {
     val margin = 48f
     val width = PosterWidth - 2 * margin.toInt()
-    val alignment = when (input.position.x) {
-        0.5f -> Layout.Alignment.ALIGN_CENTER
-        1f -> Layout.Alignment.ALIGN_OPPOSITE
-        else -> Layout.Alignment.ALIGN_NORMAL
-    }
     val text = input.lines.mapIndexed { index, line ->
         val title = index == 0
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -417,8 +437,8 @@ private fun drawShareCaption(canvas: Canvas, input: SharePreviewInput) {
             typeface = if (title) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
             setShadowLayer(4f, 0f, 2f, Color.argb(150, 0, 0, 0))
         }
-        StaticLayout.Builder.obtain(line, 0, line.length, paint, width)
-            .setAlignment(alignment)
+        val caption = alignedCaption(line, input.position.x)
+        StaticLayout.Builder.obtain(caption, 0, caption.length, paint, width)
             .setMaxLines(if (title) 3 else 2)
             .setEllipsize(TextUtils.TruncateAt.END)
             .build()

@@ -91,7 +91,7 @@ class LibraryRepository(
 
     internal suspend fun socialLinks(entry: EntryEntity): List<TmdbSocialLink> {
         val tmdbId = entry.tmdbId ?: return emptyList()
-        return tmdb.socialLinks(tmdbId, isMovie = entry.mediaType == "movie" || entry.animeType == "movie")
+        return tmdb.socialLinks(tmdbId, isMovie = entry.isTmdbMovie)
     }
 
     fun observeEntry(id: Long): Flow<EntryEntity?> = entries.observeById(id)
