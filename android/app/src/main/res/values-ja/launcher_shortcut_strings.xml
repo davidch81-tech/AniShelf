@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_categories">カテゴリ</string>
+    <string name="shortcut_schedule">スケジュール</string>
+    <string name="shortcut_notebook">ノート</string>
+    <string name="shortcut_search">検索</string>
+</resources>

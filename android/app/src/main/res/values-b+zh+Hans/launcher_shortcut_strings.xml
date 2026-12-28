@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_categories">分类</string>
+    <string name="shortcut_schedule">时间表</string>
+    <string name="shortcut_notebook">笔记本</string>
+    <string name="shortcut_search">搜索</string>
+</resources>

@@ -80,6 +80,7 @@ historical runtime scenario was rerun. Entry 010 remains an unimplemented propos
 | 065 | 2026-12-27 | [Android recap](065-android-recap/000-plan.md) | Implemented in 0.2.0 development | [Action](065-android-recap/001-action.md) |
 | 066 | 2026-12-27 | [Android notebook editor](066-android-notebook-editor/000-plan.md) | Implemented in 0.2.1 | [Action](066-android-notebook-editor/001-action.md) |
 | 067 | 2026-12-28 | [Android detail actions](067-android-detail-actions/000-plan.md) | Implemented in 0.2.16 | [Action](067-android-detail-actions/001-action.md) |
+| 068 | 2026-12-28 | [Android launcher shortcuts](068-android-launcher-shortcuts/000-plan.md) | Implemented in 0.2.23, refined in 0.2.24 and 0.2.25 | [Action](068-android-launcher-shortcuts/001-action.md) |
 
 
 ## Find a contract or source
