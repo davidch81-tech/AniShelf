@@ -194,6 +194,47 @@ class WidgetRegressionTest {
         }
     }
 
+    @Test fun cachedBackdropDoesNotBlockPreferredPosterOrEpisodeStill() = runBlocking {
+        val fallback = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val preferred = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888)
+        val downloads = mutableListOf<String>()
+        val loader = ImageLoader.Builder(app).components {
+            add { chain ->
+                val file = chain.request.data.toString().substringAfterLast('/')
+                val online = chain.request.networkCachePolicy == CachePolicy.ENABLED
+                if (online) downloads.add(file)
+                val bitmap = when {
+                    file == "background.jpg" -> fallback
+                    file in downloads -> preferred
+                    else -> null
+                }
+                if (bitmap == null) ErrorResult(null, chain.request, IllegalStateException("Cache miss"))
+                else SuccessResult(BitmapDrawable(app.resources, bitmap), chain.request,
+                    if (online) DataSource.NETWORK else DataSource.DISK)
+            }
+        }.build()
+        try {
+            val card = Card(EntryEntity(dedupeKey = "preferred", title = "Preferred",
+                posterPath = "/poster.jpg", backdropPath = "/background.jpg"), "")
+            val bounds = Bounds(164, 164)
+            val options = Options(images = true)
+            val requests = listOf(
+                mediaRequest(card, Kind.Shelf, options, bounds),
+                mediaRequest(card.copy(episode = 1, stillPath = "/still.jpg"), Kind.Next, options, bounds)
+            )
+            for (request in requests) {
+                val media = WidgetMedia(app, loader)
+                assertSame(fallback, media.cached(request).second)
+                media.downloadPending()
+                assertSame(preferred, media.cached(request).second)
+                media.downloadPending()
+            }
+            assertEquals(listOf("poster.jpg", "still.jpg"), downloads)
+        } finally {
+            loader.shutdown()
+        }
+    }
+
     @Test fun emptyWidgetTapReturnsAnOpenAppToTheExistingLibrary() {
         val nav = NavHostController(app)
         nav.navigatorProvider.addNavigator(ComposeNavigator())

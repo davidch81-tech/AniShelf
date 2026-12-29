@@ -118,8 +118,9 @@ internal class WidgetMedia(private val app: AniShelfApp, private val loader: Ima
             for (url in urls) {
                 if (url !in loaded) loaded[url] = image(url, false)
                 loaded[url]?.let { return card to it }
+                // Keep the preferred URL queued even when a later fallback is already cached.
+                requests.add(request)
             }
-            if (urls.isNotEmpty()) requests.add(request)
         }
         return card to null
     }
