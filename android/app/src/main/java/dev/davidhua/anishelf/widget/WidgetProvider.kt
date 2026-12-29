@@ -17,6 +17,8 @@ import dev.davidhua.anishelf.AniShelfApp
 import dev.davidhua.anishelf.LauncherShortcut
 import dev.davidhua.anishelf.MainActivity
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -162,10 +164,11 @@ internal suspend fun AniShelfApp.downloadWidgetMedia() {
     updates.withLock { refresh(scheduleDownloads = false) }
 }
 
-private suspend fun AniShelfApp.refresh(scheduleDownloads: Boolean = true) {
+private suspend fun AniShelfApp.refresh(scheduleDownloads: Boolean = true, libraryOnly: Boolean = false) {
     val manager = AppWidgetManager.getInstance(this)
     val renderer = WidgetRenderer(this)
     providers.forEach { (type, kind) ->
+        if (libraryOnly && !kind.rotatesLibrary) return@forEach
         for (id in manager.getAppWidgetIds(ComponentName(this, type))) {
             try {
                 manager.updateAppWidget(id, renderer.render(id, kind, options(id, kind), widgetBounds(id, kind)))
@@ -183,7 +186,16 @@ internal fun AniShelfApp.refreshWidgets() {
     scope.launch { updates.withLock { refresh() } }
 }
 
+internal fun CoroutineScope.observeLibraryVisibility(hideDropped: StateFlow<Boolean>, redraw: suspend () -> Unit) =
+    launch(start = CoroutineStart.UNDISPATCHED) {
+        // Subscribe before returning from application startup. The initial value is used at render time.
+        hideDropped.drop(1).collect { redraw() }
+    }
+
 internal fun AniShelfApp.observeWidgets() {
+    scope.observeLibraryVisibility(container.hideDropped) {
+        updates.withLock { refresh(libraryOnly = true) }
+    }
     container.db.invalidationTracker.addObserver(object : InvalidationTracker.Observer("entries", "episode_notes", "episode_watch", "categories", "entry_categories") {
         private var pending: Job? = null
         override fun onInvalidated(tables: Set<String>) {

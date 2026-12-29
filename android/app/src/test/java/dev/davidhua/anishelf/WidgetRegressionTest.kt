@@ -23,7 +23,10 @@ import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import dev.davidhua.anishelf.data.WatchStatus
 import dev.davidhua.anishelf.navigateToShortcut
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -103,6 +106,28 @@ class WidgetRegressionTest {
         prefs.airingTimeLookup = true
         pending(false).refreshAirTimes(now + sixHours) { calls.add(it) }
         assertEquals(listOf(setOf(7L), setOf(7L)), calls)
+    }
+
+    @Test fun libraryVisibilityChangesRedrawBothLibraryWidgetsWithoutRoomWrites() = runBlocking {
+        val hidden = MutableStateFlow(false)
+        val work = EntryEntity(id = 1, dedupeKey = "dropped", title = "Dropped", watchStatus = WatchStatus.DROPPED.raw)
+        val sizes = mutableListOf<List<Int>>()
+        val observer = observeLibraryVisibility(hidden) {
+            sizes.add(Kind.entries.filter { it.rotatesLibrary }.map { kind ->
+                Options().libraryCards(listOf(work), null, hidden.value, 3, java.time.ZonedDateTime.now(), kind).size
+            })
+        }
+        try {
+            hidden.value = true
+            yield()
+            hidden.value = true
+            yield()
+            hidden.value = false
+            yield()
+            assertEquals(listOf(listOf(0, 0), listOf(1, 1)), sizes)
+        } finally {
+            observer.cancelAndJoin()
+        }
     }
 
     @Test fun restoreKeepsBothLegacySettingsWhenProvidersExchangeIds() {
