@@ -140,6 +140,25 @@ class WidgetDataTest {
         assertEquals(listOf(2,1,1,1,1), sizes.map(choice::style))
     }
 
+    @Test fun restoringEditorAcrossSizesKeepsPostersSeparateFromCompactClassic() {
+        val scope = androidx.compose.runtime.saveable.SaverScope { true }
+        fun roundTrip(draft: StyleDraft) = with(StyleDraft.saver) {
+            requireNotNull(restore(requireNotNull(scope.save(draft))))
+        }
+        val small = Bounds(164, 164)
+        val large = Bounds(356, 172)
+        val kind = Kind.Next
+        val classic = roundTrip(StyleDraft(0, 1, false).select(kind, small, 2))
+        assertEquals(1, classic.selected(large, kind.wide.size))
+        assertFalse(classic.posters)
+        val posters = roundTrip(classic.select(kind, large, kind.wide.size))
+        assertEquals(kind.compact.size, posters.selected(small, kind.compact.size))
+        val regular = roundTrip(posters.select(kind, large, 0))
+        assertEquals(2, regular.selected(small, kind.compact.size))
+        assertFalse(regular.posters)
+        assertEquals(StyleDraft(1, 1, false), regular.select(Kind.Notes, small, 1))
+    }
+
     @Test fun compactShelfShapesFollowTheActualBounds() {
         val petals = Options(wideStyle = 2).normalized(Kind.Shelf)
         assertEquals(2, petals.style(Bounds(180, 218)))

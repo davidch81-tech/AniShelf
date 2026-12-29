@@ -17,6 +17,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,6 +29,32 @@ import dev.davidhua.anishelf.ui.theme.AniShelfTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+// The poster tile follows the size-specific styles, so its index changes on rotation.
+internal data class StyleDraft(val compact: Int, val wide: Int, val posters: Boolean) {
+    fun selected(bounds: Bounds, baseCount: Int) = when {
+        posters -> baseCount
+        bounds.compact -> compact
+        else -> wide
+    }
+
+    fun select(kind: Kind, bounds: Bounds, index: Int): StyleDraft {
+        val styles = if (bounds.compact) kind.compact else kind.wide
+        return when {
+            index == styles.size -> copy(posters = true)
+            kind == Kind.Notes -> StyleDraft(index, index, false)
+            bounds.compact -> copy(compact = index, posters = false)
+            else -> copy(wide = index, posters = false)
+        }
+    }
+
+    companion object {
+        val saver = listSaver<StyleDraft, Any>(
+            save = { listOf(it.compact, it.wide, it.posters) },
+            restore = { StyleDraft(it[0] as Int, it[1] as Int, it[2] as Boolean) }
+        )
+    }
+}
 
 class WidgetSettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -43,7 +70,10 @@ class WidgetSettingsActivity : ComponentActivity() {
         val app = application as AniShelfApp
         setContent {
             AniShelfTheme {
-                var style by rememberSaveable(bounds.compact) { mutableIntStateOf(if (initial.usesPosters(kind)) baseStyles.size else initial.style(bounds)) }
+                var selection by rememberSaveable(stateSaver = StyleDraft.saver) {
+                    mutableStateOf(StyleDraft(initial.compactStyle, initial.wideStyle, initial.usesPosters(kind)))
+                }
+                val style = selection.selected(bounds, baseStyles.size)
                 var cover by rememberSaveable { mutableStateOf(initial.cover) }
                 var images by rememberSaveable { mutableStateOf(initial.images) }
                 var shelfScope by rememberSaveable { mutableStateOf(initial.shelfScope) }
@@ -53,15 +83,15 @@ class WidgetSettingsActivity : ComponentActivity() {
                     .collectAsState(initial = emptyList()).value else emptyList()
                 val memberships = if (kind.rotatesLibrary && categoryId != null)
                     remember { repository.observeCategoryRefs() }.collectAsState(initial = emptyList()).value else emptyList()
-                val posters = style == baseStyles.size
+                val posters = selection.posters
                 var posterShape by rememberSaveable { mutableStateOf(initial.posterShape) }
                 var rotation by rememberSaveable { mutableStateOf(initial.rotation) }
                 var busy by remember { mutableStateOf(false) }
                 var failed by remember { mutableStateOf(false) }
                 val scope = rememberCoroutineScope()
                 val draft = initial.copy(
-                    compactStyle = if (kind == Kind.Notes || (bounds.compact && !posters)) style else initial.compactStyle,
-                    wideStyle = if (kind == Kind.Notes || (!bounds.compact && !posters)) style else initial.wideStyle,
+                    compactStyle = selection.compact,
+                    wideStyle = selection.wide,
                     posters = posters, posterShape = posterShape, categoryId = categoryId,
                     cover = cover, images = if (kind == Kind.Stack) images ?: true else images,
                     shelfScope = shelfScope, rotation = rotation
@@ -101,7 +131,9 @@ class WidgetSettingsActivity : ComponentActivity() {
                         }
                     }
                 ) {
-                    StylePicker(kind, bounds, styles, style, !busy) { style = it }
+                    StylePicker(kind, bounds, styles, style, !busy) {
+                        selection = selection.select(kind, bounds, it)
+                    }
                     if (posters) {
                         StylePicker(kind, bounds, PosterShape.entries.map { it.label }, posterShape.ordinal,
                             !busy, shapes = true) { posterShape = PosterShape.entries[it] }
