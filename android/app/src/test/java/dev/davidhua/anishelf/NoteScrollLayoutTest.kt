@@ -66,6 +66,69 @@ class NoteScrollLayoutTest {
         }
     }
 
+    @Test fun widgetsRenderAnEmptyLibraryAndThenUseOnlyAvailableWorksAndNotes() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as AniShelfApp
+        val entries = app.container.db.entryDao()
+        entries.getAllOnce().forEach { entries.delete(it.id) }
+        val host = AppWidgetHostView(app)
+        val bounds = Bounds(372, 368)
+        val options = Options(images = false, rotation = Rotation.MANUAL)
+        suspend fun render(kind: Kind, choice: Options = options, size: Bounds = bounds): View =
+            WidgetRenderer(app).render(7, kind, choice, size).apply(app, host)
+
+        val emptyMessages = mapOf(
+            Kind.Shelf to "打开资料库添加作品",
+            Kind.Stack to "打开资料库添加作品",
+            Kind.Watch to "暂无在看作品",
+            Kind.Next to "暂无后续播出",
+            Kind.Notes to "打开笔记本，写下第一条笔记"
+        )
+        for ((kind, message) in emptyMessages) {
+            val view = render(kind, options.copy(posters = true))
+            val empty = requireNotNull(view.findViewById<TextView>(R.id.widget_empty)) { "Missing empty state for $kind" }
+            assertEquals(message, empty.text.toString())
+            assertTrue(empty.isClickable)
+        }
+
+        repeat(2) { index ->
+            val title = "作品 ${index + 1}"
+            val id = entries.insert(EntryEntity(dedupeKey = title, title = title))
+            val expected = (1..index + 1).map { "作品 $it" }.toSet()
+            for (posters in listOf(false, true)) {
+                val view = render(Kind.Stack, options.copy(posters = posters))
+                val container = view.findViewById<ViewGroup>(
+                    if (posters) R.id.widget_poster_strip else R.id.widget_column
+                )
+                assertEquals(expected.size, container.childCount)
+                val titles = (0 until container.childCount).map { row ->
+                    val card = container.getChildAt(row)
+                    assertTrue(card.findViewById<View>(R.id.widget_body).isClickable)
+                    card.findViewById<TextView>(R.id.widget_title).text.toString()
+                }
+                assertEquals(expected, titles.toSet())
+            }
+            for (size in listOf(bounds, Bounds(356, 172))) {
+                val featured = render(Kind.Shelf, size = size)
+                assertTrue(featured.findViewById<TextView>(R.id.widget_title).text.toString() in expected)
+                assertEquals(if (index == 0) View.GONE else View.VISIBLE,
+                    featured.findViewById<View>(R.id.widget_swap).visibility)
+            }
+            val emptyFolder = render(Kind.Stack, options.copy(categoryId = 999))
+            assertEquals("此分类暂无作品，请检查展示范围",
+                emptyFolder.findViewById<TextView>(R.id.widget_empty).text.toString())
+            if (index == 0) {
+                assertEquals(emptyMessages[Kind.Notes],
+                    render(Kind.Notes).findViewById<TextView>(R.id.widget_empty).text.toString())
+            }
+
+            entries.updateNotes(id, "今天的观看笔记 $title", index + 1L)
+            val notes = render(Kind.Notes)
+            assertEquals(View.VISIBLE, notes.findViewById<View>(R.id.first_note_row).visibility)
+            assertEquals(if (index == 0) View.GONE else View.VISIBLE,
+                notes.findViewById<View>(R.id.second_note_row).visibility)
+        }
+    }
+
     @Test fun longNotesFitTheirTextAndScrollIndependently() {
         val app = RuntimeEnvironment.getApplication() as AniShelfApp
         val notes = listOf(

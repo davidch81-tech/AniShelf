@@ -337,7 +337,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
         val right = if (action && !compactAction) 56 else padding
         val topPadding = when {
             timed -> 38
-            kind == Kind.Shelf && coverWidth == 0 -> if (height < 135) 41 else 49
+            card.canSwapWork && coverWidth == 0 -> if (height < 135) 41 else 49
             else -> 1
         }
         val bottomPadding = when {
@@ -398,7 +398,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
             views.setViewVisibility(R.id.widget_action, View.VISIBLE)
             views.setOnClickPendingIntent(R.id.widget_action, app.openEntry(card, id, index))
         }
-        if (kind == Kind.Shelf || card.swapGroup) {
+        if (card.canSwapWork || card.swapGroup) {
             views.showSwap(id, card, scheme.primary.toArgb(), scheme.onPrimary.toArgb())
         }
         if (action) {
@@ -531,7 +531,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
             setContentDescription(R.id.widget_row, "${card.entry.title}，$day $time，${card.episodeLabel(false)}")
         } else {
             setViewVisibility(R.id.widget_header, View.GONE)
-            showSwap(id, card, chip, chipInk)
+            if (card.canSwapWork) showSwap(id, card, chip, chipInk)
             if (footer > 0) {
                 setViewVisibility(R.id.widget_footer_text, View.VISIBLE)
                 setViewPadding(R.id.widget_footer_text, pixels(16), 0, pixels(16), pixels(12))

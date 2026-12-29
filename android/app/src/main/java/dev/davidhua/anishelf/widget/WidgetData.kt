@@ -134,7 +134,8 @@ internal data class Card(
     val episodeName: String? = null,
     val stillPath: String? = null,
     val swapGroup: Boolean = false,
-    val page: AiringPage? = null
+    val page: AiringPage? = null,
+    val canSwapWork: Boolean = false
 )
 
 internal data class AiringPage(val index: Int, val count: Int, val nextCursor: String?)
@@ -246,7 +247,8 @@ internal fun Options.libraryCards(
         val entry = available[Math.floorMod(start + index, available.size.toLong()).toInt()]
         val status = WatchStatus.from(entry.watchStatus).label
         Card(entry, listOfNotNull(status, entry.year).joinToString(" · "),
-            swapGroup = kind == Kind.Stack && rotation == Rotation.MANUAL && index == 0 && available.size > 1)
+            swapGroup = kind == Kind.Stack && rotation == Rotation.MANUAL && index == 0 && available.size > 1,
+            canSwapWork = kind == Kind.Shelf && available.size > 1)
     }
 }
 
