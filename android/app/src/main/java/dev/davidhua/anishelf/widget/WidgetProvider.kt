@@ -156,6 +156,7 @@ internal suspend fun AniShelfApp.downloadWidgetMedia() {
             }
         }
     }
+    media.refreshAirTimes()
     media.downloadPending()
     // Re-read IDs, preferences and library after I/O. A user may have resized or changed a card.
     updates.withLock { refresh(scheduleDownloads = false) }

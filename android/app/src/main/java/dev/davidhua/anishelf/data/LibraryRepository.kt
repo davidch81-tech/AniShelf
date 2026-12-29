@@ -446,12 +446,15 @@ class LibraryRepository(
             )
         }
 
-    suspend fun ensureAirTimes(reportFailure: Boolean = false): List<EntryEntity> = withContext(Dispatchers.IO) {
+    suspend fun ensureAirTimes(
+        reportFailure: Boolean = false,
+        entryIds: Set<Long>? = null,
+    ): List<EntryEntity> = withContext(Dispatchers.IO) {
         val now = System.currentTimeMillis()
         val today = LocalDate.now()
         val candidates = if (!airingTimeLookup()) emptyList() else entries.getAllOnce()
             .filter { entry ->
-                entry.tmdbId != null && entry.premiereSchedule(today).any {
+                (entryIds == null || entry.id in entryIds) && entry.tmdbId != null && entry.premiereSchedule(today).any {
                     it.date in today..today.plusDays(35) && it.atMillis == null
                 }
             }.take(40)

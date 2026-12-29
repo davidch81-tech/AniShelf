@@ -136,7 +136,8 @@ internal data class Card(
     val swapGroup: Boolean = false,
     val page: AiringPage? = null,
     val canSwapWork: Boolean = false,
-    val lastUnwatched: Boolean = false
+    val lastUnwatched: Boolean = false,
+    val missingAirTime: Boolean = false
 )
 
 internal data class AiringPage(val index: Int, val count: Int, val nextCursor: String?)
@@ -221,6 +222,7 @@ internal fun upcoming(entries: List<EntryEntity>, now: Long, zone: ZoneId, clock
             val name = if (sameLanguage) episodeName(ep.title, ep.number) ?: episodeName(fromNext, ep.number) else null
             val card = Card(entry, "第${ep.season}季 · 第${ep.number}集", "$day\n$time",
                 season = ep.season, episode = ep.number, episodeName = name,
+                missingAirTime = ep.atMillis == null && !date.isAfter(today.plusDays(35)),
                 stillPath = episodes[ep.season to ep.number]?.stillPath)
             Triple(date, ep.atMillis ?: Long.MAX_VALUE, card)
         }

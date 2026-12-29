@@ -1,5 +1,6 @@
 package dev.davidhua.anishelf.widget
 
+import android.app.job.JobScheduler
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
@@ -14,7 +15,12 @@ import coil.request.ErrorResult
 import coil.request.SuccessResult
 import dev.davidhua.anishelf.AniShelfApp
 import dev.davidhua.anishelf.LauncherShortcut
+import dev.davidhua.anishelf.data.AiringCodec
+import dev.davidhua.anishelf.data.AiringEpisode
 import dev.davidhua.anishelf.data.EntryEntity
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import dev.davidhua.anishelf.data.WatchStatus
 import dev.davidhua.anishelf.navigateToShortcut
 import kotlinx.coroutines.runBlocking
@@ -57,6 +63,46 @@ class WidgetRegressionTest {
             container.markFromWidget(id, 1, 1, confirmedGap = true, fromActivity = true))
         assertTrue(container.repository.confirmWatchCompletion(id))
         assertEquals(WatchStatus.WATCHED.raw, dao.getById(id)?.watchStatus)
+    }
+
+    @Test fun dateOnlyUpcomingSchedulesConnectedLookupWithoutArtworkAndBacksOffOnFailure() = runBlocking {
+        val prefs = app.container.prefs
+        prefs.tmdbKey = "test"
+        prefs.remindersEnabled = false
+        prefs.airingTimeLookup = false
+        val now = Instant.parse("2026-12-29T00:00:00Z").toEpochMilli()
+        val entry = EntryEntity(id = 7, dedupeKey = "date", title = "Date", tmdbId = 77,
+            nextAirDate = "2026-12-29", nextAirSeason = 1, nextAirEpisode = 2, nextAirTitle = "Pilot")
+        val known = entry.copy(id = 8, tmdbId = 88,
+            upcomingAirJson = AiringCodec.encode(listOf(AiringEpisode(now + 60000, 1, 2, null, "2026-12-29"))))
+        val cards = upcoming(listOf(entry, known, entry.copy(id = 9, tmdbId = null),
+            entry.copy(id = 10, nextAirDate = "2027-03-01")), now, ZoneOffset.UTC, DateTimeFormatter.ISO_LOCAL_TIME)
+        suspend fun pending(posters: Boolean): WidgetMedia {
+            val media = WidgetMedia(app)
+            cards.forEach {
+                media.cached(mediaRequest(it, Kind.Next, Options(images = false, posters = posters), Bounds(356, 172)))
+            }
+            return media
+        }
+        val scheduler = app.getSystemService(JobScheduler::class.java)
+        val render = pending(false)
+        render.schedule()
+        assertNull(scheduler.getPendingJob(45217))
+        prefs.airingTimeLookup = true
+        render.schedule()
+        assertEquals(WidgetDownloadService::class.java.name, scheduler.getPendingJob(45217)?.service?.className)
+
+        val calls = mutableListOf<Set<Long>>()
+        pending(true).refreshAirTimes(now) { calls.add(it); throw java.io.IOException("offline") }
+        val sixHours = 6L * 60 * 60 * 1000
+        pending(false).refreshAirTimes(now + sixHours - 1) { calls.add(it) }
+        assertEquals(listOf(setOf(7L)), calls)
+        prefs.airingTimeLookup = false
+        pending(false).refreshAirTimes(now + sixHours) { calls.add(it) }
+        assertEquals(1, calls.size)
+        prefs.airingTimeLookup = true
+        pending(false).refreshAirTimes(now + sixHours) { calls.add(it) }
+        assertEquals(listOf(setOf(7L), setOf(7L)), calls)
     }
 
     @Test fun restoreKeepsBothLegacySettingsWhenProvidersExchangeIds() {

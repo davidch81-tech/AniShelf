@@ -58,6 +58,7 @@ internal class WidgetMedia(private val app: AniShelfApp, private val loader: Ima
     private val language = app.container.prefs.resolvedLanguage()
     private val canFetch = app.container.prefs.tmdbKey.isNotBlank()
     private val requests = mutableSetOf<MediaRequest>()
+    private val missingTimes = mutableMapOf<Long, Int>()
     private val loaded = mutableMapOf<String, Bitmap?>()
 
     private fun key(card: Card): String {
@@ -107,7 +108,9 @@ internal class WidgetMedia(private val app: AniShelfApp, private val loader: Ima
 
     // Broadcast receivers render cached content immediately. Missing media is fetched by JobScheduler.
     suspend fun cached(request: MediaRequest): Pair<Card, Bitmap?> {
-        val info = details(request.card)
+        val source = request.card
+        if (source.missingAirTime) source.entry.tmdbId?.let { missingTimes[source.entry.id] = it }
+        val info = details(source)
         if (needsDetails(request, info)) requests.add(request)
         val card = enriched(request.card, info)
         if (request.needsArtwork) {
@@ -121,8 +124,41 @@ internal class WidgetMedia(private val app: AniShelfApp, private val loader: Ima
         return card to null
     }
 
+    private fun lookupKey(id: Long, tmdbId: Int) = "airTime/$id/$tmdbId"
+
+    private fun dueTimes(now: Long): Map<Long, Int> {
+        val prefs = app.container.prefs
+        if (!prefs.airingTimeLookup || prefs.tmdbKey.isBlank()) return emptyMap()
+        return missingTimes.filter { (id, tmdbId) ->
+            val previous = metadata.getLong(lookupKey(id, tmdbId), 0L)
+            previous == 0L || now < previous || now - previous >= 6L * 60 * 60 * 1000
+        }
+    }
+
+    // Only the connected job claims attempts. Rendering or previewing never starts the cooldown.
+    suspend fun refreshAirTimes(
+        now: Long = System.currentTimeMillis(),
+        fetch: suspend (Set<Long>) -> Unit = { app.container.repository.ensureAirTimes(entryIds = it) }
+    ) {
+        val ids = synchronized(WidgetMedia::class.java) {
+            val due = dueTimes(now)
+            if (due.isEmpty()) return
+            val edit = metadata.edit()
+            due.forEach { (id, tmdbId) -> edit.putLong(lookupKey(id, tmdbId), now) }
+            edit.apply()
+            due.keys
+        }
+        try {
+            fetch(ids)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("AniShelfWidget", "Cannot refresh upcoming times", e)
+        }
+    }
+
     fun schedule() {
-        if (requests.isEmpty()) return
+        if (requests.isEmpty() && dueTimes(System.currentTimeMillis()).isEmpty()) return
         val scheduler = app.getSystemService(JobScheduler::class.java)
         val job = JobInfo.Builder(45217, ComponentName(app, WidgetDownloadService::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).build()
