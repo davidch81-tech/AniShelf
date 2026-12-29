@@ -218,7 +218,7 @@ internal fun Context.nextAiring(id: Int, card: Card): PendingIntent {
 }
 
 internal fun Context.widgetAction(id: Int, card: Card, swap: Boolean): PendingIntent {
-    val confirm = !swap && card.fillsGap
+    val confirm = !swap && (card.fillsGap || card.lastUnwatched)
     val target = when {
         swap && card.swapGroup -> StackProvider::class.java
         swap -> ShelfProvider::class.java
@@ -231,6 +231,7 @@ internal fun Context.widgetAction(id: Int, card: Card, swap: Boolean): PendingIn
         .putExtra("entry", card.entry.id).putExtra("season", card.season).putExtra("episode", card.next ?: 0)
     val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
     if (confirm) {
+        intent.putExtra("gap", card.fillsGap)
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS)
         return PendingIntent.getActivity(this, 0, intent, flags)
     }

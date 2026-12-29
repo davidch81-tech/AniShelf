@@ -15,6 +15,7 @@ import coil.request.SuccessResult
 import dev.davidhua.anishelf.AniShelfApp
 import dev.davidhua.anishelf.LauncherShortcut
 import dev.davidhua.anishelf.data.EntryEntity
+import dev.davidhua.anishelf.data.WatchStatus
 import dev.davidhua.anishelf.navigateToShortcut
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
@@ -29,6 +30,34 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class WidgetRegressionTest {
     private val app get() = RuntimeEnvironment.getApplication() as AniShelfApp
+
+    @Test fun lastWidgetStepOffersCompletionWithoutChangingStatusUntilConfirmed() = runBlocking {
+        val container = app.container
+        val dao = container.db.entryDao()
+        val id = dao.insert(EntryEntity(dedupeKey = "final", title = "Final", animeType = "season",
+            seasonNumber = 1, totalEpisodes = 2, watchStatus = WatchStatus.WATCHING.raw))
+        val first = requireNotNull(container.widgetStep(id, 1, 1, false))
+        assertEquals(WatchProvider::class.java.name, shadowOf(app.widgetAction(7, first, false)).savedIntent.component?.className)
+        assertEquals(WidgetMark.MARKED, container.markFromWidget(id, 1, 1))
+        val last = requireNotNull(container.widgetStep(id, 1, 2, false))
+        val intent = shadowOf(app.widgetAction(7, last, false)).savedIntent
+        assertEquals(WidgetGapActivity::class.java.name, intent.component?.className)
+        assertFalse(intent.getBooleanExtra("gap", true))
+        assertEquals(WidgetMark.STALE, container.markFromWidget(id, 1, 2))
+        assertEquals(WidgetMark.CONFIRM_COMPLETION, container.markFromWidget(id, 1, 2, fromActivity = true))
+        assertEquals(WidgetMark.STALE, container.markFromWidget(id, 1, 2, fromActivity = true))
+        assertEquals(WatchStatus.WATCHING.raw, dao.getById(id)?.watchStatus)
+        assertTrue(container.repository.canConfirmWatchCompletion(id))
+
+        // A later edit invalidates an open dialog. Filling that gap must also offer completion.
+        container.repository.markEpisodes(id, 1, setOf(1), false)
+        assertFalse(container.repository.confirmWatchCompletion(id))
+        assertEquals(WidgetMark.STALE, container.markFromWidget(id, 1, 1, fromActivity = true))
+        assertEquals(WidgetMark.CONFIRM_COMPLETION,
+            container.markFromWidget(id, 1, 1, confirmedGap = true, fromActivity = true))
+        assertTrue(container.repository.confirmWatchCompletion(id))
+        assertEquals(WatchStatus.WATCHED.raw, dao.getById(id)?.watchStatus)
+    }
 
     @Test fun restoreKeepsBothLegacySettingsWhenProvidersExchangeIds() {
         val prefs = app.getSharedPreferences("desktop_widgets", Context.MODE_PRIVATE)

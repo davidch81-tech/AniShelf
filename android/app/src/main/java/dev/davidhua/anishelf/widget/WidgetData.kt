@@ -135,7 +135,8 @@ internal data class Card(
     val stillPath: String? = null,
     val swapGroup: Boolean = false,
     val page: AiringPage? = null,
-    val canSwapWork: Boolean = false
+    val canSwapWork: Boolean = false,
+    val lastUnwatched: Boolean = false
 )
 
 internal data class AiringPage(val index: Int, val count: Int, val nextCursor: String?)
@@ -190,7 +191,7 @@ internal fun watchCard(entry: EntryEntity, marks: List<EpisodeWatch>, zone: Zone
     // Exactly next - 1 episodes precede the first missing episode. Any excess is later in this season.
     val fillsGap = next != null && count >= next
     return Card(entry, label, time, season, next, known?.let { count.toFloat() / it },
-        last = last, fillsGap = fillsGap)
+        last = last, fillsGap = fillsGap, lastUnwatched = next != null && count + 1 == known)
 }
 
 internal fun episodeName(raw: String?, number: Int): String? {
@@ -304,11 +305,16 @@ internal suspend fun AppContainer.widgetStep(id: Long, season: Int, number: Int,
         .takeIf { it.matchesStep(season, number, confirmedGap) }
 }
 
+internal enum class WidgetMark { STALE, MARKED, CONFIRM_COMPLETION }
+
 internal suspend fun AppContainer.markFromWidget(
-    id: Long, season: Int, number: Int, confirmedGap: Boolean = false
-): Boolean = db.withTransaction {
-    // A stale tap must never mark a different episode or skip a newly required confirmation.
-    widgetStep(id, season, number, confirmedGap) ?: return@withTransaction false
-    repository.markEpisodes(id, season, setOf(number), true)
-    true
+    id: Long, season: Int, number: Int, confirmedGap: Boolean = false, fromActivity: Boolean = false
+): WidgetMark = db.withTransaction {
+    val step = widgetStep(id, season, number, confirmedGap) ?: return@withTransaction WidgetMark.STALE
+    // A previously ordinary broadcast may now target the last missing episode.
+    // Refresh its action instead of completing silently from a background receiver.
+    if (step.lastUnwatched && !fromActivity) return@withTransaction WidgetMark.STALE
+    val batch = repository.markEpisodes(id, season, setOf(number), true)
+    if (batch.completed && repository.canConfirmWatchCompletion(id)) WidgetMark.CONFIRM_COMPLETION
+    else WidgetMark.MARKED
 }
