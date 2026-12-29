@@ -566,36 +566,36 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
             setInt(R.id.widget_synopsis, "setMaxLines", ((space - 126) / 18).toInt().coerceIn(1, 3))
         }
     }
+}
 
-    private fun ticket(rect: RectF) = Path().apply {
-        fillType = Path.FillType.EVEN_ODD
-        addRoundRect(rect, 22f, 22f, Path.Direction.CW)
-        val cutouts = Path()
-        for (x in listOf(rect.left, rect.right)) {
-            cutouts.addCircle(x, rect.centerY(), 9f, Path.Direction.CW)
-        }
-        op(cutouts, Path.Op.DIFFERENCE)
+internal fun ticket(rect: RectF) = Path().apply {
+    fillType = Path.FillType.EVEN_ODD
+    addRoundRect(rect, 22f, 22f, Path.Direction.CW)
+    val cutouts = Path()
+    for (x in listOf(rect.left, rect.right)) {
+        cutouts.addCircle(x, rect.centerY(), 9f, Path.Direction.CW)
     }
+    op(cutouts, Path.Op.DIFFERENCE)
+}
 
-    private fun asymmetric(rect: RectF, index: Int): Path {
-        val corners = when (index % 3) {
-            0 -> listOf(40f, 20f, 12f, 26f)
-            1 -> listOf(12f, 40f, 26f, 32f)
-            else -> listOf(24f, 13f, 44f, 28f)
-        }
-        return Path().apply {
-            addRoundRect(rect, FloatArray(8) { corners[it / 2] }, Path.Direction.CW)
-        }
+internal fun asymmetric(rect: RectF, index: Int): Path {
+    val corners = when (index % 3) {
+        0 -> listOf(40f, 20f, 12f, 26f)
+        1 -> listOf(12f, 40f, 26f, 32f)
+        else -> listOf(24f, 13f, 44f, 28f)
     }
+    return Path().apply {
+        addRoundRect(rect, FloatArray(8) { corners[it / 2] }, Path.Direction.CW)
+    }
+}
 
-    private fun petals(rect: RectF) = Path().apply {
-        for (i in 0..160) {
-            val angle = i * PI / 80
-            val r = .96 + .04 * cos(10 * angle)
-            val x = rect.centerX() + (rect.width() * .5 * cos(angle) * r).toFloat()
-            val y = rect.centerY() + (rect.height() * .5 * sin(angle) * r).toFloat()
-            if (i == 0) moveTo(x, y) else lineTo(x, y)
-        }
-        close()
+internal fun petals(rect: RectF) = Path().apply {
+    for (i in 0..160) {
+        val angle = i * PI / 80
+        val r = .96 + .04 * cos(10 * angle)
+        val x = rect.centerX() + (rect.width() * .5 * cos(angle) * r).toFloat()
+        val y = rect.centerY() + (rect.height() * .5 * sin(angle) * r).toFloat()
+        if (i == 0) moveTo(x, y) else lineTo(x, y)
     }
+    close()
 }

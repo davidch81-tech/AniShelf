@@ -4,14 +4,17 @@ import dev.davidhua.anishelf.LocalDisplayClock
 import android.appwidget.AppWidgetManager
 import android.content.Intent
 import android.os.Bundle
-import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.RemoteViews
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -19,7 +22,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import dev.davidhua.anishelf.AniShelfApp
 import dev.davidhua.anishelf.R
 import dev.davidhua.anishelf.ui.theme.AniShelfTheme
@@ -80,84 +82,56 @@ class WidgetSettingsActivity : ComponentActivity() {
                         failed = true
                     }
                 }
-                Surface(Modifier.fillMaxSize()) {
-                    Column(Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Text(kind.label, style = MaterialTheme.typography.headlineMedium)
+                WidgetEditor(
+                    title = kind.label, busy = busy, failed = failed,
+                    bounds = bounds, preview = preview, onClose = { finish() },
+                    onSave = {
+                        busy = true
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.IO) { app.configure(id, kind, draft) }
+                                setResult(RESULT_OK, Intent().putExtra(widgetKey, id))
+                                finish()
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                failed = true
+                                busy = false
+                            }
+                        }
+                    }
+                ) {
+                    StylePicker(kind, bounds, styles, style, !busy) { style = it }
+                    if (posters) {
+                        StylePicker(kind, bounds, PosterShape.entries.map { it.label }, posterShape.ordinal,
+                            !busy, shapes = true) { posterShape = PosterShape.entries[it] }
+                    }
+                    if (kind == Kind.Notes) {
+                        Row(Modifier.padding(horizontal = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(Icons.Rounded.Info, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(stringResource(R.string.widget_notes_scroll_hint),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    } else {
+                        AppearanceOptions(cover, draft.showImages(kind, bounds), posters, !busy,
+                            onColor = { cover = it }, onImages = { images = it })
+                    }
+                    if (kind.rotatesLibrary) {
+                        val choices = ShelfScope.entries.map { ShelfChoice(it.label, it) } +
+                            folders.map { ShelfChoice("分类 · ${it.name}", ShelfScope.ALL, it.id) }
+                        val selected = choices.firstOrNull {
+                            if (categoryId != null) it.id == categoryId else it.id == null && it.scope == shelfScope
+                        } ?: ShelfChoice("分类不可用，请重选", ShelfScope.ALL, categoryId)
                         Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                            Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
-                                val current = preview
-                                if (current == null) {
-                                    if (!failed) CircularProgressIndicator()
-                                } else {
-                                    key(current) {
-                                        AndroidView(
-                                            modifier = Modifier.width(bounds.width.dp).height(bounds.height.dp),
-                                            factory = { context ->
-                                                object : FrameLayout(context) {
-                                                    override fun onInterceptTouchEvent(event: android.view.MotionEvent) = true
-                                                }.apply {
-                                                    importantForAccessibility = ViewGroup.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                                                    descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                                                    addView(current.apply(context, this))
-                                                }
-                                            }
-                                        )
-                                    }
+                            Column {
+                                WidgetMenu(Icons.Rounded.Folder, "展示范围", selected, choices, !busy, { it.label }) {
+                                    categoryId = it.id
+                                    shelfScope = it.scope
                                 }
+                                HorizontalDivider(Modifier.padding(start = 52.dp, end = 16.dp))
+                                WidgetMenu(Icons.Rounded.Schedule, if (kind == Kind.Stack) "自动换一组" else "自动换一部",
+                                    rotation, Rotation.entries, !busy, { it.label }) { rotation = it }
                             }
-                        }
-                        Text(if (kind == Kind.Notes) "显示条数" else "样式", style = MaterialTheme.typography.titleMedium)
-                        styles.forEachIndexed { index, label ->
-                            Choice(label, index == style, !busy) { style = index }
-                        }
-                        if (posters) {
-                            WidgetMenu("海报形状", posterShape, PosterShape.entries, !busy, { it.label }) {
-                                posterShape = it
-                            }
-                        }
-                        if (kind == Kind.Notes) {
-                            Text(stringResource(R.string.widget_notes_scroll_hint), style = MaterialTheme.typography.bodyMedium)
-                        } else {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(if (posters) "加载海报" else "加载封面或剧照", Modifier.weight(1f))
-                                Switch(checked = draft.showImages(kind, bounds),
-                                    onCheckedChange = { images = it }, enabled = !busy)
-                            }
-                            Text("配色", style = MaterialTheme.typography.titleMedium)
-                            Choice("系统动态色", !cover, !busy) { cover = false }
-                            Choice("封面取色", cover, !busy) { cover = true }
-                        }
-                        if (kind.rotatesLibrary) {
-                            val choices = ShelfScope.entries.map { ShelfChoice(it.label, it) } +
-                                folders.map { ShelfChoice("分类 · ${it.name}", ShelfScope.ALL, it.id) }
-                            val selected = choices.firstOrNull {
-                                if (categoryId != null) it.id == categoryId else it.id == null && it.scope == shelfScope
-                            } ?: ShelfChoice("分类不可用，请重选", ShelfScope.ALL, categoryId)
-                            WidgetMenu("展示范围", selected, choices, !busy, { it.label }) {
-                                categoryId = it.id
-                                shelfScope = it.scope
-                            }
-                            WidgetMenu(if (kind == Kind.Stack) "自动换一组" else "自动换一部", rotation, Rotation.entries, !busy, { it.label }) { rotation = it }
-                        }
-                        if (failed) Text("无法更新小部件，请重试", color = MaterialTheme.colorScheme.error)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { finish() }, enabled = !busy) { Text("取消") }
-                            Button(enabled = !busy, onClick = {
-                                busy = true
-                                scope.launch {
-                                    try {
-                                        withContext(Dispatchers.IO) { app.configure(id, kind, draft) }
-                                        setResult(RESULT_OK, Intent().putExtra(widgetKey, id))
-                                        finish()
-                                    } catch (_: Exception) {
-                                        failed = true
-                                        busy = false
-                                    }
-                                }
-                            }) { Text("保存") }
                         }
                     }
                 }
@@ -167,39 +141,68 @@ class WidgetSettingsActivity : ComponentActivity() {
 }
 
 @Composable
-private fun Choice(label: String, selected: Boolean, enabled: Boolean, select: () -> Unit) {
-    Surface(selected = selected, onClick = select, enabled = enabled, shape = MaterialTheme.shapes.large,
-        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(label)
-            RadioButton(selected = selected, onClick = null)
+private fun AppearanceOptions(
+    cover: Boolean, images: Boolean, posters: Boolean, enabled: Boolean,
+    onColor: (Boolean) -> Unit, onImages: (Boolean) -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.surfaceContainerHigh) {
+        Column(Modifier.padding(bottom = 12.dp)) {
+            Row(Modifier.fillMaxWidth().toggleable(images, enabled = enabled, role = Role.Switch, onValueChange = onImages)
+                .heightIn(min = 60.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Rounded.Image, null, Modifier.size(22.dp), tint = colors.primary)
+                Text(if (posters) "加载海报" else "加载封面或剧照", Modifier.weight(1f).padding(horizontal = 12.dp),
+                    style = MaterialTheme.typography.bodyLarge)
+                Switch(checked = images, onCheckedChange = null, enabled = enabled)
+            }
+            HorizontalDivider(Modifier.padding(horizontal = 16.dp))
+            Text("配色", Modifier.padding(start = 16.dp, top = 12.dp, bottom = 8.dp),
+                style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf("系统动态色", "封面取色").forEachIndexed { index, label ->
+                    val artwork = index == 1
+                    val selected = artwork == cover
+                    Surface(selected = selected, onClick = { onColor(artwork) }, enabled = enabled,
+                        modifier = Modifier.weight(1f),
+                        shape = if (selected) MaterialTheme.shapes.extraLarge else MaterialTheme.shapes.medium,
+                        color = if (selected) colors.primaryContainer else colors.surfaceContainerHighest,
+                        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant) {
+                        Row(Modifier.heightIn(min = 48.dp).padding(6.dp), verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+                            Icon(if (selected) Icons.Rounded.Check else if (artwork) Icons.Rounded.Palette
+                                else Icons.Rounded.Wallpaper, null, Modifier.size(18.dp))
+                            Text(label, style = MaterialTheme.typography.labelLarge)
+                        }
+                    }
+                }
+            }
         }
     }
 }
 
-
 private data class ShelfChoice(val label: String, val scope: ShelfScope, val id: Long? = null)
 
 @Composable
-private fun <T> WidgetMenu(title: String, value: T, choices: List<T>, enabled: Boolean,
-                          label: (T) -> String, onSelect: (T) -> Unit) {
+private fun <T> WidgetMenu(icon: ImageVector, title: String, value: T, choices: List<T>, enabled: Boolean,
+                           label: (T) -> String, onSelect: (T) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f))
-        Box {
-            FilledTonalButton(modifier = Modifier.widthIn(max = 204.dp), onClick = { expanded = true }, enabled = enabled) {
-                Text(label(value), maxLines = 1, modifier = Modifier.weight(1f, fill = false),
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                Text("  ▾")
-            }
-            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                choices.forEach { option ->
-                    DropdownMenuItem(text = { Text(label(option)) }, onClick = {
-                        onSelect(option)
-                        expanded = false
-                    })
-                }
+    Box {
+        Row(Modifier.fillMaxWidth().clickable(enabled = enabled) { expanded = true }
+            .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Icon(icon, null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.primary)
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(label(value), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                textAlign = androidx.compose.ui.text.style.TextAlign.End, overflow = TextOverflow.Ellipsis)
+            Icon(Icons.Rounded.ExpandMore, null, Modifier.size(20.dp))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            choices.forEach { option ->
+                DropdownMenuItem(text = { Text(label(option)) }, onClick = {
+                    onSelect(option)
+                    expanded = false
+                }, trailingIcon = { if (option == value) Icon(Icons.Rounded.Check, null) })
             }
         }
     }

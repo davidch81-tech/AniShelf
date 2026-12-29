@@ -15,3 +15,4 @@ Check clicks for each displayed work, the four-page cap for compact schedule car
 ## Amendments
 
 - 2026-12-29 — [Restore, artwork palettes and empty-state navigation](002-restore-artwork-navigation.md)
+- 2026-12-29 — [Watch completion, airing times and widget configuration](003-completion-schedule-settings.md)
