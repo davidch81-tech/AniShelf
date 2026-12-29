@@ -6,6 +6,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
@@ -13,6 +14,7 @@ import android.util.SizeF
 import android.util.Log
 import androidx.room.InvalidationTracker
 import dev.davidhua.anishelf.AniShelfApp
+import dev.davidhua.anishelf.LauncherShortcut
 import dev.davidhua.anishelf.MainActivity
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
@@ -65,40 +67,68 @@ internal fun Context.widgetBounds(id: Int, kind: Kind): Bounds {
 
 private fun Context.widgetPrefs() = getSharedPreferences("desktop_widgets", Context.MODE_PRIVATE)
 
+private fun optionKey(id: Int, kind: Kind) = "${kind.name}.$id"
+
 // Earlier versions wrote a placeholder shelf interval for stacks but always refreshed them daily.
-private fun rotationKey(id: Int, kind: Kind) = if (kind == Kind.Stack) "$id.stackRotation" else "$id.rotation"
+private fun rotationKey(key: String, kind: Kind) = if (kind == Kind.Stack) "$key.stackRotation" else "$key.rotation"
 
 internal fun Context.options(id: Int, kind: Kind) = widgetPrefs().run {
+    val scoped = optionKey(id, kind)
+    val key = if (contains("$scoped.small")) scoped else id.toString()
     Options(
-        getInt("$id.small", kind.defaultCompactStyle), getInt("$id.large", 0),
-        getBoolean("$id.cover", false), getInt("$id.offset", 0),
-        if (contains("$id.images")) getBoolean("$id.images", false) else null,
-        ShelfScope.entries.firstOrNull { it.name == getString("$id.scope", null) } ?: ShelfScope.ALL,
-        Rotation.entries.firstOrNull { it.name == getString(rotationKey(id, kind), null) }
-            ?: if (contains("$id.small")) Rotation.DAILY else Rotation.SIX,
-        categoryId = getLong("$id.category", 0L).takeIf { it > 0L },
-        posters = getBoolean("$id.posters", false),
-        posterShape = PosterShape.fromSaved(getString("$id.posterShape", null)),
-        airingCursor = getString("$id.airingCursor", null)
+        getInt("$key.small", kind.defaultCompactStyle), getInt("$key.large", 0),
+        getBoolean("$key.cover", false), getInt("$key.offset", 0),
+        if (contains("$key.images")) getBoolean("$key.images", false) else null,
+        ShelfScope.entries.firstOrNull { it.name == getString("$key.scope", null) } ?: ShelfScope.ALL,
+        Rotation.entries.firstOrNull { it.name == getString(rotationKey(key, kind), null) }
+            ?: if (contains("$key.small")) Rotation.DAILY else Rotation.SIX,
+        categoryId = getLong("$key.category", 0L).takeIf { it > 0L },
+        posters = getBoolean("$key.posters", false),
+        posterShape = PosterShape.fromSaved(getString("$key.posterShape", null)),
+        airingCursor = getString("$key.airingCursor", null)
     )
 }
 
 private fun Context.saveOptions(id: Int, kind: Kind, value: Options) {
-    widgetPrefs().edit().putInt("$id.small", value.compactStyle).putInt("$id.large", value.wideStyle)
-        .putBoolean("$id.cover", value.cover).putInt("$id.offset", value.offset)
-        .putLong("$id.category", value.categoryId ?: 0L).putBoolean("$id.posters", value.posters)
-        .putString("$id.posterShape", value.posterShape.name).putString("$id.airingCursor", value.airingCursor)
-        .putString("$id.scope", value.shelfScope.name).putString(rotationKey(id, kind), value.rotation.name)
-        .also { editor ->
-            if (value.images == null) editor.remove("$id.images") else editor.putBoolean("$id.images", value.images)
-        }.apply()
+    widgetPrefs().edit().apply {
+        writeOptions(optionKey(id, kind), kind, value)
+    }.apply()
 }
 
-private fun Context.clearOptions(id: Int) {
-    widgetPrefs().edit().remove("$id.small").remove("$id.large")
-        .remove("$id.cover").remove("$id.offset").remove("$id.images")
-        .remove("$id.scope").remove("$id.rotation").remove("$id.stackRotation")
-        .remove("$id.category").remove("$id.posters").remove("$id.posterShape").remove("$id.airingCursor").apply()
+private fun SharedPreferences.Editor.writeOptions(key: String, kind: Kind, value: Options) {
+    putInt("$key.small", value.compactStyle).putInt("$key.large", value.wideStyle)
+        .putBoolean("$key.cover", value.cover).putInt("$key.offset", value.offset)
+        .putLong("$key.category", value.categoryId ?: 0L).putBoolean("$key.posters", value.posters)
+        .putString("$key.posterShape", value.posterShape.name).putString("$key.airingCursor", value.airingCursor)
+        .putString("$key.scope", value.shelfScope.name).putString(rotationKey(key, kind), value.rotation.name)
+        .also { editor ->
+            if (value.images == null) editor.remove("$key.images") else editor.putBoolean("$key.images", value.images)
+        }
+}
+
+private fun Context.clearOptions(id: Int, kind: Kind) {
+    val prefs = widgetPrefs()
+    val scoped = optionKey(id, kind)
+    val editor = prefs.edit()
+    prefs.all.keys.filter { it.startsWith("$scoped.") || it.startsWith("$id.") }
+        .forEach { editor.remove(it) }
+    editor.apply()
+}
+
+internal fun Context.restoreWidgetOptions(kind: Kind, oldIds: List<Int>, newIds: List<Int>) {
+    // Read all sources before changing keys, including legacy keys from older backups.
+    // Destinations use the provider namespace so another provider's callback can still
+    // read its legacy source even if its old ID matches one of these new IDs.
+    val prefs = widgetPrefs()
+    val saved = oldIds.zip(newIds).mapNotNull { (old, new) ->
+        if (!prefs.contains("${optionKey(old, kind)}.small") && !prefs.contains("$old.small")) null
+        else new to options(old, kind)
+    }
+    val oldPrefixes = oldIds.flatMap { listOf("${optionKey(it, kind)}.", "$it.") }
+    val editor = prefs.edit()
+    prefs.all.keys.filter { key -> oldPrefixes.any(key::startsWith) }.forEach { editor.remove(it) }
+    saved.forEach { (id, value) -> editor.writeOptions(optionKey(id, kind), kind, value) }
+    editor.apply()
 }
 
 internal suspend fun AniShelfApp.configure(id: Int, kind: Kind, draft: Options) = updates.withLock {
@@ -122,7 +152,7 @@ internal suspend fun AniShelfApp.downloadWidgetMedia() {
             val bounds = widgetBounds(id, kind)
             val selected = options(id, kind).normalized(kind)
             for (card in data.cards(kind, selected, bounds)) {
-                media.cached(mediaRequest(card, kind, selected, bounds), selected.cover)
+                media.cached(mediaRequest(card, kind, selected, bounds))
             }
         }
     }
@@ -172,7 +202,7 @@ internal fun Context.openEntry(card: Card?, widgetId: Int, row: Int): PendingInt
     val target = card?.scheduleTarget
     val path = if (target != null) "schedule/$widgetId/$row/$target" else "open/$widgetId/$row/${id ?: 0}"
     val intent = Intent(this, MainActivity::class.java)
-        .setAction("dev.davidhua.anishelf.widget.OPEN")
+        .setAction(if (card == null) LauncherShortcut.Library.action else "dev.davidhua.anishelf.widget.OPEN")
         .setData(Uri.parse("anishelf-widget://$path"))
         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     if (target != null) intent.putExtra(EXTRA_SCHEDULE_EPISODE, target)
@@ -245,18 +275,17 @@ open class WidgetProvider : AppWidgetProvider() {
                             app.saveOptions(id, kind, old.copy(offset = old.offset + 1))
                         }
                         AppWidgetManager.ACTION_APPWIDGET_DELETED -> {
+                            val kind = providers[this@WidgetProvider.javaClass] ?: return@withLock
                             val deleted = intent.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS)
-                            if (deleted != null) deleted.forEach { app.clearOptions(it) }
-                            else if (id != AppWidgetManager.INVALID_APPWIDGET_ID && id > 0) app.clearOptions(id)
+                            if (deleted != null) deleted.forEach { app.clearOptions(it, kind) }
+                            else if (id != AppWidgetManager.INVALID_APPWIDGET_ID && id > 0) app.clearOptions(id, kind)
                             return@withLock
                         }
                         AppWidgetManager.ACTION_APPWIDGET_RESTORED -> {
                             val old = intent.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_OLD_IDS).orEmptyIds()
                             val new = intent.getIntArrayExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS).orEmptyIds()
                             val kind = providers[this@WidgetProvider.javaClass] ?: return@withLock
-                            val saved = old.map { app.options(it, kind) }
-                            old.forEach { app.clearOptions(it) }
-                            new.zip(saved).forEach { (key, value) -> app.saveOptions(key, kind, value) }
+                            app.restoreWidgetOptions(kind, old, new)
                         }
                         AppWidgetManager.ACTION_APPWIDGET_UPDATE,
                         AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED -> Unit

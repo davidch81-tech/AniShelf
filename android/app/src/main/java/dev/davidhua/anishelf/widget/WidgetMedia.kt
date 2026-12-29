@@ -11,6 +11,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.util.Log
 import androidx.core.graphics.drawable.toBitmap
+import coil.ImageLoader
 import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
@@ -32,8 +33,10 @@ internal fun Card.artworkUrls(posterFirst: Boolean): List<String> {
 
 internal data class MediaRequest(
     val card: Card, val posterFirst: Boolean, val synopsis: Boolean, val pictures: Boolean,
-    val posterOnly: Boolean = false
+    val posterOnly: Boolean = false, val coverColor: Boolean = false
 ) {
+    val needsArtwork get() = pictures || coverColor
+
     fun urls(enriched: Card): List<String> = if (posterOnly) listOfNotNull(posterUrl(enriched.entry.posterPath))
         else enriched.artworkUrls(posterFirst || !pictures)
 }
@@ -42,19 +45,18 @@ internal fun mediaRequest(card: Card, kind: Kind, options: Options, bounds: Boun
     if (options.usesPosters(kind)) {
         // Poster metadata lives on the work. Do not query a specific episode or fall back to a still.
         return MediaRequest(card.copy(episode = null, stillPath = null), posterFirst = true,
-            synopsis = false, pictures = options.showImages(kind, bounds), posterOnly = true)
+            synopsis = false, pictures = options.showImages(kind, bounds), posterOnly = true, coverColor = options.cover)
     }
     val poster = kind == Kind.Shelf && (bounds.horizontal || bounds.compact ||
         bounds.height >= bounds.width * 1.2f)
     val synopsis = kind == Kind.Shelf && !bounds.compact
-    return MediaRequest(card, poster, synopsis, options.showImages(kind, bounds))
+    return MediaRequest(card, poster, synopsis, options.showImages(kind, bounds), coverColor = options.cover)
 }
 
-internal class WidgetMedia(private val app: AniShelfApp) {
+internal class WidgetMedia(private val app: AniShelfApp, private val loader: ImageLoader = app.imageLoader) {
     private val metadata = app.getSharedPreferences("widget_media", Context.MODE_PRIVATE)
     private val language = app.container.prefs.resolvedLanguage()
     private val canFetch = app.container.prefs.tmdbKey.isNotBlank()
-    private val loader = app.imageLoader
     private val requests = mutableSetOf<MediaRequest>()
     private val loaded = mutableMapOf<String, Bitmap?>()
 
@@ -91,9 +93,10 @@ internal class WidgetMedia(private val app: AniShelfApp) {
         val card = request.card
         if (!canFetch || card.entry.tmdbId == null) return false
         if (info != null && System.currentTimeMillis() - info.optLong("fetched") < 86_400_000L) return false
-        if (card.episode != null) return card.episodeName == null || request.pictures && card.stillPath == null
-        val missingImage = if (request.posterFirst) card.entry.posterPath.isNullOrBlank() else card.entry.backdropPath.isNullOrBlank()
-        return request.pictures && missingImage || request.synopsis && card.entry.overview.isNullOrBlank()
+        if (card.episode != null) return card.episodeName == null || (request.pictures && card.stillPath == null) ||
+            (request.coverColor && request.urls(card).isEmpty())
+        val missingImage = if (request.posterFirst || !request.pictures) card.entry.posterPath.isNullOrBlank() else card.entry.backdropPath.isNullOrBlank()
+        return request.needsArtwork && missingImage || request.synopsis && card.entry.overview.isNullOrBlank()
     }
 
     private suspend fun image(url: String, online: Boolean): Bitmap? {
@@ -103,16 +106,17 @@ internal class WidgetMedia(private val app: AniShelfApp) {
     }
 
     // Broadcast receivers render cached content immediately. Missing media is fetched by JobScheduler.
-    suspend fun cached(request: MediaRequest, coverColor: Boolean): Pair<Card, Bitmap?> {
+    suspend fun cached(request: MediaRequest): Pair<Card, Bitmap?> {
         val info = details(request.card)
         if (needsDetails(request, info)) requests.add(request)
         val card = enriched(request.card, info)
-        if (request.pictures || coverColor) {
-            for (url in request.urls(card)) {
+        if (request.needsArtwork) {
+            val urls = request.urls(card)
+            for (url in urls) {
                 if (url !in loaded) loaded[url] = image(url, false)
                 loaded[url]?.let { return card to it }
-                if (request.pictures) requests.add(request)
             }
+            if (urls.isNotEmpty()) requests.add(request)
         }
         return card to null
     }
@@ -165,7 +169,7 @@ internal class WidgetMedia(private val app: AniShelfApp) {
                 // A failed metadata lookup must not prevent a known poster from loading.
             }
         }
-        if (request.pictures) {
+        if (request.needsArtwork) {
             for (url in request.urls(enriched(card, info))) {
                 if (image(url, true) != null) break
             }

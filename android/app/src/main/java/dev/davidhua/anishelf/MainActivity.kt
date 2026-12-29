@@ -559,7 +559,7 @@ private fun AppRoot(
                 nav.graph = graph
             }
             if (nav.currentDestination?.route != shortcut.route) {
-                nav.navigate(shortcut.route)
+                nav.navigateToShortcut(shortcut)
                 shortcutEntryId = nav.currentBackStackEntry?.id
             }
             showNavHost = true

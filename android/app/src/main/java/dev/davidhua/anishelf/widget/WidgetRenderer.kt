@@ -97,7 +97,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
         val layout = options.posterShape.layout(kind, index, width, available, bounds.scale)
         val height = layout.height
         val request = mediaRequest(card, kind, options, bounds)
-        val bitmap = media.cached(request, options.cover).second
+        val bitmap = media.cached(request).second
         val palette = if (options.cover && bitmap != null)
             schemeForAccent(dominantColor(Bitmap.createScaledBitmap(bitmap, 36, 36, true)), dark) else system
         val art = bitmap.takeIf { request.pictures }
@@ -213,7 +213,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
             else -> false
         }
         val request = mediaRequest(source, kind, options, bounds)
-        val (card, bitmap) = media.cached(request, options.cover)
+        val (card, bitmap) = media.cached(request)
         val sidePoster = kind == Kind.Shelf && bounds.horizontal
         val circle = kind == Kind.Next && small && style == 1
         val airCard = kind == Kind.Next && small && !circle

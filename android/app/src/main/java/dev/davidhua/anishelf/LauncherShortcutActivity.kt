@@ -3,8 +3,10 @@ package dev.davidhua.anishelf
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
+import androidx.navigation.NavHostController
 
 internal enum class LauncherShortcut(id: String, val route: String) {
+    Library("library", "library"),
     Categories("categories", "categories"),
     Schedule("schedule", "schedule"),
     Notebook("notebook", "library-notebook"),
@@ -14,6 +16,14 @@ internal enum class LauncherShortcut(id: String, val route: String) {
 
     companion object {
         fun fromAction(action: String?): LauncherShortcut? = entries.firstOrNull { it.action == action }
+    }
+}
+
+internal fun NavHostController.navigateToShortcut(shortcut: LauncherShortcut) {
+    if (shortcut == LauncherShortcut.Library) {
+        popBackStack(shortcut.route, inclusive = false)
+    } else {
+        navigate(shortcut.route)
     }
 }
 
