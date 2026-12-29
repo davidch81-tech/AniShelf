@@ -1,5 +1,6 @@
 package dev.davidhua.anishelf.ui
 
+import dev.davidhua.anishelf.LocalDisplayClock
 import android.app.Application
 import android.Manifest
 import android.content.pm.PackageManager
@@ -177,7 +178,7 @@ class LibraryNotebookEntryViewModel(app: Application, state: SavedStateHandle) :
         }
     }
 
-    internal val uiState = combine(repo.observeEntry(entryId), repo.observeNotes(entryId), repo.observeWatch(entryId)) { entry, episodeNotes, watchRows ->
+    internal val uiState = combine(repo.observeEntry(entryId), repo.observeNotes(entryId), repo.observeWatch(entryId), container.clock) { entry, episodeNotes, watchRows, clock ->
         if (entry == null) return@combine EntryNotebookState(null, emptyList())
         val episodes = MetadataCodec.episodes(entry).associateBy { NotePage(it.seasonNumber, it.number) }
         val watched = watchRows.filter { it.watched && it.updatedAt > 0 }
@@ -193,7 +194,7 @@ class LibraryNotebookEntryViewModel(app: Application, state: SavedStateHandle) :
                 val page = NotePage(note.seasonNumber, note.episodeNumber)
                 add(JournalNote(LibraryNote(entryId, entry.title, page.season, page.episode, note.text,
                     entry.posterPath, note.updatedAt, entry.backdropPath), episodes[page],
-                    watched[page]?.let { "标记已看 ${notebookExportDate(it.updatedAt)}" }))
+                    watched[page]?.let { "标记已看 ${notebookExportDate(it.updatedAt, clock.full)}" }))
             }
         }
         EntryNotebookState(entry, notes)
@@ -692,9 +693,7 @@ internal fun EpisodeNoteCard(
     }
 }
 
-private val notebookDateFormat = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-
-private fun notebookExportDate(millis: Long): String =
+private fun notebookExportDate(millis: Long, notebookDateFormat: DateTimeFormatter): String =
     Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(notebookDateFormat)
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -746,7 +745,8 @@ private fun NotebookShareAction(
     val work by produceState<EntryEntity?>(null, previewOpen, item.note.entryId) {
         if (previewOpen) value = repository.entry(item.note.entryId)
     }
-    val watchDate by produceState(item.watchDate, previewOpen, item.note.entryId, item.page, item.watchDate) {
+    val clock = LocalDisplayClock.current
+    val watchDate by produceState(item.watchDate, clock, previewOpen, item.note.entryId, item.page, item.watchDate) {
         value = item.watchDate
         if (previewOpen && value == null) {
             if (item.page.episode == 0) {
@@ -756,7 +756,7 @@ private fun NotebookShareAction(
             } else {
                 value = repository.observeWatch(item.note.entryId).first().firstOrNull {
                     it.season == item.page.season && it.number == item.page.episode && it.watched && it.updatedAt > 0
-                }?.let { "标记已看 ${notebookExportDate(it.updatedAt)}" }
+                }?.let { "标记已看 ${notebookExportDate(it.updatedAt, clock.full)}" }
             }
         }
     }
@@ -784,7 +784,7 @@ private fun NotebookShareAction(
     val exportLogo = if (options.showsLogo) posterUrl(logo?.path ?: work?.logoPath, 500) else null
     val exportTitle = if (options.showsLogo) logo?.translatedTitle ?: title else title
     val hideTitleWithLogo = options.showsLogo && logo?.matchesUserLanguage == true
-    val edited = item.note.editedAt?.takeIf { it > 0 }?.let(::notebookExportDate)
+    val edited = item.note.editedAt?.takeIf { it > 0 }?.let { notebookExportDate(it, clock.full) }
     // Work and full-note pages already inherit the detail palette. The library list needs to resolve it.
     val accentUrl = if (previewOpen && options.expressive && LocalJournalWorkId.current != item.note.entryId &&
         app.container.prefs.detailColorMode == "poster") {

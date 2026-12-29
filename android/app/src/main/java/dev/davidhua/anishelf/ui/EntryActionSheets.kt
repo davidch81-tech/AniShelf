@@ -1,5 +1,6 @@
 package dev.davidhua.anishelf.ui
 
+import dev.davidhua.anishelf.LocalDisplayClock
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -42,7 +43,6 @@ import dev.davidhua.anishelf.data.confirmedAlarmPremiere
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
 
 @Composable
@@ -203,7 +203,7 @@ internal fun EntryMatchSheet(
             }
             premiere?.atMillis?.let { millis ->
                 val date = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                    .format(LocalDisplayClock.current.full)
                 Text(
                     "下次播出 S${premiere.season}E${premiere.number} · $date",
                     modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),

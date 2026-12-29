@@ -1,0 +1,53 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_row" android:layout_width="match_parent"
+    android:layout_height="0dp" android:layout_weight="1">
+    <ImageView android:id="@+id/widget_art" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:scaleType="fitXY" android:importantForAccessibility="no" />
+    <LinearLayout android:id="@+id/widget_header" android:baselineAligned="false" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+        <FrameLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1">
+            <TextView android:id="@+id/widget_badge" android:layout_width="wrap_content"
+                android:layout_height="wrap_content" android:background="@drawable/widget_badge_dark"
+                android:textColor="#FFFFFF" android:textSize="12sp" android:textStyle="bold"
+                android:includeFontPadding="false" android:paddingHorizontal="8dp" android:paddingVertical="5dp"
+                android:maxLines="1" android:ellipsize="end" />
+        </FrameLayout>
+        <FrameLayout android:id="@+id/widget_chip" android:layout_width="wrap_content"
+            android:layout_height="wrap_content">
+            <ImageView android:id="@+id/widget_chip_background" android:layout_width="match_parent"
+                android:layout_height="match_parent" android:src="@drawable/widget_preview_row"
+                android:scaleType="fitXY" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/widget_time" android:layout_width="wrap_content"
+                android:layout_height="match_parent" android:includeFontPadding="false"
+                android:paddingHorizontal="8dp" android:paddingVertical="4dp" android:gravity="center"
+                android:maxLines="1" android:textStyle="bold" android:textSize="22sp" />
+        </FrameLayout>
+    </LinearLayout>
+    <LinearLayout android:id="@+id/widget_body" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_gravity="bottom"
+        android:orientation="vertical">
+        <TextView android:id="@+id/widget_title" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1"
+            android:includeFontPadding="false" android:textSize="18sp" android:textStyle="bold" />
+        <TextView android:id="@+id/widget_sub" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:ellipsize="end" android:maxLines="1"
+            android:layout_marginTop="4dp" android:includeFontPadding="false" android:textSize="12sp" />
+        <TextView android:id="@+id/widget_synopsis" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:layout_marginTop="6dp" android:visibility="gone"
+            android:ellipsize="end" android:maxLines="3" android:includeFontPadding="false" android:textSize="12sp" />
+    </LinearLayout>
+    <TextView android:id="@+id/widget_footer_text" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:layout_gravity="bottom" android:visibility="gone"
+        android:ellipsize="end" android:includeFontPadding="false" android:maxLines="3" android:textSize="13sp" />
+    <FrameLayout android:id="@+id/widget_soft_date_slot" android:layout_width="wrap_content"
+        android:layout_height="wrap_content">
+        <TextView android:id="@+id/widget_soft_date" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_gravity="start|top"
+            android:background="@drawable/widget_badge_dark" android:paddingHorizontal="7dp"
+            android:paddingVertical="4dp" android:includeFontPadding="false" android:textColor="#FFFFFF"
+            android:textStyle="bold" android:textSize="11sp" android:maxLines="1" android:visibility="gone" />
+    </FrameLayout>
+    <include layout="@layout/widget_swap" />
+    <include layout="@layout/widget_page" android:layout_width="48dp" android:layout_height="48dp"
+        android:layout_gravity="bottom|end" />
+</FrameLayout>

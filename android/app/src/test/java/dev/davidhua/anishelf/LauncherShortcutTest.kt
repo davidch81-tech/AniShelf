@@ -8,6 +8,7 @@ class LauncherShortcutTest {
     @Test
     fun launcherActionsOpenExistingDestinations() {
         val expectedRoutes = mapOf(
+            "dev.davidhua.anishelf.shortcut.library" to "library",
             "dev.davidhua.anishelf.shortcut.categories" to "categories",
             "dev.davidhua.anishelf.shortcut.schedule" to "schedule",
             "dev.davidhua.anishelf.shortcut.notebook" to "library-notebook",

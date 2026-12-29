@@ -1,0 +1,52 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+    <!-- The launcher binds adapters by view ID on the root RemoteViews. -->
+    <FrameLayout
+        android:id="@+id/first_note_row" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:layout_marginVertical="2dp">
+        <ImageView android:id="@+id/first_note_background" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:importantForAccessibility="no"
+            android:scaleType="fitXY" android:src="@drawable/widget_note_bg" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+            android:orientation="vertical">
+            <FrameLayout android:layout_width="match_parent" android:layout_height="0dp"
+                android:layout_weight="1" android:layout_marginHorizontal="4dp" android:layout_marginTop="4dp">
+                <ImageView android:id="@+id/first_note_paper" android:layout_width="match_parent"
+                    android:layout_height="match_parent" android:importantForAccessibility="no"
+                    android:scaleType="fitXY" android:src="@drawable/widget_note_paper" />
+                <ListView android:id="@+id/first_note_scroll" android:layout_width="match_parent"
+                    android:layout_height="match_parent" android:divider="@null" android:dividerHeight="0dp"
+                    android:scrollbars="vertical" android:scrollbarStyle="insideOverlay"
+                    android:overScrollMode="ifContentScrolls" android:visibility="gone" />
+                <LinearLayout android:id="@+id/first_note_lines" android:layout_width="match_parent"
+                    android:layout_height="match_parent" android:orientation="vertical" />
+            </FrameLayout>
+            <LinearLayout android:id="@+id/first_note_footer_slot" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" />
+        </LinearLayout>
+    </FrameLayout>
+    <FrameLayout
+        android:id="@+id/second_note_row" android:layout_width="match_parent" android:layout_height="0dp"
+        android:layout_weight="1" android:layout_marginVertical="2dp">
+        <ImageView android:id="@+id/second_note_background" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:importantForAccessibility="no"
+            android:scaleType="fitXY" android:src="@drawable/widget_note_bg" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+            android:orientation="vertical">
+            <FrameLayout android:layout_width="match_parent" android:layout_height="0dp"
+                android:layout_weight="1" android:layout_marginHorizontal="4dp" android:layout_marginTop="4dp">
+                <ImageView android:id="@+id/second_note_paper" android:layout_width="match_parent"
+                    android:layout_height="match_parent" android:importantForAccessibility="no"
+                    android:scaleType="fitXY" android:src="@drawable/widget_note_paper" />
+                <ListView android:id="@+id/second_note_scroll" android:layout_width="match_parent"
+                    android:layout_height="match_parent" android:divider="@null" android:dividerHeight="0dp"
+                    android:scrollbars="vertical" android:scrollbarStyle="insideOverlay"
+                    android:overScrollMode="ifContentScrolls" android:visibility="gone" />
+                <LinearLayout android:id="@+id/second_note_lines" android:layout_width="match_parent"
+                    android:layout_height="match_parent" android:orientation="vertical" />
+            </FrameLayout>
+            <LinearLayout android:id="@+id/second_note_footer_slot" android:layout_width="match_parent"
+                android:layout_height="wrap_content" android:orientation="vertical" />
+        </LinearLayout>
+    </FrameLayout>
+</LinearLayout>

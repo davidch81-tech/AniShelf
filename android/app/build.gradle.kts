@@ -14,8 +14,8 @@ android {
         applicationId = "dev.davidhua.anishelf"
         minSdk = 26
         targetSdk = 35
-        versionCode = 69
-        versionName = "0.2.25"
+        versionCode = 83
+        versionName = "0.2.39-widget"
     }
 
     signingConfigs {
@@ -28,6 +28,11 @@ android {
             enableV2Signing = true
             enableV3Signing = true
         }
+    }
+
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        all { it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2") }
     }
 
     lint {
@@ -75,4 +80,5 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
 }

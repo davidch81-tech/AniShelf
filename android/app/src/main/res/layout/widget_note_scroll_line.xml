@@ -1,0 +1,27 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:id="@+id/note_item"
+    android:baselineAligned="false" android:orientation="horizontal" android:gravity="center_vertical">
+    <FrameLayout android:id="@+id/note_clock_slot" android:layout_width="48dp"
+        android:layout_height="wrap_content" android:layout_marginEnd="9dp">
+        <ImageView android:id="@+id/note_clock_bg" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:scaleType="fitXY"
+            android:importantForAccessibility="no" android:src="@drawable/widget_heading_pill" />
+        <TextView android:id="@+id/note_clock" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:paddingVertical="2dp"
+            android:includeFontPadding="false" android:gravity="center" android:textStyle="bold"
+            android:fontFeatureSettings="tnum" android:maxLines="1" />
+    </FrameLayout>
+    <ImageView android:id="@+id/note_margin" android:layout_width="2dp" android:layout_height="match_parent"
+        android:layout_marginEnd="10dp" android:importantForAccessibility="no" />
+    <!-- ListView measures rows without a height constraint. Both levels must
+         contribute the full text height even if the time chip is shorter or gone. -->
+    <FrameLayout android:layout_width="0dp" android:layout_weight="1" android:layout_height="wrap_content">
+        <TextView android:id="@+id/note_excerpt" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:minHeight="20dp"
+            android:gravity="start|center_vertical"
+            android:includeFontPadding="false" />
+        <ImageView android:id="@+id/note_rule" android:layout_width="match_parent"
+            android:layout_height="1dp" android:layout_gravity="bottom" android:importantForAccessibility="no" />
+    </FrameLayout>
+</LinearLayout>

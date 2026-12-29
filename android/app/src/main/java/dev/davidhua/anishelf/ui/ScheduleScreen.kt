@@ -1,5 +1,6 @@
 package dev.davidhua.anishelf.ui
 
+import dev.davidhua.anishelf.LocalDisplayClock
 import dev.davidhua.anishelf.data.wantsAiringReminder
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.verticalScroll
@@ -52,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,6 +69,7 @@ import androidx.compose.material3.TextButton
 import dev.davidhua.anishelf.data.EpisodeInfo
 import dev.davidhua.anishelf.data.MetadataCodec
 import dev.davidhua.anishelf.data.premiereSchedule
+import dev.davidhua.anishelf.data.scheduleEpisodeKey
 import dev.davidhua.anishelf.data.EntryEntity
 import java.time.Instant
 import java.time.LocalDate
@@ -81,6 +84,8 @@ private val weekLabels = listOf("日", "一", "二", "三", "四", "五", "六")
 @Composable
 internal fun ScheduleScreen(
     vm: ScheduleViewModel,
+    selectedKey: String?,
+    onSelectEpisode: (String?) -> Unit,
     onBack: () -> Unit,
     onOpenEntry: (Long) -> Unit,
     showBack: Boolean = true,
@@ -98,20 +103,31 @@ internal fun ScheduleScreen(
     val translationErrors by vm.translationErrors.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val today = remember { LocalDate.now() }
-    // 前 7 天 ~ 后 13 天：默认停在“今天前 3 天”可见的位置，左右滑动可看上一周/下一周
-    val days = remember(today) { (-7L..13L).map { today.plusDays(it) } }
-    val todayIndex = remember(days) { days.indexOf(today) }
-    var selectedDay by remember { mutableStateOf<LocalDate?>(today) }
-    var selectedEpisode by remember { mutableStateOf<SelectedEpisode?>(null) }
+    // Resolve the exact episode before limiting the calendar to its visible three weeks.
+    val allSlots = remember(entries, today) { entries.flatMap { it.scheduleSlots(today) } }
+    val selectedEpisode = remember(allSlots, selectedKey) {
+        selectedKey?.let { key -> allSlots.firstOrNull { it.key == key }?.toSelectedEpisode() }
+    }
+    val targetDay = selectedEpisode?.slot?.localDate()
+    var selectedDay by rememberSaveable { mutableStateOf<LocalDate?>(today) }
+    val anchor = (targetDay ?: selectedDay)?.takeUnless { it in today.minusDays(7)..today.plusDays(13) } ?: today
+    val days = remember(anchor) { (-7L..13L).map { anchor.plusDays(it) } }
     val stripState = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    LaunchedEffect(today) {
-        stripState.scrollToItem((todayIndex - 3).coerceAtLeast(0))
+    LaunchedEffect(days, targetDay) {
+        if (targetDay != null) selectedDay = targetDay
+        val index = days.indexOf(targetDay ?: selectedDay ?: today)
+        stripState.scrollToItem((index - 3).coerceAtLeast(0))
     }
-
-    val slots = remember(entries, today) {
-        entries.flatMap { it.scheduleSlots(today) }
-            .filter { it.localDate() in days.first()..days.last() }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(selectedKey, observedEntries != null, selectedEpisode != null, busy) {
+        if (selectedKey != null && observedEntries != null && selectedEpisode == null && !busy) {
+            onSelectEpisode(null)
+            android.widget.Toast.makeText(context, "该集排期已更新或移除", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
+    val slots = remember(allSlots, days) {
+        allSlots.filter { it.localDate() in days.first()..days.last() }
             .sortedWith(compareBy<ScheduleSlot> { it.localDate() }.thenBy { it.atMillis ?: Long.MAX_VALUE })
     }
     val groups = remember(slots, selectedDay) {
@@ -154,7 +170,7 @@ internal fun ScheduleScreen(
                     IconButton(
                         onClick = {
                             selectedDay = today
-                            scope.launch { stripState.animateScrollToItem((todayIndex - 3).coerceAtLeast(0)) }
+                            if (anchor == today) scope.launch { stripState.animateScrollToItem(4) }
                         },
                     ) {
                         Icon(Icons.Outlined.Today, contentDescription = "回到今天")
@@ -283,7 +299,7 @@ internal fun ScheduleScreen(
                                 ScheduleRow(
                                     slot = slot,
                                     shape = groupedItemShape(index, daySlots.size),
-                                    onClick = { selectedEpisode = slot.toSelectedEpisode() },
+                                    onClick = { onSelectEpisode(slot.key) },
                                 )
                             }
                         }
@@ -299,7 +315,7 @@ internal fun ScheduleScreen(
     }
 
     selectedEpisode?.let { selected ->
-        AppSheet(onDismiss = { selectedEpisode = null }) {
+        AppSheet(onDismiss = { onSelectEpisode(null) }) {
             EpisodeScheduleDetail(
                 selected = selected,
                 detail = episodeDetails[selected.key()],
@@ -316,7 +332,7 @@ internal fun ScheduleScreen(
                     vm.translateEpisode(selected.key(), selected.entry.title, resolved?.overview.orEmpty())
                 },
                 onOpenEntry = {
-                    selectedEpisode = null
+                    onSelectEpisode(null)
                     onOpenEntry(selected.entry.id)
                 },
             )
@@ -446,7 +462,7 @@ private fun ScheduleRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = dateTime?.format(DateTimeFormatter.ofPattern("HH:mm")) ?: "--:--",
+                text = dateTime?.format(LocalDisplayClock.current.time) ?: "--:--",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
                 color = if (aired) MaterialTheme.colorScheme.onSurfaceVariant
@@ -512,7 +528,7 @@ private fun episodeRelative(atMillis: Long): String {
     }
 }
 
-private data class ScheduleSlot(
+internal data class ScheduleSlot(
     val entry: EntryEntity,
     val season: Int,
     val number: Int,
@@ -520,6 +536,7 @@ private data class ScheduleSlot(
     val date: LocalDate,
     val atMillis: Long?,
 ) {
+    val key get() = scheduleEpisodeKey(entry.id, season, number)
     fun localDateTime(): LocalDateTime? =
         atMillis?.let { Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDateTime() }
 
@@ -528,7 +545,7 @@ private data class ScheduleSlot(
     fun hasAired(): Boolean = atMillis?.let { it < System.currentTimeMillis() } ?: (date < LocalDate.now())
 }
 
-private fun EntryEntity.scheduleSlots(today: LocalDate): List<ScheduleSlot> =
+internal fun EntryEntity.scheduleSlots(today: LocalDate): List<ScheduleSlot> =
     premiereSchedule(today).map { premiere ->
         ScheduleSlot(this, premiere.season, premiere.number, premiere.title, premiere.date, premiere.atMillis)
     }
@@ -611,10 +628,11 @@ private fun EpisodeScheduleDetail(
         if (loadingDetail && detail == null) {
             TaskProgress("正在加载分集详情", Modifier.padding(top = 8.dp))
         }
+        val clock = LocalDisplayClock.current
         Text(
             text = buildList {
                 val dateTime = selected.slot.localDateTime()
-                add(dateTime?.format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+                add(dateTime?.format(clock.monthDay)
                     ?: selected.slot.date.format(DateTimeFormatter.ofPattern("M月d日")))
                 add(if (aired) "已播出" else selected.slot.atMillis?.let(::episodeRelative) ?: "时间待定")
             }.joinToString(" · "),

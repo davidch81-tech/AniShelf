@@ -1,0 +1,23 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/note_footer" android:layout_width="match_parent"
+    android:layout_height="wrap_content" android:baselineAligned="false"
+    android:orientation="horizontal" android:gravity="center_vertical">
+    <FrameLayout android:layout_width="16dp" android:layout_height="16dp"
+        android:layout_marginEnd="6dp">
+        <ImageView android:id="@+id/note_disc" android:layout_width="match_parent"
+            android:layout_height="match_parent" android:importantForAccessibility="no"
+            android:src="@drawable/widget_note_disc" android:scaleType="fitXY" />
+        <ImageView android:id="@+id/note_pen" android:layout_width="11dp"
+            android:layout_height="11dp" android:layout_gravity="center"
+            android:src="@drawable/widget_note_pen" android:importantForAccessibility="no" />
+    </FrameLayout>
+    <TextView android:id="@+id/note_title" android:layout_width="0dp" android:layout_weight="1"
+        android:layout_height="wrap_content" android:textStyle="bold"
+        android:maxLines="1" android:includeFontPadding="false" android:ellipsize="end" />
+    <TextView android:id="@+id/note_page" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:layout_marginStart="8dp"
+        android:maxLines="1" android:includeFontPadding="false" />
+    <TextView android:id="@+id/note_time" android:layout_width="wrap_content"
+        android:layout_height="wrap_content" android:layout_marginStart="12dp"
+        android:maxLines="1" android:includeFontPadding="false" />
+</LinearLayout>

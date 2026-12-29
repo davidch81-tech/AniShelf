@@ -34,6 +34,10 @@ data class ExportWatch(val season: Int, val number: Int, val watched: Boolean, v
 
 @Dao
 interface EpisodeWatchDao {
+    @Query("SELECT w.* FROM episode_watch w JOIN entries e ON e.id = w.entryId WHERE e.watchStatus = :status")
+    suspend fun forStatus(status: String): List<EpisodeWatch>
+
+
     @Query("SELECT * FROM episode_watch WHERE entryId = :id")
     fun observe(id: Long): Flow<List<EpisodeWatch>>
 

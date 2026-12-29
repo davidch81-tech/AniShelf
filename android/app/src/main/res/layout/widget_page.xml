@@ -1,0 +1,11 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_page" android:layout_width="48dp" android:layout_height="48dp"
+    android:layout_gravity="bottom|end" android:focusable="true" android:clickable="true"
+    android:visibility="gone">
+    <ImageView android:id="@+id/widget_page_bg" android:layout_width="38dp" android:layout_height="38dp"
+        android:layout_gravity="center" android:scaleType="fitXY" android:src="@drawable/widget_preview_row"
+        android:importantForAccessibility="no" />
+    <ImageView android:id="@+id/widget_page_icon" android:layout_width="23dp" android:layout_height="23dp"
+        android:layout_gravity="center" android:src="@drawable/widget_page_icon"
+        android:importantForAccessibility="no" />
+</FrameLayout>

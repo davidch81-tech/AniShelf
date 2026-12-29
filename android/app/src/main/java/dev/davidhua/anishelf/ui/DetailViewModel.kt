@@ -398,7 +398,7 @@ internal suspend fun loadArtworkAccent(app: Application, url: String): androidx.
 }
 
 /** 取一张缩略图的“有彩色”平均色，过暗/过灰时回退到派生色。 */
-private fun dominantColor(bitmap: android.graphics.Bitmap): androidx.compose.ui.graphics.Color {
+internal fun dominantColor(bitmap: android.graphics.Bitmap): androidx.compose.ui.graphics.Color {
     var r = 0.0; var g = 0.0; var b = 0.0; var weight = 0.0
     for (y in 0 until bitmap.height) {
         for (x in 0 until bitmap.width) {
