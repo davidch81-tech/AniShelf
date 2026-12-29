@@ -2,6 +2,9 @@
 
 package dev.davidhua.anishelf.ui.theme
 
+import dev.davidhua.anishelf.AniShelfApp
+import dev.davidhua.anishelf.LocalDisplayClock
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import android.os.Build
@@ -254,7 +257,9 @@ fun AniShelfTheme(
     val motion = remember(reducedMotion) {
         if (reducedMotion) MotionScheme.standard() else MotionScheme.expressive()
     }
+    val clock = (context.applicationContext as AniShelfApp).container.clock.collectAsState().value
     CompositionLocalProvider(
+        LocalDisplayClock provides clock,
         LocalThemeDarkFraction provides progress,
         LocalThemeReducedMotion provides reducedMotion,
         LocalAppLightColors provides light,

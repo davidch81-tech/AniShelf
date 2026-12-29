@@ -312,6 +312,20 @@ class TmdbClient(
         ).also { notebookLogos.put(cacheKey, it) }
     }
 
+    // Fetch only the localized fields needed by the desktop, without a library re-match.
+    internal suspend fun widgetMetadata(id: Int, movie: Boolean, language: String,
+                                        season: Int?, episode: Int?): Map<String, String> {
+        val path = when {
+            episode != null && season != null -> "tv/$id/season/$season/episode/$episode"
+            movie -> "movie/$id"
+            else -> "tv/$id"
+        }
+        val result = get(path, mapOf("language" to language))
+        return listOf("poster_path", "backdrop_path", "overview", "name", "still_path").mapNotNull { key ->
+            result.str(key)?.takeIf { it.isNotBlank() }?.let { key to it }
+        }.toMap()
+    }
+
     suspend fun tvDetails(id: Int): TvDetails {
         val o = get(
             "tv/$id",

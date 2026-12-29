@@ -1,0 +1,23 @@
+<resources>
+    <string name="widget_shelf">本棚のおすすめ</string>
+    <string name="widget_shelf_description">作品を見つけて、タップで切り替えます</string>
+    <string name="widget_watch">視聴中</string>
+    <string name="widget_watch_description">進捗を確認し、次のエピソードを視聴済みにします</string>
+    <string name="widget_next">放送予定</string>
+    <string name="widget_next_description">次の放送予定を確認します</string>
+    <string name="widget_stack">作品一覧</string>
+    <string name="widget_stack_description">サイズに応じて1〜5作品を表示します</string>
+    <string name="widget_preview_next_0">今日  ·    ガラスの灯台</string>
+    <string name="widget_preview_next_1">明日  ·    彗星鉄道</string>
+    <string name="widget_preview_shelf_0">灯りの森  ·  見たい  2024</string>
+    <string name="widget_preview_stack_0">灯りの森  ·  見たい</string>
+    <string name="widget_preview_stack_1">彗星鉄道  ·  視聴中</string>
+    <string name="widget_preview_stack_2">ガラスの灯台  ·  視聴中</string>
+    <string name="widget_preview_watch_0">ガラスの灯台    5/12    +1</string>
+    <string name="widget_preview_watch_1">彗星鉄道    8/13    +1</string>
+    <string name="widget_notes">最近のノート</string>
+    <string name="widget_notes_description">最近編集したノートを最大2件表示</string>
+    <string name="widget_notes_sample">ガラスの灯台  ·  第6話</string>
+    <string name="widget_notes_excerpt">霧の中の三度の光は、救難信号への返事だった。</string>
+    <string name="widget_notes_scroll_hint">ホーム画面では上下にスワイプして長いノートを読めます。タップすると原文が開きます。ここでは冒頭のみを表示します。</string>
+</resources>

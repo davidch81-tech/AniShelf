@@ -1,0 +1,32 @@
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_row" android:layout_width="match_parent"
+    android:layout_height="0dp" android:layout_weight="1">
+    <ImageView android:id="@+id/widget_art" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:scaleType="fitCenter" android:importantForAccessibility="no" />
+    <LinearLayout android:id="@+id/widget_body" android:layout_width="match_parent"
+        android:layout_height="match_parent" android:gravity="center" android:orientation="vertical">
+        <FrameLayout android:layout_width="wrap_content" android:layout_height="wrap_content">
+            <ImageView android:id="@+id/widget_chip_background" android:layout_width="match_parent"
+                android:layout_height="match_parent" android:src="@drawable/widget_preview_row"
+                android:scaleType="fitXY" android:importantForAccessibility="no" />
+            <TextView android:id="@+id/widget_badge" android:layout_width="wrap_content"
+                android:layout_height="match_parent" android:maxLines="1" android:textStyle="bold"
+                android:paddingHorizontal="9dp" android:paddingVertical="3dp"
+                android:includeFontPadding="false" android:gravity="center" />
+        </FrameLayout>
+        <TextView android:id="@+id/widget_time" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:gravity="center" android:layout_marginTop="3dp"
+            android:includeFontPadding="false" android:maxLines="1" android:textStyle="bold" />
+        <TextView android:id="@+id/widget_title" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:gravity="center" android:layout_marginTop="1dp"
+            android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end" android:textStyle="bold" />
+        <TextView android:id="@+id/widget_sub" android:layout_width="match_parent"
+            android:layout_height="wrap_content" android:gravity="center" android:layout_marginTop="3dp"
+            android:includeFontPadding="false" android:maxLines="1" android:ellipsize="end" />
+    </LinearLayout>
+    <FrameLayout android:id="@+id/widget_page_anchor" android:layout_width="match_parent"
+        android:layout_height="match_parent">
+        <include layout="@layout/widget_page" android:layout_width="48dp" android:layout_height="48dp"
+            android:layout_gravity="top|end" />
+    </FrameLayout>
+</FrameLayout>

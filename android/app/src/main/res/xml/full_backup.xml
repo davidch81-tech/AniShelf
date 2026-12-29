@@ -3,4 +3,5 @@
     <include domain="database" path="anishelf.db" />
     <include domain="file" path="notebook-images/" />
     <include domain="sharedpref" path="anishelf_preferences.xml" />
+    <include domain="sharedpref" path="desktop_widgets.xml" />
 </full-backup-content>

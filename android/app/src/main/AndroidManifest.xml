@@ -88,6 +88,52 @@
         <receiver
             android:name=".reminder.ReminderReceiver"
             android:exported="false" />
+        <service android:name=".widget.NoteRowsService"
+            android:permission="android.permission.BIND_REMOTEVIEWS" android:exported="false" />
+        <service android:name=".widget.WidgetDownloadService"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:exported="true" />
+        <activity android:name=".widget.WidgetGapActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:theme="@style/Theme.AniShelf.WidgetGap" />
+        <activity android:name=".widget.WidgetSettingsActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+        <receiver android:name=".widget.ShelfProvider" android:label="@string/widget_shelf" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_shelf" />
+        </receiver>
+        <receiver android:name=".widget.WatchProvider" android:label="@string/widget_watch" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_watch" />
+        </receiver>
+        <receiver android:name=".widget.NextProvider" android:label="@string/widget_next" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_next" />
+        </receiver>
+        <receiver android:name=".widget.StackProvider" android:label="@string/widget_stack" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_stack" />
+        </receiver>
+        <receiver android:name=".widget.NotesProvider" android:label="@string/widget_notes" android:exported="false">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_notes" />
+        </receiver>
     </application>
 
 </manifest>

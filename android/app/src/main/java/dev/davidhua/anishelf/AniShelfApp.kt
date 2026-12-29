@@ -1,5 +1,7 @@
 package dev.davidhua.anishelf
 
+import dev.davidhua.anishelf.widget.refreshWidgets
+import dev.davidhua.anishelf.widget.observeWidgets
 import android.app.Application
 import android.content.Context
 import coil.ImageLoader
@@ -18,6 +20,7 @@ import kotlinx.coroutines.launch
 
 /** 手动依赖容器：项目还小，先不引入 Hilt。 */
 class AppContainer(context: Context) {
+    internal val clock = kotlinx.coroutines.flow.MutableStateFlow(context.displayClock())
     val prefs = Prefs(context)
     val theme = ThemeController(prefs)
     val db: AppDatabase = AppDatabase.get(context)
@@ -67,9 +70,17 @@ class AniShelfApp : Application(), ImageLoaderFactory {
     lateinit var container: AppContainer
         private set
 
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        container.clock.value = displayClock()
+        refreshWidgets()
+    }
+
     override fun onCreate() {
         super.onCreate()
         container = AppContainer(this)
+        observeWidgets()
+        observeClock()
         val startedAt = System.currentTimeMillis()
         container.repository.scheduleImageCleanup()
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {

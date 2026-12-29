@@ -1,0 +1,23 @@
+<resources>
+    <string name="widget_shelf">資料庫精選</string>
+    <string name="widget_shelf_description">從資料庫探索作品，輕點換一部</string>
+    <string name="widget_watch">正在觀看</string>
+    <string name="widget_watch_description">查看本季進度並標記下一集</string>
+    <string name="widget_next">即將播出</string>
+    <string name="widget_next_description">查看接下來播出的劇集</string>
+    <string name="widget_stack">多作品展示</string>
+    <string name="widget_stack_description">隨尺寸展示一至五部作品</string>
+    <string name="widget_preview_next_0">今天  ·    玻璃燈塔</string>
+    <string name="widget_preview_next_1">明天  ·    彗星鐵道</string>
+    <string name="widget_preview_shelf_0">提燈森林  ·  想看  2024</string>
+    <string name="widget_preview_stack_0">提燈森林  ·  想看</string>
+    <string name="widget_preview_stack_1">彗星鐵道  ·  在看</string>
+    <string name="widget_preview_stack_2">玻璃燈塔  ·  在看</string>
+    <string name="widget_preview_watch_0">玻璃燈塔    5/12    +1</string>
+    <string name="widget_preview_watch_1">彗星鐵道    8/13    +1</string>
+    <string name="widget_notes">筆記本近況</string>
+    <string name="widget_notes_description">顯示最近編輯的一到兩則筆記</string>
+    <string name="widget_notes_sample">玻璃燈塔  ·  第 6 集</string>
+    <string name="widget_notes_excerpt">霧裡那三次閃光，原來是在回應求救訊號。</string>
+    <string name="widget_notes_scroll_hint">在主畫面上下滑動可閱讀長筆記，輕點開啟原文。這裡只預覽第一頁。</string>
+</resources>

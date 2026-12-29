@@ -6,6 +6,9 @@ import java.time.ZoneOffset
 import java.time.temporal.ChronoUnit
 import kotlin.math.abs
 
+// Shared by the timetable and desktop links. Keep the saved widget cursor format stable.
+internal fun scheduleEpisodeKey(entryId: Long, season: Int, number: Int) = "$entryId:$season:$number"
+
 internal data class EpisodePremiere(
     val season: Int,
     val number: Int,

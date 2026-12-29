@@ -1,0 +1,23 @@
+<resources>
+    <string name="widget_shelf">资料库精选</string>
+    <string name="widget_shelf_description">从资料库发现作品，轻点换一部</string>
+    <string name="widget_watch">正在观看</string>
+    <string name="widget_watch_description">查看本季进度并标记下一集</string>
+    <string name="widget_next">即将播出</string>
+    <string name="widget_next_description">查看接下来播出的剧集</string>
+    <string name="widget_stack">多作品展示</string>
+    <string name="widget_stack_description">随尺寸展示一至五部作品</string>
+    <string name="widget_preview_next_0">今天   ·    玻璃灯塔</string>
+    <string name="widget_preview_next_1">明天   ·    彗星铁道</string>
+    <string name="widget_preview_shelf_0">提灯森林   ·   想看   2024</string>
+    <string name="widget_preview_stack_0">提灯森林   ·   想看</string>
+    <string name="widget_preview_stack_1">彗星铁道   ·   在看</string>
+    <string name="widget_preview_stack_2">玻璃灯塔   ·   在看</string>
+    <string name="widget_preview_watch_0">玻璃灯塔     5/12    +1</string>
+    <string name="widget_preview_watch_1">彗星铁道     8/13    +1</string>
+    <string name="widget_notes">笔记本近况</string>
+    <string name="widget_notes_description">显示最近编辑的一到两条笔记</string>
+    <string name="widget_notes_sample">玻璃灯塔  ·  第 6 集</string>
+    <string name="widget_notes_excerpt">雾里那三次闪光，原来是在回应求救信号。</string>
+    <string name="widget_notes_scroll_hint">在桌面上上下滑动可阅读长笔记，轻点打开原文。这里仅预览首屏。</string>
+</resources>

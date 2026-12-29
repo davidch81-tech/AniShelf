@@ -1,5 +1,6 @@
 package dev.davidhua.anishelf.ui
 
+import dev.davidhua.anishelf.LocalDisplayClock
 import dev.davidhua.anishelf.data.EntryEntity
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
@@ -500,7 +501,7 @@ fun SettingsScreen(
                                         val date = next?.date
                                         val time = next?.atMillis?.let {
                                             Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())
-                                                .format(DateTimeFormatter.ofPattern("M月d日 HH:mm"))
+                                                .format(LocalDisplayClock.current.monthDay)
                                         }
                                         Hint(time ?: date?.format(DateTimeFormatter.ofPattern("M月d日")) ?: "暂无排期")
                                     }

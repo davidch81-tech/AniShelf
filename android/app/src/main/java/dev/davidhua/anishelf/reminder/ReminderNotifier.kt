@@ -17,7 +17,6 @@ import dev.davidhua.anishelf.data.confirmedAlarmPremiere
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 object ReminderNotifier {
     private const val CHANNEL_ID = "airing"
@@ -60,7 +59,7 @@ object ReminderNotifier {
             append(
                 Instant.ofEpochMilli(airAt)
                     .atZone(ZoneId.systemDefault())
-                    .format(DateTimeFormatter.ofPattern("HH:mm")),
+                    .format(app.container.clock.value.time),
             )
             append(" 播出")
             premiere.title?.takeIf { it.isNotBlank() }?.let { append("\n").append(it) }

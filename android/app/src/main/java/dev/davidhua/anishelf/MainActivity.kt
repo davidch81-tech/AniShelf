@@ -94,6 +94,9 @@ import dev.davidhua.anishelf.ui.EpisodeDetailViewModel
 import dev.davidhua.anishelf.ui.LibraryScreen
 import dev.davidhua.anishelf.ui.LibraryViewModel
 import dev.davidhua.anishelf.ui.ScheduleScreen
+import dev.davidhua.anishelf.widget.EXTRA_NOTE
+import dev.davidhua.anishelf.widget.noteRoute
+import dev.davidhua.anishelf.widget.EXTRA_SCHEDULE_EPISODE
 import dev.davidhua.anishelf.ui.SearchHubScreen
 import dev.davidhua.anishelf.ui.SearchHubViewModel
 import dev.davidhua.anishelf.ui.SettingsScreen
@@ -104,11 +107,17 @@ import dev.davidhua.anishelf.ui.LibraryNotebookScreen
 import dev.davidhua.anishelf.ui.theme.AniShelfTheme
 
 class MainActivity : ComponentActivity() {
+    private var widgetNote by mutableStateOf<String?>(null)
+    private var widgetEpisode by mutableStateOf<String?>(null)
+    private var widgetEntry by mutableStateOf(0L)
     private var pendingShortcut by mutableStateOf<LauncherShortcut?>(null)
     private var shortcutDrawPending = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        widgetNote = (savedInstanceState ?: intent.extras)?.getString(EXTRA_NOTE)
+        widgetEpisode = (savedInstanceState ?: intent.extras)?.getString(EXTRA_SCHEDULE_EPISODE)
+        widgetEntry = (savedInstanceState ?: intent.extras)?.getLong("widgetEntry", 0L) ?: 0L
         val shortcutAction = if (savedInstanceState == null) {
             intent.action
         } else {
@@ -180,6 +189,14 @@ class MainActivity : ComponentActivity() {
                         AppRoot(
                             reduceAnimations = reduceAnimations,
                             shortcut = pendingShortcut,
+                            widgetEntry = widgetEntry,
+                            widgetNote = widgetNote,
+                            widgetEpisode = widgetEpisode,
+                            onWidgetHandled = {
+                                widgetEntry = 0L
+                                widgetNote = null
+                                widgetEpisode = null
+                            },
                             onShortcutHandled = { pendingShortcut = null },
                             onShortcutContentReady = { shortcutDrawPending = false },
                         )
@@ -191,6 +208,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        widgetNote = intent.getStringExtra(EXTRA_NOTE)
+        widgetEpisode = intent.getStringExtra(EXTRA_SCHEDULE_EPISODE)
+        widgetEntry = intent.getLongExtra("widgetEntry", 0L)
         val shortcut = LauncherShortcut.fromAction(intent.action) ?: return
         if (!(application as AniShelfApp).container.prefs.needsFirstRunSetup) {
             deferShortcutDraw()
@@ -213,6 +233,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putLong("widgetEntry", widgetEntry)
+        outState.putString(EXTRA_NOTE, widgetNote)
+        outState.putString(EXTRA_SCHEDULE_EPISODE, widgetEpisode)
         outState.putString("pendingLauncherShortcut", pendingShortcut?.action)
     }
 }
@@ -260,6 +283,10 @@ private fun detailArtworkViewModel(nav: NavHostController, destination: NavBackS
 @Composable
 private fun AppRoot(
     reduceAnimations: Boolean,
+    widgetEntry: Long,
+    widgetNote: String?,
+    widgetEpisode: String?,
+    onWidgetHandled: () -> Unit,
     shortcut: LauncherShortcut?,
     onShortcutHandled: () -> Unit,
     onShortcutContentReady: () -> Unit,
@@ -334,9 +361,14 @@ private fun AppRoot(
 
             composable(
                 route = "schedule",
-            ) {
+            ) { destination ->
+                val state = destination.savedStateHandle
+                val episode by state.getStateFlow<String?>(EXTRA_SCHEDULE_EPISODE, null)
+                    .collectAsStateWithLifecycle()
                 ScheduleScreen(
                     vm = viewModel(),
+                    selectedKey = episode,
+                    onSelectEpisode = { state[EXTRA_SCHEDULE_EPISODE] = it },
                     onBack = { nav.popBackStack() },
                     onOpenEntry = { id -> nav.navigate("entry/$id") },
                     showBack = false,
@@ -536,6 +568,34 @@ private fun AppRoot(
     }
 
     if (!showNavHost) return
+
+    LaunchedEffect(widgetEntry, widgetEpisode, widgetNote) {
+        if (widgetNote != null) {
+            val dao = (context.applicationContext as AniShelfApp).container.db.episodeNoteDao()
+            val route = noteRoute(widgetNote, dao::hasNote)
+            nav.navigate("library-notebook") { popUpTo("library") }
+            if (route != null) nav.navigate(route)
+            onWidgetHandled()
+        } else if (widgetEpisode != null) {
+            if (nav.currentDestination?.route != "schedule") {
+                nav.navigate("schedule") { popUpTo("library") }
+            }
+            nav.currentBackStackEntry?.savedStateHandle?.set(EXTRA_SCHEDULE_EPISODE, widgetEpisode)
+            onWidgetHandled()
+        } else if (widgetEntry > 0) {
+            val app = context.applicationContext as AniShelfApp
+            if (app.container.repository.entry(widgetEntry) != null) {
+                // Different IDs share the entry/{id} destination. Reusing its ViewModel
+                // would retain the previous SavedStateHandle and show the first title.
+                if (nav.currentDestination?.route != "entry/{id}" ||
+                    nav.currentBackStackEntry?.arguments?.getLong("id") != widgetEntry
+                ) {
+                    nav.navigate("entry/$widgetEntry") { popUpTo("library") }
+                }
+            }
+            onWidgetHandled()
+        }
+    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         NavHost(

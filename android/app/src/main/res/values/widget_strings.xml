@@ -1,0 +1,24 @@
+<resources>
+    <string name="widget_shelf">From your shelf</string>
+    <string name="widget_shelf_description">Discover a title or switch to another</string>
+    <string name="widget_watch">Watching</string>
+    <string name="widget_watch_description">View season progress and mark the next episode watched</string>
+    <string name="widget_next">Up next</string>
+    <string name="widget_next_description">See upcoming episodes</string>
+    <string name="widget_stack">Multiple titles</string>
+    <string name="widget_stack_description">Show one to five titles as you resize</string>
+    <string name="widget_preview_next_0">Today  ·    Glass Lighthouse</string>
+    <string name="widget_preview_next_1">Tomorrow  ·    Comet Rail</string>
+    <string name="widget_preview_shelf_0">Lantern Forest  ·  Planned  2024</string>
+    <string name="widget_preview_stack_0">Lantern Forest  ·  Planned</string>
+    <string name="widget_preview_stack_1">Comet Rail  ·  Watching</string>
+    <string name="widget_preview_stack_2">Glass Lighthouse  ·  Watching</string>
+    <string name="widget_preview_watch_0">Glass Lighthouse    5/12    +1</string>
+    <string name="widget_preview_watch_1">Comet Rail    8/13    +1</string>
+    <string name="widget_notes">Recent notes</string>
+    <string name="widget_notes_description">Show one or two recently edited notes</string>
+    <string name="widget_notes_sample">Glass Lighthouse  ·  Ep. 6</string>
+    <string name="widget_notes_excerpt">The three flashes in the mist were a reply.</string>
+    <string name="widget_notes_time" translatable="false">01:18</string>
+    <string name="widget_notes_scroll_hint">Swipe up or down on the home screen to read each note. Tap to open it. This preview shows only the first screen.</string>
+</resources>
