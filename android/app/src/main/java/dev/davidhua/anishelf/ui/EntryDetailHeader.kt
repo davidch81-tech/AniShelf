@@ -127,7 +127,6 @@ internal fun DetailNavigationBar(
     scrollProgress: Float,
     reduceMotion: Boolean,
     onBack: () -> Unit,
-    actions: @Composable ((Color) -> Unit)? = null,
 ) {
     val compact = if (scrollProgress >= 0.85f) 1f else 0f
     val barBgAlpha = if (reduceMotion) compact else ((scrollProgress - 0.35f) / 0.50f).coerceIn(0f, 1f)
@@ -179,7 +178,6 @@ internal fun DetailNavigationBar(
             } else {
                 Spacer(Modifier.weight(1f))
             }
-            actions?.invoke(iconColor)
         }
     }
 }

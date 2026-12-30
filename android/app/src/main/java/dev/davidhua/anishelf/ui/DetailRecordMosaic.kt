@@ -1,6 +1,7 @@
 package dev.davidhua.anishelf.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -21,6 +22,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
@@ -303,12 +305,40 @@ private fun UtilityLabel(icon: ImageVector, label: String, summary: String?) {
 }
 
 @Composable
-internal fun SeasonSelector(seasons: List<SeasonSummary>, current: SeasonSummary, onSelect: (Int) -> Unit) {
+internal fun SeasonSelector(
+    seasons: List<SeasonSummary>,
+    current: SeasonSummary,
+    compact: Boolean = false,
+    textStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.labelLarge,
+    onSelect: (Int) -> Unit,
+) {
     var open by remember { mutableStateOf(false) }
+    val label: @Composable RowScope.() -> Unit = {
+        Text(
+            current.name,
+            modifier = Modifier.weight(1f, fill = false),
+            style = textStyle,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Icon(
+            Icons.Outlined.ExpandMore,
+            contentDescription = null,
+            modifier = Modifier.size(if (compact) 18.dp else 24.dp),
+        )
+    }
     Box {
-        TextButton(onClick = { open = true }) {
-            Text(current.name)
-            Icon(Icons.Outlined.ExpandMore, "切换季")
+        if (compact) {
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) {
+                Row(
+                    Modifier.clickable(role = Role.Button, onClickLabel = "切换季") { open = true },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    content = label,
+                )
+            }
+        } else {
+            TextButton(onClick = { open = true }, content = label)
         }
         AppMenu(expanded = open, onDismissRequest = { open = false }) {
             seasons.forEach { season ->

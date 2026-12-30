@@ -11,6 +11,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.platform.LocalContext
 import coil.request.ImageRequest
 import androidx.compose.material.icons.outlined.AddPhotoAlternate
+import androidx.compose.material.icons.outlined.PhotoCamera
+import androidx.compose.material.icons.outlined.PhotoLibrary
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.compose.material.icons.outlined.FormatQuote
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Code
@@ -146,6 +150,7 @@ class NotebookViewModel(app: Application, state: SavedStateHandle) : AndroidView
 @Composable
 fun NotebookScreen(
     vm: NotebookViewModel,
+    onDraftActive: (Boolean) -> Unit,
     onBack: () -> Unit,
     onOpenEpisode: (Int, Int) -> Unit,
     posterAccent: StateFlow<Color?>? = null,
@@ -163,14 +168,19 @@ fun NotebookScreen(
     var sourceMode by rememberSaveable { mutableStateOf(false) }
     var editorMenu by remember { mutableStateOf(false) }
     var moreTools by remember { mutableStateOf(false) }
+    var imageSourcePicker by rememberSaveable { mutableStateOf(false) }
     var associatedExpanded by rememberSaveable { mutableStateOf(false) }
     val history = remember { mutableStateMapOf<NotePage, List<TextFieldValue>>() }
     val focusManager = LocalFocusManager.current
     var confirmExit by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    var captureName by rememberSaveable { mutableStateOf<String?>(null) }
+    var captured by rememberSaveable { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
     val dirty = vm.drafts.isNotEmpty()
-    val busy = vm.saving || importing
+    val busy = vm.saving || importing || captureName != null
+    LaunchedEffect(dirty, busy) { onDraftActive(dirty || busy) }
     val entry = item
     val knownNotes = notes
     val ready = notebookReadyToEdit(entry, knownNotes)
@@ -289,23 +299,55 @@ fun NotebookScreen(
     }
 
     BackHandler(enabled = editing || dirty || busy, onBack = ::close)
+    suspend fun insertImage(uri: android.net.Uri, target: NotePage) {
+        try {
+            val id = vm.addImage(uri)
+            val current = vm.drafts[target] ?: value
+            updateDraft(target, insertNotebookBlock(current, "![插图](anishelf-image:$id)"))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            report("无法插入这张图片")
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        val target = page
-        if (ready && uri != null && target != null) {
+        if (ready && uri != null && page != null) {
             importing = true
             scope.launch {
                 try {
-                    val id = vm.addImage(uri)
-                    val current = vm.drafts[target] ?: value
-                    updateDraft(target, insertNotebookBlock(current, "![插图](anishelf-image:$id)"))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    report("无法插入这张图片")
+                    insertImage(uri, page)
                 } finally {
                     importing = false
                 }
             }
+        }
+    }
+    val cameraDir = context.cacheDir.resolve("notebook-camera")
+    fun clearCapture() {
+        captureName?.let { cameraDir.resolve(it).delete() }
+        captureName = null
+        captured = false
+    }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
+        if (success) captured = true else clearCapture()
+    }
+    fun takePhoto() {
+        try {
+            cameraDir.mkdirs()
+            val file = File.createTempFile("note-", ".jpg", cameraDir)
+            captureName = file.name
+            camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.notebook-share", file))
+        } catch (_: Exception) {
+            clearCapture()
+            report("无法打开相机，草稿已保留")
+        }
+    }
+    // The result may arrive before the note has reloaded after activity recreation.
+    LaunchedEffect(captured, ready, page) {
+        val name = captureName ?: return@LaunchedEffect
+        if (captured && ready && page != null) {
+            insertImage(android.net.Uri.fromFile(cameraDir.resolve(name)), page)
+            clearCapture()
         }
     }
 
@@ -386,6 +428,11 @@ fun NotebookScreen(
                 },
                 navigationIcon = { PageBackButton(onClick = ::close) },
                 actions = {
+                    if (editing && ready && page != null) {
+                        IconButton(enabled = !locked, onClick = { imageSourcePicker = true }) {
+                            Icon(Icons.Outlined.AddPhotoAlternate, "插入图片")
+                        }
+                    }
                     if (editing && ready) Box {
                         IconButton(enabled = !locked, onClick = { editorMenu = true }) {
                             Icon(Icons.Outlined.MoreVert, "更多编辑选项")
@@ -432,7 +479,10 @@ fun NotebookScreen(
                                         DropdownMenuItem(
                                             text = { Text("插入图片") },
                                             leadingIcon = { Icon(Icons.Outlined.AddPhotoAlternate, null) },
-                                            onClick = { moreTools = false; launchImagePicker() },
+                                            onClick = {
+                                                moreTools = false
+                                                imageSourcePicker = true
+                                            },
                                         )
                                         HorizontalDivider(Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                                         DropdownMenuItem(
@@ -540,7 +590,7 @@ fun NotebookScreen(
                     if (entry.animeType != "movie") Icon(Icons.Outlined.ExpandMore, "关联分集")
                 }
                 if (associatedExpanded) pageHeader()
-                if (importing) TaskProgress("正在导入插图")
+                if (importing || captured) TaskProgress("正在导入插图")
                 key(page, sourceMode) {
                     parts.forEachIndexed { index, part ->
                         key(index, part.imageId != null) {
@@ -623,6 +673,38 @@ fun NotebookScreen(
                 }
             }
         }
+    }
+
+    if (imageSourcePicker && editing && ready && page != null) {
+        AlertDialog(
+            onDismissRequest = { imageSourcePicker = false },
+            title = { Text("插入图片") },
+            text = {
+                Column {
+                    DropdownMenuItem(
+                        text = { Text("拍照") },
+                        leadingIcon = { Icon(Icons.Outlined.PhotoCamera, null) },
+                        enabled = !locked,
+                        onClick = {
+                            imageSourcePicker = false
+                            takePhoto()
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("从相册导入") },
+                        leadingIcon = { Icon(Icons.Outlined.PhotoLibrary, null) },
+                        enabled = !locked,
+                        onClick = {
+                            imageSourcePicker = false
+                            launchImagePicker()
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { imageSourcePicker = false }) { Text("取消") }
+            },
+        )
     }
 
     if (confirmExit) {

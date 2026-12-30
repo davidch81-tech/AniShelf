@@ -122,6 +122,9 @@ internal data class NotebookShareImage(val file: File, val aspectRatio: Float)
 private const val ShareLifetimeMillis = 24 * 60 * 60 * 1000L
 
 internal fun cleanNotebookCache(cache: File, startedAt: Long) {
+    cache.resolve("notebook-camera").listFiles()?.forEach {
+        if (it.name.startsWith("note-") && it.lastModified() < startedAt - ShareLifetimeMillis) it.delete()
+    }
     cache.resolve("notebook-preview").listFiles()?.forEach {
         if (it.name.startsWith("note-") && it.lastModified() < startedAt) it.delete()
     }

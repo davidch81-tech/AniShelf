@@ -1,5 +1,7 @@
 package dev.davidhua.anishelf.data
 
+import androidx.exifinterface.media.ExifInterface
+
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -176,5 +178,33 @@ class NotebookDataTest {
         val original = AniShelfExport(entries = listOf(ExportEntry("Series", androidCurrentEpisode = 3,
             androidSeasonProgress = mapOf(1 to 3, 2 to 7))))
         assertEquals(original, Json.decodeFromString<AniShelfExport>(Json.encodeToString(AniShelfExport.serializer(), original)))
+    }
+}
+
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.Config(sdk = [35])
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+class NotebookCaptureTest {
+    @Test fun portraitCaptureIsReadableAndUprightAfterRemovingTheTemporaryFile() = kotlinx.coroutines.runBlocking {
+        val context = org.robolectric.RuntimeEnvironment.getApplication()
+        val directory = context.cacheDir.resolve("notebook-camera").apply { mkdirs() }
+        val capture = java.io.File.createTempFile("note-", ".jpg", directory)
+        val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.notebook-share", capture)
+        val photo = android.graphics.Bitmap.createBitmap(80, 40, android.graphics.Bitmap.Config.ARGB_8888)
+        context.contentResolver.openOutputStream(uri)!!.use {
+            check(photo.compress(android.graphics.Bitmap.CompressFormat.JPEG, 90, it))
+        }
+        ExifInterface(capture).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+        assertEquals(90, ExifInterface(capture).rotationDegrees)
+        val images = NotebookImages(context)
+        val id = images.add(android.net.Uri.fromFile(capture))
+        check(capture.delete())
+        val stored = android.graphics.BitmapFactory.decodeFile(images.file(id).path)
+        assertEquals(40, stored.width)
+        assertEquals(80, stored.height)
+        images.remove(id)
     }
 }

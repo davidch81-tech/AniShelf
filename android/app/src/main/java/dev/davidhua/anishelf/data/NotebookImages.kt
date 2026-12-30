@@ -3,7 +3,9 @@ package dev.davidhua.anishelf.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -38,8 +40,21 @@ class NotebookImages(context: Context) {
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1800) sample *= 2
         options.inSampleSize = sample
-        val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        val orientation = try {
+            resolver.openInputStream(uri)?.use { ExifInterface(it) }
+        } catch (_: IOException) {
+            null
+        }
+        val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
             ?: error("无法读取这张图片")
+        val bitmap = if (orientation != null && (orientation.isFlipped || orientation.rotationDegrees != 0)) {
+            val matrix = Matrix().apply {
+                if (orientation.isFlipped) postScale(-1f, 1f)
+                postRotate(orientation.rotationDegrees.toFloat())
+            }
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                .also { if (it !== decoded) decoded.recycle() }
+        } else decoded
         val id = UUID.randomUUID().toString().replace("-", "")
         try {
             val bytes = java.io.ByteArrayOutputStream()
