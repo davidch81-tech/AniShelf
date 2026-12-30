@@ -24,11 +24,13 @@
 
 ## Testing
 
+- For Android detail, episode, or notebook changes, review the [behavior baseline](android/docs/behavior-baseline.md) and record any intentional behavior changes in the pull request.
 - Run the smallest relevant target. Narrow app tests with `APP_TEST_ONLY='MyAnimeListTests/LibraryMetadataRefreshTests'` (whitespace-separated) and DataProvider tests with `DATAPROVIDER_TEST_FILTER='LibrarySyncTests'` (`|`-separated).
 - Add the fewest tests that protect distinct behavior; extend existing ones where possible.
 
 ## Commits
 
+- Write commit messages, pull request text, code comments, and developer documentation in English. Keep user-facing strings localized.
 - Commit only when asked; push only with explicit authorization. Use conventional commits: `<type>: <Imperative subject>`, no trailing period.
 - Fold small corrections into the unpushed commit they fix; give non-trivial work, such as a fix that took real diagnosis, its own commit. Ask before rewriting pushed commits or commits you didn't create in this task.
 - Other agents may share the working tree. Stage by path, never `git add -A`/`.`/`commit -a`; use `git add -p` when a file holds unrelated edits (often `Localizable.xcstrings`), and review the staged diff.

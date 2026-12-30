@@ -15,6 +15,11 @@ Windows 使用 `gradlew.bat`。首次构建需要联网获取 Gradle 8.9 和 Mav
 
 **覆盖更新前请确认签名。** 默认使用开发机自己的调试证书。已有安装若使用另一把密钥，需在本机使用原调试密钥构建。可通过 `-PaniShelfDebugKeystore=/absolute/path/to/debug.keystore` 指定采用标准 Android 调试别名与口令的密钥库。请将密钥保存在仓库外。卸载会删除应用数据，换签前请先导出备份。Release 构建默认未签名。
 
+## Android behavior and regression checks
+
+- [Behavior baseline and manual regression checklist](docs/behavior-baseline.md)
+- [0.2.52 change and validation record](docs/0.2.52-change-record.md)
+
 ## 桌面小部件测试范围
 
 小部件的实机测试环境仅为类原生系统 PixelOS 搭配 Pixel 启动器。目前暂无条件验证 One UI、HyperOS、ColorOS 等定制系统及其自带桌面，也未验证其他第三方启动器。小部件的尺寸、排版和交互以当前测试版本在对应设备上的实际表现为准。收到其他用户的反馈后，会根据系统和启动器版本进一步排查和修复。
