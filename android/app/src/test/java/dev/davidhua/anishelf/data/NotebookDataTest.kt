@@ -12,6 +12,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class NotebookDataTest {
@@ -205,7 +207,7 @@ class NotebookCaptureTest {
         val original = editor()
         original.drafts[NotePage()] = review
         original.drafts[episode] = draft
-        original.saveCameraDraft(capture)
+        original.saveCameraDraft(capture, episode, draft.selection)
 
         // At startup the files exist but there are no in-memory owners yet.
         images.file(image).parentFile!!.mkdirs()
@@ -215,7 +217,7 @@ class NotebookCaptureTest {
         assertEquals(setOf(image), images.storedIds())
 
         val restored = editor()
-        restored.restoreCameraDraft(capture)
+        assertEquals(draft.selection, restored.restoreCameraDraft(capture, episode))
         repo.cleanupImages(finishedCapture = capture)
         assertEquals(emptySet<String>(), images.cameraDrafts.pendingImageIds())
         assertEquals("attachment", images.file(image).readText())
@@ -223,6 +225,39 @@ class NotebookCaptureTest {
         val photo = "![插图](anishelf-image:${"b".repeat(32)})"
         val inserted = insertNotebookBlock(restored.drafts.getValue(episode), photo)
         assertEquals("上文\n$photo\n![插图](anishelf-image:$image)\n下文", inserted.text)
+        restored.finishDraft()
+    }
+
+    @Test fun retryRestoresCursorOnUnchangedPageWithoutCreatingADraft() = kotlinx.coroutines.runBlocking {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as AniShelfApp
+        val capture = "note-retry.jpg"
+        val page = NotePage(2, 4)
+        val saved = "第一段\n第二段\n第三段"
+        val cursor = TextRange(saved.indexOf("第二段"))
+        fun editor() = NotebookViewModel(app, SavedStateHandle(mapOf("id" to 42L)))
+        val original = editor()
+        original.drafts[NotePage()] = TextFieldValue("")
+        original.saveCameraDraft(capture, page, cursor)
+
+        val restored = editor()
+        val snapshot = app.noBackupFilesDir.resolve("notebook-camera-drafts/$capture.json")
+        val temporary = snapshot.resolveSibling("temporarily-unavailable")
+        check(snapshot.renameTo(temporary))
+        try {
+            restored.restoreCameraDraft(capture, page)
+            fail("Expected a missing checkpoint to fail recovery")
+        } catch (_: java.io.FileNotFoundException) {
+            assertTrue(restored.drafts.isEmpty())
+        } finally {
+            check(temporary.renameTo(snapshot))
+        }
+
+        val selection = checkNotNull(restored.restoreCameraDraft(capture, page))
+        assertEquals(cursor, selection)
+        assertEquals(original.drafts.toMap(), restored.drafts.toMap())
+        val inserted = insertNotebookBlock(TextFieldValue(saved, selection), "照片")
+        assertEquals("第一段\n第二段\n照片\n第三段", inserted.text)
+        app.container.repository.cleanupImages(finishedCapture = capture)
         restored.finishDraft()
     }
 

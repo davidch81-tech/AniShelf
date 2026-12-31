@@ -108,19 +108,30 @@ class NotebookViewModel(app: Application, state: SavedStateHandle) : AndroidView
 
     internal suspend fun addImage(uri: android.net.Uri) = repo.addDraftImage(imageOwner(), uri)
 
-    internal suspend fun saveCameraDraft(capture: String) {
-        val pages = drafts.map { (page, value) ->
-            CameraDraftPage(page.season, page.episode, value.text, value.selection.start, value.selection.end)
+    internal suspend fun saveCameraDraft(capture: String, active: NotePage, selection: TextRange) {
+        val pages = buildList {
+            for ((page, value) in drafts) {
+                add(CameraDraftPage(page.season, page.episode, value.text, value.selection.start, value.selection.end))
+            }
+            if (active !in drafts) {
+                add(CameraDraftPage(active.season, active.episode, null, selection.start, selection.end))
+            }
         }
         repo.saveCameraDraft(capture, pages)
     }
 
-    internal suspend fun restoreCameraDraft(capture: String) {
-        if (drafts.isNotEmpty()) return
+    internal suspend fun restoreCameraDraft(capture: String, active: NotePage): TextRange? {
+        drafts[active]?.let { return it.selection }
+        var activeSelection: TextRange? = null
         for (page in repo.restoreCameraDraft(capture, imageOwner())) {
-            drafts[NotePage(page.season, page.episode)] =
-                TextFieldValue(page.text, TextRange(page.selectionStart, page.selectionEnd))
+            val target = NotePage(page.season, page.episode)
+            val range = TextRange(page.selectionStart, page.selectionEnd)
+            if (target == active) activeSelection = range
+            if (page.text != null && target !in drafts) {
+                drafts[target] = TextFieldValue(page.text, range)
+            }
         }
+        return activeSelection
     }
 
     internal fun finishCapture(capture: String) {
@@ -196,6 +207,7 @@ fun NotebookScreen(
     val context = LocalContext.current
     var captureName by rememberSaveable { mutableStateOf<String?>(null) }
     var captureResult by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var recoveryFailed by rememberSaveable { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
     val dirty = vm.drafts.isNotEmpty()
@@ -322,7 +334,7 @@ fun NotebookScreen(
     suspend fun insertImage(uri: android.net.Uri, target: NotePage) {
         try {
             val id = vm.addImage(uri)
-            val current = vm.drafts[target] ?: value
+            val current = vm.drafts[target] ?: TextFieldValue(saved[target].orEmpty(), selection)
             updateDraft(target, insertNotebookBlock(current, "![插图](anishelf-image:$id)"))
         } catch (e: CancellationException) {
             throw e
@@ -348,11 +360,12 @@ fun NotebookScreen(
         vm.finishCapture(name)
         captureName = null
         captureResult = null
+        recoveryFailed = false
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
         captureResult = success
     }
-    fun takePhoto() {
+    fun takePhoto(target: NotePage) {
         importing = true
         scope.launch {
             var output: File? = null
@@ -360,7 +373,7 @@ fun NotebookScreen(
                 cameraDir.mkdirs()
                 val file = File.createTempFile("note-", ".jpg", cameraDir)
                 output = file
-                vm.saveCameraDraft(file.name)
+                vm.saveCameraDraft(file.name, target, value.selection)
                 captureName = file.name
                 camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.notebook-share", file))
                 output = null
@@ -375,18 +388,19 @@ fun NotebookScreen(
         }
     }
     // A cancelled camera can also return to a new process with an empty ViewModel.
-    LaunchedEffect(captureResult, ready, page) {
+    LaunchedEffect(captureResult, ready, page, recoveryFailed) {
         val name = captureName ?: return@LaunchedEffect
         val success = captureResult ?: return@LaunchedEffect
-        if (success && !ready) return@LaunchedEffect
+        if (recoveryFailed || !ready || page == null) return@LaunchedEffect
         try {
-            vm.restoreCameraDraft(name)
-            if (success && page != null) insertImage(android.net.Uri.fromFile(cameraDir.resolve(name)), page)
+            vm.restoreCameraDraft(name, page)?.let { selection = it }
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            report("无法恢复拍照前的笔记草稿")
+            recoveryFailed = true
+            return@LaunchedEffect
         }
+        if (success) insertImage(android.net.Uri.fromFile(cameraDir.resolve(name)), page)
         clearCapture(name)
     }
 
@@ -726,7 +740,7 @@ fun NotebookScreen(
                         enabled = !locked,
                         onClick = {
                             imageSourcePicker = false
-                            takePhoto()
+                            takePhoto(page)
                         },
                     )
                     DropdownMenuItem(
@@ -742,6 +756,22 @@ fun NotebookScreen(
             },
             confirmButton = {
                 TextButton(onClick = { imageSourcePicker = false }) { Text("取消") }
+            },
+        )
+    }
+
+    if (recoveryFailed) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("无法恢复拍照前的笔记草稿") },
+            text = { Text("可以重试恢复。放弃恢复会删除草稿副本和临时照片。") },
+            confirmButton = {
+                TextButton(onClick = { recoveryFailed = false }) { Text("重试") }
+            },
+            dismissButton = {
+                TextButton(onClick = { captureName?.let { clearCapture(it) } }) {
+                    Text("放弃恢复", color = MaterialTheme.colorScheme.error)
+                }
             },
         )
     }

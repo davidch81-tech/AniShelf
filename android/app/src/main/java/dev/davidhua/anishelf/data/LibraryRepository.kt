@@ -241,7 +241,7 @@ class LibraryRepository(
 
     internal suspend fun restoreCameraDraft(capture: String, owner: Any) = withNotebookLock {
         val pages = checkNotNull(notebookImages).cameraDrafts.read(capture)
-        draftImages.retain(owner, notebookImageIds(pages.asSequence().map { it.text }))
+        draftImages.retain(owner, notebookImageIds(pages.asSequence().mapNotNull { it.text }))
         pages
     }
 

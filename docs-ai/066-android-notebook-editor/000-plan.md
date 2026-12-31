@@ -45,3 +45,4 @@ Exercise legacy notes, dialogue and emphasis ambiguity, timestamp boundaries, an
 - Updated 2026-12-28. Protect reviews during merges and limit image access and memory during sharing. See [024](024-review-merge-and-image-export.md).
 - Updated 2026-12-28. Preserve episode deletions and manage draft photos and previews. See [025](025-notebook-deletions-and-file-lifetimes.md).
 - Updated 2026-12-30. Protect draft pages and their attachments during camera capture. See [026](026-camera-draft-recovery.md).
+- Updated 2026-12-31. Preserve clean-page selections and retry failed camera recovery. See [027](027-camera-recovery-retry.md).

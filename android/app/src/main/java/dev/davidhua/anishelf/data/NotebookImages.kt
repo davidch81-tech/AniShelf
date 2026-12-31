@@ -8,6 +8,7 @@ import android.net.Uri
 import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.UUID
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
@@ -132,7 +133,8 @@ private val storedImageName = Regex("""([0-9a-f]{32})\.jpg(?:\.bak|\.new)?""")
 internal data class CameraDraftPage(
     val season: Int,
     val episode: Int,
-    val text: String,
+    // A null body records only the selection. An empty string is an unsaved deletion.
+    val text: String?,
     val selectionStart: Int,
     val selectionEnd: Int,
 )
@@ -159,15 +161,18 @@ internal class CameraDraftStore(private val directory: File) {
     }
 
     fun pendingImageIds(now: Long = System.currentTimeMillis()): Set<String> {
+        // An unreadable directory cannot establish that attachments are unused.
+        if (Files.notExists(directory.toPath())) return emptySet()
+        val snapshots = directory.listFiles() ?: throw IOException("Cannot list camera drafts")
         // Abandoned captures expire with the camera output after a day.
         val cutoff = now - 24 * 60 * 60 * 1000L
         return buildSet {
-            for (snapshot in directory.listFiles().orEmpty()) {
-                if (snapshot.lastModified() < cutoff || snapshot.extension == "tmp") {
+            for (snapshot in snapshots) {
+                if (snapshot.extension == "tmp" || Files.getLastModifiedTime(snapshot.toPath()).toMillis() < cutoff) {
                     snapshot.delete()
                 } else if (snapshot.extension == "json") {
                     val pages = read(snapshot.nameWithoutExtension)
-                    addAll(notebookImageIds(pages.asSequence().map { it.text }))
+                    addAll(notebookImageIds(pages.asSequence().mapNotNull { it.text }))
                 }
             }
         }
