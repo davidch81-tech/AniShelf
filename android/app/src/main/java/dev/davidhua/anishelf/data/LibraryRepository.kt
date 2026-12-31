@@ -272,7 +272,7 @@ class LibraryRepository(
         season: SeasonSummary? = null,
         status: WatchStatus = WatchStatus.PLANNED,
     ): Long =
-        withContext(Dispatchers.IO) {
+        db.withTransaction {
             val animeType = when {
                 hit.mediaType == "movie" -> "movie"
                 season != null -> "season"
@@ -283,8 +283,11 @@ class LibraryRepository(
             } else {
                 hit.title
             }
-            val key = dedupeKey(title, animeType, season?.seasonNumber)
-            entries.findByDedupeKey(key)?.let { return@withContext it.id }
+            val seasonNumber = season?.seasonNumber
+            entries.findByTmdbIdentity(hit.tmdbId, animeType, seasonNumber)?.let {
+                return@withTransaction it.id
+            }
+            val key = availableDedupeKey(dedupeKey(title, animeType, seasonNumber), hit.tmdbId)
             val now = System.currentTimeMillis()
             entries.insert(
                 EntryEntity(
@@ -569,15 +572,18 @@ class LibraryRepository(
                 val tmdbId = item.tmdbId ?: item.detailsURL?.let {
                     Regex("""^https?://(?:www\.)?themoviedb\.org/(?:tv|movie)/(\d+)""").find(it)?.groupValues?.get(1)?.toIntOrNull()
                 }
-                val existing = entries.findByDedupeKey(key) ?: tmdbId?.let {
+                val existing = tmdbId?.let {
                     entries.findByTmdbIdentity(it, item.animeType, item.seasonNumber)
+                } ?: entries.findByDedupeKey(key)?.takeIf {
+                    tmdbId == null || it.tmdbId == null || it.tmdbId == tmdbId
                 }
                 val localWatch = if (existing != null && item.androidEpisodeWatch.isNotEmpty()) {
                     watch.records(existing.id)
                 } else emptyList()
                 val review = item.mergeReview(existing)
                 if (review.conflict) reviewConflicts++
-                val entity = (existing ?: EntryEntity(dedupeKey = key, title = item.title)).copy(
+                val newKey = if (existing == null && tmdbId != null) availableDedupeKey(key, tmdbId) else key
+                val entity = (existing ?: EntryEntity(dedupeKey = newKey, title = item.title)).copy(
                     title = item.title,
                     parentTitle = item.parentSeriesTitle ?: existing?.parentTitle,
                     year = item.releaseYear ?: existing?.year,
@@ -1043,13 +1049,12 @@ class LibraryRepository(
         for ((index, number) in seasonNumbers.withIndex()) {
             val season = known[number]
             val title = "${series.title} 第${number}季"
-            val key = dedupeKey(title, "season", number)
             val existing = entries.findByTmdbIdentity(tmdbId, "season", number)
             val progress = series.progressForSeason(number)
             val episodeCount = season?.episodeCount?.takeIf { it > 0 } ?: episodes[number]?.size
             val base = existing ?: series.copy(
                 id = 0,
-                dedupeKey = key,
+                dedupeKey = availableDedupeKey(dedupeKey(title, "season", number), tmdbId),
                 title = title,
                 parentTitle = series.title,
                 animeType = "season",
@@ -1072,7 +1077,9 @@ class LibraryRepository(
                 notesEditedAt = null,
             )
             val preserved = base.copy(
-                currentEpisode = if (existing == null || base.progressForSeason(number) == 0) progress else base.currentEpisode,
+                currentEpisode = base.currentEpisode ?: progress.takeUnless {
+                    MetadataCodec.seasonProgress(base).containsKey(number)
+                },
                 notes = if (index == 0) listOf(base.notes, series.notes).filter { it.isNotBlank() }
                     .distinct().joinToString("\n\n") else base.notes,
                 notesEditedAt = if (index == 0) maxOf(base.notesEditedAt ?: 0, series.notesEditedAt ?: 0)
@@ -1162,6 +1169,17 @@ class LibraryRepository(
 
     private fun dedupeKey(title: String, animeType: String, seasonNumber: Int?): String =
         "$animeType:${seasonNumber ?: 0}:${normalize(title)}"
+
+    private suspend fun availableDedupeKey(base: String, tmdbId: Int): String {
+        if (entries.findByDedupeKey(base) == null) return base
+        val qualified = "$base:tmdb:$tmdbId"
+        var candidate = qualified
+        var suffix = 2
+        while (entries.findByDedupeKey(candidate) != null) {
+            candidate = "$qualified:${suffix++}"
+        }
+        return candidate
+    }
 
     private companion object {
         /** 元数据缓存 7 天，过期后进详情页会静默刷新 */

@@ -2,6 +2,8 @@ package dev.davidhua.anishelf.ui
 
 import dev.davidhua.anishelf.AniShelfApp
 import dev.davidhua.anishelf.data.EntryEntity
+import dev.davidhua.anishelf.data.AniShelfExport
+import dev.davidhua.anishelf.data.ExportEntry
 import dev.davidhua.anishelf.data.SearchType
 import dev.davidhua.anishelf.data.TmdbClient
 import dev.davidhua.anishelf.data.SearchHit
@@ -242,6 +244,27 @@ class SearchHubTest {
         assertTrue(paths.isEmpty())
     }
 
+    @Test fun sameTitleVersionsKeepDistinctEntriesThroughSearchAndBackupRestore() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as AniShelfApp
+        val dao = app.container.db.entryDao()
+        val repository = app.container.repository
+        val earlier = SearchHit(9042, "tv", "Same title", null, 1989, null, 0.0)
+        val later = earlier.copy(tmdbId = 9043, year = 2024)
+        val firstId = repository.addFromSearch(earlier)
+        val secondId = repository.addFromSearch(later)
+        assertNotEquals(firstId, secondId)
+        assertEquals(secondId, repository.addFromSearch(later.copy(title = "Localized title")))
+
+        repository.importLibrary(AniShelfExport(entries = listOf(
+            ExportEntry(title = earlier.title, tmdbId = earlier.tmdbId, releaseYear = 1989, notes = "Earlier review"),
+            ExportEntry(title = later.title, tmdbId = later.tmdbId, releaseYear = 2024, notes = "Later review"),
+        )))
+
+        assertEquals("Earlier review", dao.getById(firstId)?.notes)
+        assertEquals("Later review", dao.getById(secondId)?.notes)
+        repository.deleteEntries(listOf(firstId, secondId))
+    }
+
     @Test fun removingSeasonSplitsWholeAndKeepsOtherSeasonsAndTheirData() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as AniShelfApp
         val db = app.container.db
@@ -254,6 +277,15 @@ class SearchHubTest {
         val original = dao.insert(series)
         val removedDuplicate = dao.insert(series.copy(dedupeKey = "split-s2", animeType = "season", seasonNumber = 2))
         val movie = dao.insert(series.copy(dedupeKey = "split-film", animeType = "movie", mediaType = "movie"))
+        val unrelated = repository.addFromSearch(
+            SearchHit(7243, "tv", series.title, null, null, null, 0.0),
+            SeasonSummary(3, "Season 3", 10),
+        )
+        val first = repository.addFromSearch(
+            SearchHit(7242, "tv", series.title, null, null, null, 0.0),
+            SeasonSummary(1, "Season 1", 10),
+        )
+        dao.update(requireNotNull(dao.getById(first)).copy(currentEpisode = 0))
         db.episodeWatchDao().put(listOf(EpisodeWatch(original, 3, 5, true, 8)))
         db.episodeFavoriteDao().add(EpisodeFavoriteEntity(original, 3, 5))
         db.episodeNoteDao().upsertAll(listOf(EpisodeNoteEntity(original, 3, 5, "Third season", 9)))
@@ -267,12 +299,15 @@ class SearchHubTest {
         val seasons = dao.seriesEntries(7242).associateBy { it.seasonNumber }
         assertEquals(setOf(1, 3), seasons.keys)
         assertEquals("Series review", seasons.getValue(1).notes)
+        assertEquals(first, seasons.getValue(1).id)
+        assertEquals(0, seasons.getValue(1).currentEpisode)
+        assertEquals(7243, dao.getById(unrelated)?.tmdbId)
         val third = seasons.getValue(3)
         assertEquals(4, third.currentEpisode)
         assertTrue(db.episodeWatchDao().records(third.id).single().watched)
         assertTrue(db.episodeFavoriteDao().isFavorite(third.id, 3, 5))
         assertEquals("Third season", db.episodeNoteDao().getFor(third.id).single().text)
-        repository.deleteEntries(seasons.values.map { it.id } + movie)
+        repository.deleteEntries(seasons.values.map { it.id } + listOf(movie, unrelated))
     }
 
     @Test fun previewUsesTypedLocalizedDetailsAndReadsProductionAndCredits() = runBlocking {

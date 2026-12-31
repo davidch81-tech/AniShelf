@@ -100,6 +100,12 @@ Weekly TV and movie charts now use bounded pagination, preserving ranked order a
 
 Clean signed Debug assembly and all 171 automated tests passed. The APK uses version code 110. Fixture coverage checked pagination, ranking across duplicates, and later-page failure. Live pagination remains unverified.
 
+### PR review
+
+A repeated response page is treated as an incomplete refresh, so the previous cache remains useful and retry stays available. Collection writes and backup restore prefer TMDb identity over title equality. Same-title versions remain separate, including when the remaining seasons are materialized from a whole work. An existing season's recorded progress stays authoritative during the split.
+
+The reviewed revision passed a clean Debug build, 173 automated tests, and Debug Lint with 0 errors and 32 warnings. Live TMDb pagination and device regressions remain unverified.
+
 ## Open work
 
 The remaining [plan](000-plan.md#implementation-order-and-acceptance) covers recently viewed works, richer watch-state badges on keyword results. Live TMDb results, physical-device keyboard and back behavior, large fonts and an in-place device upgrade still need verification.
