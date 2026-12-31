@@ -34,7 +34,10 @@ class SearchIntegrityTest {
     private val catalog = (1..3).map { SeasonSummary(it, "Season $it", 12, "/s$it", 40 + it) }
 
     @After fun clearFixtures() = runBlocking {
-        repository.deleteEntries(dao.getAllOnce().filter { it.tmdbId == hit.tmdbId || it.title == hit.title }.map { it.id })
+        val fixtures = dao.getAllOnce().filter {
+            it.tmdbId == hit.tmdbId || it.title == hit.title || it.parentTitle == hit.title
+        }
+        repository.deleteEntries(fixtures.map { it.id })
     }
 
     @Test fun removingOneSeasonMovesOtherSeasonDataWithoutCollectingCachedNeighbors() = runBlocking {
@@ -158,5 +161,102 @@ class SearchIntegrityTest {
                 restored.associate { it.year to (it.notes to it.currentEpisode) })
             assertTrue(restored.count { it.tmdbId != null } <= 1)
         }
+    }
+
+    @Test fun removingAnUnlinkedSeasonPreservesOtherEditsWithoutGuessingTheEdition() = runBlocking {
+        val unrelated = repository.addFromSearch(hit, catalog[1])
+        val first = dao.insert(EntryEntity(dedupeKey = "local", title = hit.title, animeType = "season",
+            seasonNumber = 1, seasonProgressJson = """{"2":4}""", seasonsJson = Json.encodeToString(catalog)))
+        db.episodeWatchDao().put(listOf(EpisodeWatch(first, 2, 5, true, 10)))
+        db.episodeFavoriteDao().add(EpisodeFavoriteEntity(first, 2, 5))
+        db.episodeNoteDao().upsertAll(listOf(EpisodeNoteEntity(first, 2, 5, "Offline", 20)))
+        repository.removeSearchEntries(listOf(dao.getById(first)!!))
+        assertNull(dao.getById(first))
+        val retained = dao.getAllOnce().single { it.tmdbId == null && it.parentTitle == hit.title }
+        assertEquals(2, retained.seasonNumber)
+        assertEquals(4, retained.progressForSeason(2))
+        assertTrue(db.episodeWatchDao().records(retained.id).single().watched)
+        assertTrue(db.episodeFavoriteDao().isFavorite(retained.id, 2, 5))
+        assertEquals("Offline", db.episodeNoteDao().getFor(retained.id).single().text)
+        assertTrue(db.episodeNoteDao().getFor(unrelated).isEmpty())
+    }
+
+    @Test fun separateSeasonBackupsWithConflictingYearsSurviveRepeatedRestore() = runBlocking {
+        val old = ExportEntry(title = hit.title, animeType = "season", seasonNumber = 2, tmdbId = hit.tmdbId,
+            releaseYear = 1989, notes = "Old", androidCurrentEpisode = 8)
+        val newer = old.copy(releaseYear = 2024, notes = "New", androidCurrentEpisode = 1)
+        for (item in listOf(old, newer, newer, old)) {
+            repository.importLibrary(AniShelfExport(entries = listOf(item)))
+        }
+        val rows = dao.getAllOnce().filter { it.title == hit.title }
+        assertEquals(2, rows.size)
+        assertEquals(mapOf(1989 to ("Old" to 8), 2024 to ("New" to 1)),
+            rows.associate { it.year to (it.notes to it.currentEpisode) })
+        assertEquals(1989, rows.single { it.tmdbId == hit.tmdbId }.year)
+    }
+
+    @Test fun restoreChecksSeasonIdsEvenWhenOnlyTheCachedDirectoryKnowsTheId() = runBlocking {
+        val second = repository.addFromSearch(hit, catalog[1].copy(tmdbSeasonId = null))
+        val saved = dao.getById(second)!!
+        dao.update(saved.copy(seasonsJson = Json.encodeToString(catalog), notes = "Existing"))
+        val other = ExportEntry(title = saved.title, animeType = "season", seasonNumber = 2,
+            tmdbId = hit.tmdbId, tmdbSeasonId = 9902, releaseYear = saved.year, notes = "Other")
+        repeat(2) { repository.importLibrary(AniShelfExport(entries = listOf(other))) }
+        val exported = repository.exportLibrary(includeImages = false).entries.filter { it.title == saved.title }
+        assertEquals(2, exported.size)
+        assertEquals("Existing", exported.single { it.tmdbSeasonId == 42 }.notes)
+        assertNull(exported.single { it.tmdbSeasonId == 9902 }.tmdbId)
+    }
+
+    @Test fun splitFillsMissingEpisodeDateBeforeSchedulingAnExistingSeason() = runBlocking {
+        val time = System.currentTimeMillis() + 86_400_000L
+        val date = Instant.ofEpochMilli(time).atZone(ZoneId.systemDefault()).toLocalDate().toString()
+        val whole = repository.addFromSearch(hit)
+        val second = repository.addFromSearch(hit, catalog[1])
+        val episode = EpisodeInfo(3, 2, "Local")
+        dao.update(dao.getById(second)!!.copy(episodesJson = Json.encodeToString(listOf(episode))))
+        dao.update(dao.getById(whole)!!.copy(
+            airReminder = true, nextAirAtMillis = time,
+            episodesJson = Json.encodeToString(listOf(episode.copy(title = "Remote", airDate = date))),
+            upcomingAirJson = AiringCodec.encode(listOf(AiringEpisode(time, 2, 3, "Premiere", date))),
+        ))
+        repository.removeSearchSeason(hit.tmdbId, 1, catalog.take(2))
+        val retained = dao.getById(second)!!
+        assertEquals(time, retained.confirmedAlarmPremiere(LocalDate.now())?.atMillis)
+        assertEquals(episode.copy(airDate = date), MetadataCodec.episodes(retained).single())
+    }
+
+    @Test fun partialSeasonDirectoryPreservesOfflineFactsDuringSplit() = runBlocking {
+        val whole = repository.addFromSearch(hit)
+        val saved = catalog[1].copy(airDate = "2025-02-03")
+        dao.update(dao.getById(whole)!!.copy(seasonsJson = Json.encodeToString(listOf(saved))))
+        val remote = fixture("""{"number_of_seasons":2,"seasons":[{"season_number":1,"episode_count":10}]}""")
+        val refresh = LibraryRepository(db, remote)
+        refresh.ensureSeasons(whole, force = true).getOrThrow()
+        refresh.enrich(whole, force = true)
+        assertEquals(saved, MetadataCodec.seasons(dao.getById(whole)!!).single { it.seasonNumber == 2 })
+        val partial = repository.buildSeasonList(remote.tvDetails(hit.tmdbId))
+        assertEquals(0, partial.last().episodeCount)
+        repository.removeSearchSeason(hit.tmdbId, 1, partial)
+        val second = dao.seriesEntries(hit.tmdbId).single()
+        assertEquals(12, second.totalEpisodes)
+        assertEquals(saved, MetadataCodec.seasons(second).single { it.seasonNumber == 2 })
+        assertEquals(saved.posterPath, second.posterPath)
+        assertEquals(2025, second.year)
+    }
+
+    @Test fun refreshReplacesTheParentPosterButKeepsAnIndependentChoice() = runBlocking {
+        val second = repository.addFromSearch(hit, catalog[1].copy(posterPath = null))
+        val remote = fixture("""{"poster_path":"/series","number_of_episodes":50,"seasons":[
+            {"season_number":2,"poster_path":"/s2","episode_count":12,"air_date":"2025-01-01"}
+        ]}""")
+        val repo = LibraryRepository(db, remote)
+        repo.enrich(second, force = true)
+        val refreshed = dao.getById(second)!!
+        assertEquals("/s2", refreshed.posterPath)
+        assertEquals(12, refreshed.totalEpisodes)
+        dao.update(refreshed.copy(posterPath = "/independent"))
+        repo.enrich(second, force = true)
+        assertEquals("/independent", dao.getById(second)?.posterPath)
     }
 }

@@ -1,6 +1,6 @@
 # 070 — Android search and discovery: Action log
 
-**Status** — In progress. The current Android validation build is 0.3.4.12 (version code 113).
+**Status** — In progress. The current Android validation build is 0.3.4.13 (version code 114).
 
 ## Timeline
 
@@ -123,6 +123,12 @@ Four regression cases reproduced the original failures. Coverage also includes b
 Removing one season now transfers other seasons' user records before deletion. Retained seasons open at the correct season offline, and confirmed reminders move to their retained IDs. Adding a sibling season uses its own artwork and premiere date. Matching and restore protect conflicting editions. See [Season data and conflicting identities](008-season-data-and-conflicting-identities.md).
 
 All six new regression tests failed before the fixes and passed afterward. The clean Debug build passed 187 tests with no skips. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.11. Robolectric verified alarm replacement and lead time. Physical-device delivery and live TMDb checks remain open.
+
+## Android 0.3.4.13
+
+Removing a local-only season now preserves other seasons' edits under independent IDs. Restore checks years and season IDs across separate imports. Splits and refreshes fill missing season metadata and episode dates from compatible caches. Refresh replaces a recognizable parent poster and avoids copying the series episode total into a season. See the [review checklist](009-season-restore-and-cache-coverage.md).
+
+Five regression tests reproduced the five reported failures on 0.3.4.12. An additional test covers a season ID available only in the cached directory. The clean Debug build passed 193 tests with no skips. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.12. Live TMDb data and physical-device alarm delivery still require verification.
 
 ## Open work
 
