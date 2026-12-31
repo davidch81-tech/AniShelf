@@ -1106,14 +1106,22 @@ class LibraryRepository(
         scheduleImageCleanup()
     }
 
-    internal suspend fun removeSearchEntries(confirmed: List<EntryEntity>) = withNotebookLock {
+    internal suspend fun removeSearchEntries(
+        confirmed: List<EntryEntity>,
+        parentYear: Int? = null,
+        catalog: List<SeasonSummary> = emptyList(),
+    ) = withNotebookLock {
         val retained = db.withTransaction {
-            val changed = mutableSetOf<Long>()
             // A rematch or restore can change the work behind an open confirmation dialog.
-            for (entry in confirmed) {
+            val currentEntries = confirmed.map { entry ->
                 val current = checkNotNull(entries.getById(entry.id))
                 check(current.mediaType == entry.mediaType && current.tmdbId == entry.tmdbId &&
                     current.animeType == entry.animeType && current.seasonNumber == entry.seasonNumber)
+                current
+            }
+            validateRemovalVersions(currentEntries, catalog, parentYear)
+            val changed = mutableSetOf<Long>()
+            for (current in currentEntries) {
                 // A local-only season has no TMDb group. Keep cross-season edits under new local IDs.
                 if (confirmed.size == 1 && current.animeType == "season" && current.tmdbId == null) {
                     changed += retainOtherSeasons(current, emptyList(), current.seasonNumber)
@@ -1146,9 +1154,7 @@ class LibraryRepository(
             check(whole.isEmpty() || catalog.any { it.seasonNumber == number })
             val sources = whole + saved.filter { it.animeType == "season" && it.seasonNumber == number }
             check(sources.isNotEmpty())
-            validateSeasonIdentities(saved, catalog)
-            val target = catalog.firstOrNull { it.seasonNumber == number }
-            if (sources.any { it.conflictsWithSeason(target, parentYear) }) throw SeasonIdentityConflict()
+            validateRemovalVersions(saved, catalog, parentYear)
             // The episode browser stores edits on the open row, even after navigating to a sibling season.
             for (sibling in saved.filter { it.animeType == "season" && it.seasonNumber != number }) {
                 watch.deleteSeason(sibling.id, number)
@@ -1171,6 +1177,23 @@ class LibraryRepository(
         }
         replaceSearchAlarms(removed, retained)
         scheduleImageCleanup()
+    }
+
+    private fun validateRemovalVersions(
+        saved: List<EntryEntity>,
+        catalog: List<SeasonSummary>,
+        parentYear: Int?,
+    ) {
+        validateSeasonIdentities(saved, catalog)
+        val seasons = catalog.associateBy { it.seasonNumber }
+        for (entry in saved) {
+            val conflict = if (entry.animeType == "season" && entry.mediaType == "tv") {
+                entry.conflictsWithSeason(seasons[entry.seasonNumber], parentYear)
+            } else {
+                yearsConflict(entry.editionYear, parentYear)
+            }
+            if (conflict) throw SeasonIdentityConflict()
+        }
     }
 
     private fun validateSeasonIdentities(saved: List<EntryEntity>, catalog: List<SeasonSummary>) {

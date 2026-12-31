@@ -319,6 +319,37 @@ class SearchIntegrityTest {
         assertTrue(db.episodeWatchDao().records(sibling).single().watched)
     }
 
+    @Test fun bothRemovalActionsPreserveAnOriginalSeriesLinkedToARemake() = runBlocking {
+        val original = ExportEntry(title = hit.title, tmdbId = hit.tmdbId, releaseYear = 1989,
+            notes = "Original", androidSeasonProgress = mapOf(2 to 9))
+        repository.importLibrary(AniShelfExport(entries = listOf(original)))
+        val whole = dao.seriesEntries(hit.tmdbId).single()
+        val note = EpisodeNoteEntity(whole.id, 2, 3, "Keep", 10)
+        db.episodeNoteDao().upsertAll(listOf(note))
+        db.episodeWatchDao().put(listOf(EpisodeWatch(whole.id, 2, 4, true, 10)))
+        db.episodeFavoriteDao().add(EpisodeFavoriteEntity(whole.id, 2, 3))
+        val remake = catalog[1].copy(airDate = "2025-01-01")
+        val split = runCatching {
+            repository.removeSearchSeason(hit.tmdbId, 2, listOf(remake), parentYear = hit.year)
+        }
+        val remove = runCatching {
+            repository.removeSearchEntries(listOf(whole), parentYear = hit.year)
+        }
+        assertTrue(split.exceptionOrNull() is SeasonIdentityConflict)
+        assertTrue(remove.exceptionOrNull() is SeasonIdentityConflict)
+        assertEquals(listOf(whole), dao.seriesEntries(hit.tmdbId))
+        assertEquals(9, dao.getById(whole.id)?.progressForSeason(2))
+        assertEquals(listOf(note), db.episodeNoteDao().getFor(whole.id))
+        assertTrue(db.episodeFavoriteDao().isFavorite(whole.id, 2, 3))
+        assertTrue(db.episodeWatchDao().records(whole.id).single().watched)
+    }
+
+    @Test fun removingAWholeSeriesAllowsTheMatchingPremiereYear() = runBlocking {
+        val id = repository.addFromSearch(hit)
+        repository.removeSearchEntries(listOf(dao.getById(id)!!), parentYear = hit.year)
+        assertNull(dao.getById(id))
+    }
+
     @Test fun removingASeasonAllowsItsSavedParentYearFallback() = runBlocking {
         val season = catalog[1].copy(airDate = "2028-01-01")
         val id = repository.addFromSearch(hit, season.copy(airDate = null))

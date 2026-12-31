@@ -229,14 +229,16 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
         .map(::searchAddStates)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    fun remove(entries: List<EntryEntity>) {
+    fun remove(entries: List<EntryEntity>, hit: SearchHit? = null, catalog: List<SeasonSummary> = emptyList()) {
         if (entries.isEmpty() || !_adding.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                repository.removeSearchEntries(entries)
+                repository.removeSearchEntries(entries, parentYear = hit?.year, catalog = catalog)
                 _events.emit("已从资料库移除")
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: SeasonIdentityConflict) {
+                _events.emit("作品版本冲突，已取消移除。请检查作品的 TMDb 匹配。")
             } catch (_: Exception) {
                 _events.emit("移除失败，请重试")
             } finally {

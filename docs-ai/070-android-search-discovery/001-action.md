@@ -1,6 +1,6 @@
 # 070 — Android search and discovery: Action log
 
-**Status** — In progress. The current Android validation build is 0.3.4.15 (version code 116).
+**Status** — In progress. The current Android validation build is 0.3.4.16 (version code 117).
 
 ## Timeline
 
@@ -143,6 +143,12 @@ The clean Debug build passed 204 tests with no skips. Debug Lint reported 0 erro
 Before removing a linked season, validate the selected season's identity against the saved rows inside the removal transaction. A saved original with a remake's TMDb link stays intact when the available season or parent year conflicts. The regression tests check that the original row, its notes and favorites, and sibling watch records survive the rejected removal. A compatible season with a parent-year fallback remains removable.
 
 The removal regression reproduced on 0.3.4.14. The 0.3.4.15 clean Debug build passed all 206 tests. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.14. Verification used fixture data and did not include a device or live TMDb.
+
+## Android 0.3.4.16
+
+Use the same version validation before direct removal and before splitting a whole series. Compare whole-work premiere years, or compare the selected season's identity and date when the saved row represents a season. Split validation includes sibling records whose cross-season data might be removed. The regression exercises both actions with an old whole-series backup linked to a remake and checks that notes, bookmarks, watch marks and progress survive. A matching whole-series premiere remains removable.
+
+The clean Debug build passed 208 tests. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.15. Verification used fixtures without live TMDb or a physical device.
 
 ## Known issues
 

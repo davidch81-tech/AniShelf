@@ -239,14 +239,14 @@ fun SearchHubScreen(
                     load = hit?.takeIf { it.mediaType == "tv" && state.canManageSeasons }
                         ?.let { series -> suspend { vm.seasons(series) } },
                     onDismiss = { collection = null },
-                    onRemoveWhole = {
+                    onRemoveWhole = { seasons ->
                         val entries = state.entries
                         val label = if (state.movie) "取消加入电影" else "取消加入整部"
                         removal = RemovalChoice(
                             label,
                             "将删除 ${entries.size} 条资料库记录及其观看进度、评分、笔记和分集收藏。",
                         ) {
-                            vm.remove(entries)
+                            vm.remove(entries, seasons?.seriesHit ?: hit, seasons?.catalog.orEmpty())
                             collection = null
                         }
                     },
@@ -294,7 +294,7 @@ private fun CollectionSheet(
     adding: Boolean,
     load: (suspend () -> SearchSeasons)?,
     onDismiss: () -> Unit,
-    onRemoveWhole: () -> Unit,
+    onRemoveWhole: (SearchSeasons?) -> Unit,
     onRemoveSeason: (Int?, SearchSeasons?) -> Unit,
     onAdd: (SearchHit?, SeasonSummary?, () -> Unit) -> Unit,
 ) {
@@ -349,7 +349,7 @@ private fun CollectionSheet(
                         enabled = !adding && (state.wholeAdded || load != null),
                         trailing = if (state.wholeAdded) "已加入" else null,
                     ) {
-                        if (state.wholeAdded) onRemoveWhole() else submit(null)
+                        if (state.wholeAdded) onRemoveWhole(seasons) else submit(null)
                     }
                     Spacer(Modifier.height(10.dp))
                 }
@@ -381,7 +381,7 @@ private fun CollectionSheet(
             }
             if (!state.wholeAdded && saved.size > 1) {
                 item("remove-all") {
-                    TextButton(enabled = !adding, onClick = onRemoveWhole) { Text("取消加入全部季度") }
+                    TextButton(enabled = !adding, onClick = { onRemoveWhole(seasons) }) { Text("取消加入全部季度") }
                 }
             }
         }
