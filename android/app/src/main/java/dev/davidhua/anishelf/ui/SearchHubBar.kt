@@ -25,7 +25,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.SearchType
+
+internal val EntryEntity.suggestionKind: String
+    get() = if (searchMediaType == "movie") SearchType.MOVIE.label else SearchType.SERIES.label
 
 @Composable
 internal fun SearchHubBar(
@@ -234,8 +238,7 @@ internal fun SearchSuggestions(
                 }
                 is SearchResult.Local -> {
                     items(result.entries.take(6)) { entry ->
-                        val kind = if (entry.animeType == "movie") "动画电影" else "TV 动画"
-                        SuggestionRow(entry.title, Icons.Outlined.VideoLibrary, kind, entry.year) { onOpenEntry(entry) }
+                        SuggestionRow(entry.title, Icons.Outlined.VideoLibrary, entry.suggestionKind, entry.year) { onOpenEntry(entry) }
                     }
                 }
                 else -> Unit

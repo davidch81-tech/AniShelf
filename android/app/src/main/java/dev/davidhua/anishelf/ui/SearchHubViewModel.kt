@@ -292,10 +292,16 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // Leave request failures distinct from a successful response with no season metadata.
-    suspend fun seasons(hit: SearchHit): List<SeasonSummary> {
+    internal suspend fun seasons(hit: SearchHit): SearchSeasons {
         val detail = tmdb.tvDetails(hit.tmdbId)
-        return seasonChoices(repository.buildSeasonList(detail), detail.seasons, detail.totalEpisodes)
+        return SearchSeasons(repository.buildSeasonList(detail), detail.seasons, detail.totalEpisodes)
     }
+}
+
+internal class SearchSeasons(summaries: List<SeasonSummary>, count: Int?, totalEpisodes: Int?) {
+    val choices = seasonChoices(summaries, count, totalEpisodes)
+    // The picker hides specials, but splitting a new series may have no other source for them.
+    val catalog = summaries.firstOrNull { it.seasonNumber == 0 }?.let { choices + it } ?: choices
 }
 
 // A season number is both the lazy-list key and the identity used for "already added".

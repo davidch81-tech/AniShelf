@@ -62,3 +62,5 @@ Sources: [TMDb popularity and trending](https://developer.themoviedb.org/docs/po
 - 2026-12-31 — [Season management and search preview](005-season-management-and-preview.md) replaces the separate management modes and documents season splitting.
 
 - 2027-01-01 — [Rematched works and specials](006-rematches-and-specials.md) defines collection identity after a rematch and how a split recognizes season zero.
+
+- 2027-01-01 — [Backup editions and season catalogs](007-backup-editions-and-season-catalogs.md) covers incomplete identifiers, remote-only specials and consistent search labels.

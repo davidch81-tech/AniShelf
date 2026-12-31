@@ -294,14 +294,14 @@ private fun CollectionSheet(
     title: String,
     state: SearchHubViewModel.AddState,
     adding: Boolean,
-    load: (suspend () -> List<SeasonSummary>)?,
+    load: (suspend () -> SearchSeasons)?,
     onDismiss: () -> Unit,
     onRemoveWhole: () -> Unit,
     onRemoveSeason: (Int?, List<SeasonSummary>) -> Unit,
     onAdd: (SeasonSummary?, () -> Unit) -> Unit,
 ) {
     var attempt by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    var seasons by remember { mutableStateOf<List<SeasonSummary>?>(null) }
+    var seasons by remember { mutableStateOf<SearchSeasons?>(null) }
     var loadFailed by remember { mutableStateOf(false) }
     var addFailed by remember { mutableStateOf(false) }
     LaunchedEffect(attempt) {
@@ -320,10 +320,10 @@ private fun CollectionSheet(
         onAdd(season) { addFailed = true }
     }
 
-    val catalog = seasons.orEmpty()
+    val choices = seasons?.choices.orEmpty()
     val saved = state.entries.filter { state.canManageSeasons && it.animeType == "season" }
         .groupBy { it.seasonNumber }
-    val allSeasons = (catalog.map { it.seasonNumber } + saved.keys).distinct().sortedBy { it }
+    val allSeasons = (choices.map { it.seasonNumber } + saved.keys).distinct().sortedBy { it }
     val movie = state.movie
     AppSheet(onDismiss = onDismiss, dismissEnabled = !adding) {
         if (adding) TaskProgress("正在更新资料库")
@@ -365,7 +365,7 @@ private fun CollectionSheet(
                 }
             }
             itemsIndexed(allSeasons, key = { _, number -> "season:$number" }) { index, number ->
-                val season = catalog.firstOrNull { it.seasonNumber == number }
+                val season = choices.firstOrNull { it.seasonNumber == number }
                 val joined = state.wholeAdded || number in saved
                 AddOptionRow(
                     title = number?.let { if (it == 0) "特别篇" else "第 $it 季" } ?: "季度条目",
@@ -377,7 +377,7 @@ private fun CollectionSheet(
                     enabled = !adding && (season != null || joined && !state.wholeAdded),
                     trailing = if (joined) "已加入" else null,
                 ) {
-                    if (joined) onRemoveSeason(number, catalog)
+                    if (joined) onRemoveSeason(number, seasons?.catalog.orEmpty())
                     else if (season != null) submit(season)
                 }
             }

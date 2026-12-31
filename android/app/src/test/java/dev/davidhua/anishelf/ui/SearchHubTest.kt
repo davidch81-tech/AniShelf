@@ -329,6 +329,115 @@ class SearchHubTest {
         repository.deleteEntries(restored.map { it.id })
     }
 
+    @Test fun restoringLinkedAndUnlinkedEditionsKeepsTheirDataInEitherOrder() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as AniShelfApp
+        val dao = app.container.db.entryDao()
+        val repository = app.container.repository
+        val title = "Shared editions"
+        val older = ExportEntry(title = title, releaseYear = 1989, notes = "Original", watchStatus = "watched",
+            androidCurrentEpisode = 8, score = 4.0)
+        repository.importLibrary(AniShelfExport(entries = listOf(older)))
+        val newer = repository.addFromSearch(SearchHit(8341, "tv", title, null, 2024, null, 0.0))
+        dao.update(requireNotNull(dao.getById(newer)).copy(notes = "Remake", currentEpisode = 1))
+        val backup = repository.exportLibrary(includeImages = false).entries.filter { it.title == title }
+        assertEquals(2, backup.size)
+        suspend fun clearEditions() = repository.deleteEntries(dao.getAllOnce().filter { it.title == title }.map { it.id })
+        try {
+            val sorted = backup.sortedBy { it.releaseYear }
+            for (order in listOf(sorted, sorted.reversed())) {
+                for (batches in listOf(listOf(order), order.chunked(1))) {
+                    clearEditions()
+                    repeat(2) {
+                        for (batch in batches) repository.importLibrary(AniShelfExport(entries = batch))
+                        val editions = dao.getAllOnce().filter { it.title == title }
+                        assertEquals(2, editions.size)
+                        val original = editions.single { it.tmdbId == null }
+                        val remake = editions.single { it.tmdbId == 8341 }
+                        assertEquals(1989, original.year)
+                        assertEquals("Original", original.notes)
+                        assertEquals(8, original.currentEpisode)
+                        assertEquals(8.0, original.score)
+                        assertEquals("watched", original.watchStatus)
+                        assertEquals(2024, remake.year)
+                        assertEquals("Remake", remake.notes)
+                        assertEquals(1, remake.currentEpisode)
+                        assertNull(remake.score)
+                    }
+                }
+            }
+        } finally {
+            clearEditions()
+        }
+    }
+
+    @Test fun restoringUndatedEntriesRespectsExplicitEditionsAndAnUnambiguousLegacyMatch() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as AniShelfApp
+        val dao = app.container.db.entryDao()
+        val repository = app.container.repository
+        val local = ExportEntry(title = "Undated work", notes = "Old")
+        val linked = local.copy(tmdbId = 8343, notes = "New")
+        suspend fun editions() = dao.getAllOnce().filter { it.title == local.title }
+        try {
+            for (order in listOf(listOf(linked, local), listOf(local, linked))) {
+                repository.importLibrary(AniShelfExport(entries = order))
+                assertEquals(2, editions().size)
+                assertEquals("Old", editions().single { it.tmdbId == null }.notes)
+                assertEquals("New", editions().single { it.tmdbId == 8343 }.notes)
+            }
+            repository.deleteEntries(editions().map { it.id })
+            repository.importLibrary(AniShelfExport(entries = listOf(local)))
+            val id = editions().single().id
+            repository.importLibrary(AniShelfExport(entries = listOf(linked.copy(notes = null))))
+            val upgraded = editions().single()
+            assertEquals(id, upgraded.id)
+            assertEquals(8343, upgraded.tmdbId)
+            assertEquals("Old", upgraded.notes)
+        } finally {
+            repository.deleteEntries(editions().map { it.id })
+        }
+    }
+
+    @Test fun splittingNewSeriesKeepsSpecialsKnownOnlyToTheRemoteCatalog() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as AniShelfApp
+        val dao = app.container.db.entryDao()
+        val repository = app.container.repository
+        val hit = SearchHit(8342, "tv", "New series", null, 2024, null, 0.0)
+        val whole = repository.addFromSearch(hit)
+        val detail = client {
+            """{"number_of_seasons":1,"seasons":[
+                {"id":40,"season_number":0,"episode_count":3,"name":"Specials"},
+                {"id":41,"season_number":1,"episode_count":12,"name":"First"}
+            ]}"""
+        }.tvDetails(hit.tmdbId)
+        val seasons = SearchSeasons(repository.buildSeasonList(detail), detail.seasons, detail.totalEpisodes)
+        assertEquals(listOf(1), seasons.choices.map { it.seasonNumber })
+        assertNull(dao.getById(whole)?.seasonsJson)
+        repository.removeSearchSeason(hit.tmdbId, 1, seasons.catalog)
+        val retained = dao.seriesEntries(hit.tmdbId)
+        assertEquals(listOf(0), retained.map { it.seasonNumber })
+        assertEquals(40, retained.single().tmdbSeasonId)
+        assertEquals(3, retained.single().totalEpisodes)
+        repository.deleteEntry(retained.single().id)
+    }
+
+    @Test fun librarySuggestionUsesTheMatchedMediaType() {
+        val entry = EntryEntity(dedupeKey = "old", title = "Title", animeType = "series", mediaType = "movie", tmdbId = 4)
+        assertEquals("动画电影", entry.suggestionKind)
+        assertEquals("TV 动画", entry.copy(animeType = "movie", mediaType = "tv").suggestionKind)
+        assertEquals("TV 动画", entry.copy(tmdbId = null).suggestionKind)
+    }
+
+    @Test fun weeklyPosterUsesTheWholeMovieStatusAfterRematchingASeason() {
+        val hit = SearchHit(4, "movie", "Title", null, 2024, null, 0.0)
+        val entry = EntryEntity(dedupeKey = "old", title = hit.title, animeType = "season", seasonNumber = 1,
+            mediaType = "movie", tmdbId = hit.tmdbId, watchStatus = "watched")
+        val movie = SearchHubViewModel.AddState(listOf(entry))
+        assertEquals("看过", weeklyPosterStatus(hit, movie))
+        val tv = SearchHubViewModel.AddState(listOf(entry.copy(mediaType = "tv")))
+        assertEquals("已加入部分", weeklyPosterStatus(hit.copy(mediaType = "tv"), tv))
+        assertEquals("2024", weeklyPosterStatus(hit, SearchHubViewModel.AddState()))
+    }
+
     @Test fun splittingKeepsSpecialsWithOnlyRestoredProgressOrCachedEpisodes() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as AniShelfApp
         val dao = app.container.db.entryDao()

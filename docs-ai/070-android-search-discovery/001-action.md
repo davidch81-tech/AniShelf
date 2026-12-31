@@ -1,6 +1,6 @@
 # 070 — Android search and discovery: Action log
 
-**Status** — In progress. The current Android validation build is 0.3.4.10 (version code 111).
+**Status** — In progress. The current Android validation build is 0.3.4.11 (version code 112).
 
 ## Timeline
 
@@ -111,6 +111,12 @@ The reviewed revision passed a clean Debug build, 173 automated tests, and Debug
 Search and collection management use the matched TMDb media type and ID across rematches and backup restore. Whole-work removal checks the confirmed entries inside the transaction. Splitting a series keeps specials backed only by restored progress or cached episodes. See [Rematched works and specials](006-rematches-and-specials.md).
 
 Two regression tests reproduced the previous failures. The clean Debug build passed all 176 tests. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.9. An upgrade on a physical device remains unverified.
+
+## Android 0.3.4.11
+
+Backup restore keeps a same-title remake separate from an older unlinked work. The season picker passes the full catalog to removal, including specials known only to TMDb. Suggestions and weekly posters respect the matched type and whole-work status. See [Backup editions and season catalogs](007-backup-editions-and-season-catalogs.md).
+
+Four regression cases reproduced the original failures. Coverage also includes both import orders, separate batches, repeat imports and undated legacy records. The clean Debug build passed 181 tests with no skips. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.10. Live TMDb and physical-device checks remain open.
 
 ## Open work
 

@@ -91,14 +91,18 @@ private fun WeeklyStatus(
     }
 }
 
-@Composable
-private fun WeeklyPoster(hit: SearchHit, state: SearchHubViewModel.AddState, onClick: () -> Unit) {
-    val whole = state.entries.firstOrNull { it.animeType != "season" }
-    val status = when {
+internal fun weeklyPosterStatus(hit: SearchHit, state: SearchHubViewModel.AddState): String {
+    val whole = state.wholeEntry
+    return when {
         whole != null -> WatchStatus.from(whole.watchStatus).label
         state.entries.isNotEmpty() -> "已加入部分"
         else -> hit.year?.toString().orEmpty()
     }
+}
+
+@Composable
+private fun WeeklyPoster(hit: SearchHit, state: SearchHubViewModel.AddState, onClick: () -> Unit) {
+    val status = weeklyPosterStatus(hit, state)
     Card(onClick = onClick, modifier = Modifier.width(116.dp), shape = RoundedCornerShape(14.dp)) {
         Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
             PosterImage(hit.title, hit.posterPath, width = 342)

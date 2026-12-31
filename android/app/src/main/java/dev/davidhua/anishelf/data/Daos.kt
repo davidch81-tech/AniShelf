@@ -36,6 +36,9 @@ interface EntryDao {
     @Query("SELECT * FROM entries WHERE dedupeKey = :dedupeKey LIMIT 1")
     suspend fun findByDedupeKey(dedupeKey: String): EntryEntity?
 
+    @Query("SELECT * FROM entries WHERE dedupeKey = :base OR dedupeKey GLOB :qualified")
+    suspend fun findTitleCandidates(base: String, qualified: String): List<EntryEntity>
+
     @Query("SELECT * FROM entries WHERE posterPath IS NULL ORDER BY title COLLATE NOCASE")
     suspend fun entriesMissingPoster(): List<EntryEntity>
 

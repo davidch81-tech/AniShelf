@@ -560,6 +560,8 @@ class LibraryRepository(
             "备份中存在无法识别的条目"
         }
         var reviewConflicts = 0
+        val keys = list.map { dedupeKey(it.title, it.animeType, it.seasonNumber) }
+        val titleCounts = keys.groupingBy { it }.eachCount()
         val skippedImages = notebookImages?.restore(payload) ?: 0
         db.withTransaction {
             val categoryIds = categories.getAll().associate { it.name to it.id }.toMutableMap()
@@ -571,7 +573,7 @@ class LibraryRepository(
                 }
             }
             list.forEachIndexed { index, item ->
-                val key = dedupeKey(item.title, item.animeType, item.seasonNumber)
+                val key = keys[index]
                 val link = item.detailsURL?.let { TMDB_DETAILS_URL.find(it)?.groupValues }
                 val linkedId = link?.get(2)?.toIntOrNull()
                 val tmdbId = item.tmdbId ?: linkedId
@@ -579,16 +581,14 @@ class LibraryRepository(
                     ?: if (item.animeType == "movie") "movie" else "tv"
                 val existing = tmdbId?.let {
                     entries.findByTmdbIdentity(it, mediaType, item.animeType, item.seasonNumber)
-                } ?: entries.findByDedupeKey(key)?.takeIf {
-                    tmdbId == null || it.tmdbId == null || (it.tmdbId == tmdbId && it.mediaType == mediaType)
-                }
+                } ?: matchBackupTitle(key, item, tmdbId, titleCounts.getValue(key) > 1)
                 val localWatch = if (existing != null && item.androidEpisodeWatch.isNotEmpty()) {
                     watch.records(existing.id)
                 } else emptyList()
                 val review = item.mergeReview(existing)
                 if (review.conflict) reviewConflicts++
-                val newKey = if (existing == null && tmdbId != null) availableDedupeKey(key, tmdbId) else key
-                val entity = (existing ?: EntryEntity(dedupeKey = newKey, title = item.title)).copy(
+                val base = existing ?: EntryEntity(dedupeKey = availableDedupeKey(key, tmdbId), title = item.title)
+                val entity = base.copy(
                     title = item.title,
                     parentTitle = item.parentSeriesTitle ?: existing?.parentTitle,
                     year = item.releaseYear ?: existing?.year,
@@ -1190,9 +1190,34 @@ class LibraryRepository(
     private fun dedupeKey(title: String, animeType: String, seasonNumber: Int?): String =
         "$animeType:${seasonNumber ?: 0}:${normalize(title)}"
 
-    private suspend fun availableDedupeKey(base: String, tmdbId: Int): String {
+    private suspend fun matchBackupTitle(
+        key: String,
+        item: ExportEntry,
+        tmdbId: Int?,
+        multipleEditions: Boolean,
+    ): EntryEntity? {
+        // Two editions explicitly present in a backup must survive either import order.
+        if (multipleEditions && tmdbId != null) return null
+        val year = item.releaseYear ?: item.releaseDate?.take(4)?.toIntOrNull()
+        // Normalized keys contain no glob metacharacters. Include suffixes created on earlier restores.
+        val candidates = entries.findTitleCandidates(key, "$key:*").filter { local ->
+            val localYear = local.year ?: local.releaseDate?.take(4)?.toIntOrNull()
+            when {
+                local.animeType != item.animeType || local.seasonNumber != item.seasonNumber -> false
+                multipleEditions -> local.tmdbId == null && localYear == year
+                tmdbId != null && local.tmdbId != null -> false
+                else -> year == null || localYear == null || year == localYear
+            }
+        }
+        val preferred = candidates.filter { it.tmdbId == null }.ifEmpty { candidates }
+        return preferred.singleOrNull() ?: preferred.singleOrNull {
+            (it.year ?: it.releaseDate?.take(4)?.toIntOrNull()) == year
+        }
+    }
+
+    private suspend fun availableDedupeKey(base: String, tmdbId: Int?): String {
         if (entries.findByDedupeKey(base) == null) return base
-        val qualified = "$base:tmdb:$tmdbId"
+        val qualified = if (tmdbId == null) "$base:local" else "$base:tmdb:$tmdbId"
         var candidate = qualified
         var suffix = 2
         while (entries.findByDedupeKey(candidate) != null) {
