@@ -193,6 +193,22 @@ class NotebookDataTest {
 @org.robolectric.annotation.Config(sdk = [35])
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class NotebookCaptureTest {
+    @Test fun deletingTheLibrarySucceedsWhenACameraDraftCannotBeRead() = kotlinx.coroutines.runBlocking {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as AniShelfApp
+        val entries = app.container.db.entryDao()
+        val id = entries.insert(EntryEntity(dedupeKey = "delete-all", title = "Delete all"))
+        val directory = app.noBackupFilesDir.resolve("notebook-camera-drafts").apply { mkdirs() }
+        directory.resolve("note-unreadable.jpg.json").writeText("invalid checkpoint")
+        val image = app.container.notebookImages.file("a".repeat(32))
+        image.parentFile!!.mkdirs()
+        image.writeText("attachment")
+
+        app.container.repository.deleteAll()
+
+        assertEquals(null, entries.getById(id))
+        assertTrue(image.isFile)
+    }
+
     @Test fun cameraDraftSurvivesStartupCleanupAndReturnsToTheEditor() = kotlinx.coroutines.runBlocking {
         val app = org.robolectric.RuntimeEnvironment.getApplication() as AniShelfApp
         val images = app.container.notebookImages

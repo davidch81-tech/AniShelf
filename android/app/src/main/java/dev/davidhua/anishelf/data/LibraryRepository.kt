@@ -880,7 +880,7 @@ class LibraryRepository(
             notes.deleteAll()
             entries.deleteAll()
         }
-        pruneImages()
+        scheduleImageCleanup()
     }
 
     // ---------------------------------------------------------------- 修改
