@@ -1,0 +1,99 @@
+# 070 — Android search and discovery: Action log
+
+**Status** — In progress. The contained search and suggestions slice is available in the local Android 0.3.1 debug build (version code 98).
+
+## Timeline
+
+| Date | Change | Ref |
+| --- | --- | --- |
+| 2026-12-31 | Inspected Android search at the merged baseline and wrote the [plan](000-plan.md). | `f146d5b2` |
+| 2026-12-31 | Removed both two-character gates and added a Library action on TMDb failure. | Local search branch |
+| 2026-12-31 | Integrated the search bar, compact controls, suggestions, query history and animation filtering. | [Decision record](002-contained-search.md) |
+
+## Outcome
+
+The Android Search route and launcher shortcut now open the same contained Material 3 search field. Expanding it shows the source, type and applicable language controls alongside suggestions. The back arrow collapses suggestions while editing and returns to the previous screen when collapsed. Submit from the keyboard, search icon or full-results action to see grouped results. The movie add action and the whole-series or season picker remain available.
+
+- The source defaults to Settings. The type menu offers all animation, TV animation and animated movies. Chinese, Japanese and English localize TMDb results. The language choice is scoped to the current search session.
+- Matching history appears immediately. Each source retains ten distinct submitted terms and displays up to three matches. The clear action removes that source's history. Local suggestions open existing entries. Remote suggestions submit the selected title. The suggestion list shows up to six works.
+- A trimmed nonempty query such as `K` or `86` triggers local matching or a debounced TMDb request. The 350 ms delay, HTTP cancellation and request identity check prevent obsolete results from replacing the current list. A failed search can retry or reuse the same query and type in Library.
+- TMDb suggestions and results accept only animation genre ID 16 on TV and movie records, across locales and English fallback. A dedicated endpoint supplies the media type when omitted. A mixed first page with zero eligible titles can advance up to page three. The first eligible page supplies the list.
+- Library search filters known genre labels and keeps unclassified imports or seasons searchable until metadata arrives. TV and movie badges use separate ID namespaces. Query history and that identity correction moved forward from slice three because suggestions and type switching depend on them.
+
+## Verification
+
+- JDK 17 and Android SDK 35 built a signed Debug APK with application ID `dev.davidhua.anishelf`. The certificate matches Android 0.3.0. The version code increased from 97 to 98.
+- All 161 JVM and Robolectric tests passed. Debug lint reported 0 errors and 32 warnings, matching the 0.3.0 warning count. The six cases in `SearchHubTest` cover mixed and typed TMDb fixtures, short queries, page and language fallback, cancellation, local genre matching, and history limits. HTTP tests use intercepted responses.
+- A separate Robolectric rendering check at 360 dp showed the collapsed search field and recent queries, expanded missing-key state, Library suggestions for `K`, and grouped results after submission.
+
+## Android 0.3.2
+
+The source tabs stay above the search field. Search results show available overviews and use smaller list posters. Collected works expose a library management action with explicit confirmation for whole-work or saved-season removal. See [search collection management](003-search-collection-management.md) for the removal and artwork contracts.
+
+Clean Debug assembly and all 162 tests passed. Lint reported 0 errors and 32 warnings. The search test covers selected-season deletion and preservation of an unrelated movie with the same numeric TMDb ID. The APK uses version code 99 and the same signing certificate as 0.3.0. Device interaction and live image-load timings were not measured.
+
+## Android 0.3.3
+
+A series saved as individual seasons shows a primary Continue Adding action that opens the season picker directly. The picker marks already saved seasons and offers the remaining seasons and whole-series entry. The secondary Manage action opens the removal options. The poster check indicates a saved whole work.
+
+The signed 0.3.3 debug APK uses version code 100. Clean assembly and all 162 automated tests passed.
+
+## Android 0.3.4
+
+The blank TMDb search page now shows [weekly animation shelves](004-weekly-animation.md) with an on-by-default Settings switch. The result lists reuse the language and type filters and cache each shelf independently.
+
+Signed Debug assembly and all 164 JVM and Robolectric tests passed. Lint reported 0 errors and 32 warnings. Tests exercised fixture-based ranking, animation eligibility, locale parameters, cache reuse and offline retention. The live weekly feed and device rendering remain unverified.
+
+## Android 0.3.4.1
+
+The expanded search field shows history and suggestions. The collapsed blank TMDb view still shows the weekly shelves. Recent Search and Weekly Trending Animation use the same heading style, with a divider when both sections are visible.
+
+Continue Adding and Manage open the same sheet in their respective modes. The add mode preserves single-season and whole-series actions. The management mode allows selecting multiple separately saved seasons and confirming their deletion together. Whole-work removal remains a separate confirmed action. A library entry with no TMDb identity still opens the local management view.
+
+Clean signed Debug assembly, version code 102, and all 164 automated tests passed. Lint reported 0 errors and 32 warnings. The updated interactions remain unverified on a physical device.
+
+## Android 0.3.4.2
+
+A single Manage action opens [the season list](005-season-management-and-preview.md). Add and confirmed removal happen from the season rows. The same preview opens from weekly posters and keyword results, with artwork and production credits.
+
+Signed Debug assembly and all 166 tests passed. Lint reported 0 errors and 32 warnings. Regression tests covered retained season data during splitting and the localized TMDb preview response. Live TMDb data and the updated interactions remain unverified on a physical device.
+
+## Android 0.3.4.3
+
+The preview artwork reaches the sheet edges and the drag handle overlays the top center. Production information follows the title. The synopsis initially shows three lines, with expansion available for longer text. Original work, writing, and direction have separate labels and credited portraits. Cast cards pair the actor with the credited role. Preview credit selection preserves each priority role before applying per-role limits.
+
+The signed APK uses version code 104 and passed all 167 automated tests. Lint reported 0 errors and 32 warnings. A 360 dp Robolectric rendering check with fixture artwork verified the header, handle overlay, and collapsed synopsis. Physical-device presentation and live artwork remain unverified.
+
+## Android 0.3.4.4
+
+The search preview removes the trailing TMDb voice marker from displayed character names and places Manage on the right. The centered handle remains a fixed drag target when the contents are scrolled. Content gestures scroll the list until a downward finger drag reaches the top. Remaining movement then travels to the sheet in the same gesture. A simulated touch sequence verified content scrolling, direct handle dragging, and the continuous handoff.
+
+The signed Debug APK uses version code 105. All 169 automated tests passed. Lint reported 0 errors and 32 warnings. Physical-device gesture feel remains unverified.
+
+## Android 0.3.4.5
+
+A preview gesture that begins while the content is scrolled can only bring the content back to its top. A new downward gesture starting there pulls the sheet. The handle target still moves the sheet directly. Library search rows without a synopsis align their title and progress as a vertically centered, start-aligned group.
+
+Clean signed Debug assembly and all 169 automated tests passed. Simulated touch verification covered the first swipe reaching the top, the second swipe moving the sheet, and direct handle dragging. Physical-device gesture feel remains unverified.
+
+## Android 0.3.4.6
+
+Library search results and suggestions open the existing entry detail screen on tap. The separate Manage action on result cards still opens collection management. TMDb results and weekly posters use the shared preview.
+
+Clean signed Debug assembly and all 169 automated tests passed. The APK uses version code 107. Physical-device navigation remains unverified.
+
+## Android 0.3.4.7
+
+The work preview places the primary collection action to the right of the title and places cast and voice credits before production staff.
+
+Clean signed Debug assembly and all 169 automated tests passed. The APK uses version code 108. Physical-device layout remains unverified.
+
+## Android 0.3.4.8
+
+The work preview includes the localized genre names under the title and omits the generic Animation genre. Cached genre names can appear while online details load. Format labels read Series or Movie. A full-width link-styled button with a trailing arrow opens the existing in-app Library detail.
+
+Clean signed Debug assembly and all 169 automated tests passed. The APK uses version code 109. A fixture checks that animation is filtered while comedy and action survive. Physical-device layout remains unverified.
+
+## Open work
+
+The remaining [plan](000-plan.md#implementation-order-and-acceptance) covers recently viewed works, richer watch-state badges on keyword results. Live TMDb results, physical-device keyboard and back behavior, large fonts and an in-place device upgrade still need verification.

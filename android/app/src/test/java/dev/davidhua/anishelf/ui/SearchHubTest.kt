@@ -1,0 +1,310 @@
+package dev.davidhua.anishelf.ui
+
+import dev.davidhua.anishelf.AniShelfApp
+import dev.davidhua.anishelf.data.EntryEntity
+import dev.davidhua.anishelf.data.SearchType
+import dev.davidhua.anishelf.data.TmdbClient
+import dev.davidhua.anishelf.data.SearchHit
+import dev.davidhua.anishelf.data.SeasonSummary
+import dev.davidhua.anishelf.data.EpisodeFavoriteEntity
+import dev.davidhua.anishelf.data.EpisodeNoteEntity
+import dev.davidhua.anishelf.data.EpisodeWatch
+import dev.davidhua.anishelf.data.WeeklyAnimation
+import dev.davidhua.anishelf.data.WeeklyAnimationRepository
+import dev.davidhua.anishelf.data.WeeklyAnimationSnapshot
+import android.content.Context
+import java.io.IOException
+import kotlinx.coroutines.flow.toList
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35])
+class SearchHubTest {
+    private fun client(reply: (HttpUrl) -> String): TmdbClient {
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body(reply(request.url).toResponseBody()).build()
+        }.build()
+        return TmdbClient(apiKeyProvider = { "fixture" }, http = http)
+    }
+
+    @Test fun mixedSearchKeepsOnlyAnimatedTvAndMoviesAcrossLanguages() = runBlocking {
+        val requests = mutableListOf<HttpUrl>()
+        val tmdb = client { url ->
+            requests.add(url)
+            """{"results":[
+                {"id":1,"media_type":"person","name":"Actor","genre_ids":[16]},
+                {"id":2,"media_type":"tv","name":"Drama","genre_ids":[18]},
+                {"id":3,"media_type":"movie","title":"Unknown"},
+                {"id":4,"media_type":"movie","title":"Unknown","genre_ids":null},
+                {"id":5,"media_type":"movie","title":"Action","genre_ids":[28]},
+                {"id":6,"media_type":"tv","name":"K","genre_ids":[18,16],"original_language":"ja","overview":"  搜索结果中的简介  "},
+                {"id":6,"media_type":"movie","title":"K","genre_ids":[16],"original_language":"en"}
+            ]}"""
+        }
+        assertTrue(tmdb.searchTitles("  ", SearchType.ALL, "zh-CN").isEmpty())
+        val hits = tmdb.searchTitles("K", SearchType.ALL, "zh-CN")
+        assertEquals(listOf("tv", "movie"), hits.map { it.mediaType })
+        assertEquals(listOf("搜索结果中的简介", null), hits.map { it.overview })
+        assertEquals("/3/search/multi", requests.single().encodedPath)
+        assertEquals("K", requests.single().queryParameter("query"))
+        assertEquals("zh-CN", requests.single().queryParameter("language"))
+    }
+
+    @Test fun typedSearchRecoversShortTitlesAndInfersTheMissingMediaType() = runBlocking {
+        val requests = mutableListOf<HttpUrl>()
+        val tmdb = client { url ->
+            requests.add(url)
+            when {
+                url.encodedPath.endsWith("/movie") ->
+                    """{"results":[{"id":3,"title":"86","genre_ids":[16]}]}"""
+                url.queryParameter("page") == "1" ->
+                    """{"total_pages":2,"results":[{"id":1,"name":"86","genre_ids":[18]}]}"""
+                else -> """{"results":[{"id":2,"name":"86","genre_ids":[16]}]}"""
+            }
+        }
+        assertEquals("tv", tmdb.searchTitles("86", SearchType.SERIES, "ja-JP").single().mediaType)
+        assertEquals("movie", tmdb.searchTitles("86", SearchType.MOVIE, "en-US").single().mediaType)
+        assertEquals(listOf("/3/search/tv", "/3/search/tv", "/3/search/movie"), requests.map { it.encodedPath })
+        assertEquals(listOf("ja-JP", "ja-JP", "en-US"), requests.map { it.queryParameter("language") })
+        assertEquals(listOf("1", "2", "1"), requests.map { it.queryParameter("page") })
+    }
+
+    @Test fun englishFallbackAlsoExcludesLiveActionAndStopsAtThePageLimit() = runBlocking {
+        val languages = mutableListOf<String?>()
+        val tmdb = client { url ->
+            languages.add(url.queryParameter("language"))
+            """{"total_pages":55,"results":[{"id":1,"title":"Test","genre_ids":[18]}]}"""
+        }
+        assertTrue(tmdb.searchTitles("Test", SearchType.MOVIE, "zh-CN").isEmpty())
+        assertEquals(List(3) { "zh-CN" } + List(3) { "en-US" }, languages)
+    }
+
+    @Test fun cancellingAnEditReleasesTheCallerBeforeTheOldResponseArrives() = runBlocking {
+        val started = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        val tmdb = client {
+            started.complete(Unit)
+            release.await(5, TimeUnit.SECONDS)
+            """{"results":[]}"""
+        }
+        try {
+            val old = launch { tmdb.searchTitles("K", SearchType.ALL, "zh-CN") }
+            withTimeout(2_000) {
+                started.await()
+                old.cancelAndJoin()
+            }
+            assertTrue(old.isCancelled)
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test fun librarySearchRespectsSeasonsLocalizedGenresAndImportedWorks() {
+        val input = SearchInput(SearchMode.LIBRARY, SearchLanguage.CHINESE, "86", SearchType.SERIES)
+        val season = EntryEntity(dedupeKey = "season", title = "第一季", parentTitle = "86", animeType = "season")
+        assertTrue(input.matches(season))
+        assertFalse(input.matches(season.copy(genresJson = """["剧情"]""")))
+        for (genre in listOf("动画", "アニメーション", "Animation")) {
+            assertTrue(input.matches(season.copy(genresJson = """["$genre"]""")))
+        }
+        val movie = season.copy(animeType = "movie", parentTitle = null, overview = "86")
+        assertFalse(input.matches(movie))
+        assertTrue(input.copy(type = SearchType.MOVIE).matches(movie))
+    }
+
+    @Test fun removingSavedSeasonsUsesOnlyTheConfirmedLibraryIds() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as AniShelfApp
+        val dao = app.container.db.entryDao()
+        val repository = app.container.repository
+        val series = EntryEntity(dedupeKey = "series", title = "系列", tmdbId = 42)
+        val whole = dao.insert(series)
+        val first = dao.insert(series.copy(dedupeKey = "s1", animeType = "season", seasonNumber = 1))
+        val second = dao.insert(series.copy(dedupeKey = "s2", animeType = "season", seasonNumber = 2))
+        val movie = dao.insert(series.copy(dedupeKey = "film", animeType = "movie", mediaType = "movie"))
+
+        repository.deleteEntries(listOf(first))
+        assertEquals(setOf(whole, second, movie), dao.getAllOnce().map { it.id }.toSet())
+        repository.deleteEntries(listOf(whole, second))
+        assertEquals(listOf(movie), dao.getAllOnce().map { it.id })
+    }
+
+    @Test fun weeklyTrendPreservesRankingAndUsesTheLocalizedTypedEndpoints() = runBlocking {
+        val requests = mutableListOf<HttpUrl>()
+        val tmdb = client { url ->
+            requests.add(url)
+            """{"results":[
+                {"id":1,"name":"Live action","genre_ids":[18]},
+                {"id":9,"name":"First","genre_ids":[16],"popularity":2},
+                {"id":4,"title":"Second","genre_ids":[16],"popularity":99},
+                {"id":9,"name":"Duplicate","genre_ids":[16]},
+                {"id":5,"name":"Missing genre"}
+            ]}"""
+        }
+        val tv = tmdb.weeklyAnimation(SearchType.SERIES, "ja-JP")
+        val movies = tmdb.weeklyAnimation(SearchType.MOVIE, "zh-CN")
+        assertEquals(listOf(9, 4), tv.map { it.tmdbId })
+        assertEquals(listOf("tv", "tv"), tv.map { it.mediaType })
+        assertEquals(listOf("movie", "movie"), movies.map { it.mediaType })
+        assertEquals(listOf("/3/trending/tv/week", "/3/trending/movie/week"), requests.map { it.encodedPath })
+        assertEquals(listOf("ja-JP", "zh-CN"), requests.map { it.queryParameter("language") })
+    }
+
+    @Test fun weeklyCacheKeepsIndependentSnapshotsOnFailureAndSkipsFreshRequests() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        val cache = context.getSharedPreferences("tmdb_weekly_animation_cache", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val hit = SearchHit(9, "tv", "Cached animation", null, null, null, 0.0)
+        val stale = WeeklyAnimationSnapshot(now - TimeUnit.HOURS.toMillis(7), listOf(hit))
+        val freshEmpty = WeeklyAnimationSnapshot(now, emptyList())
+        cache.edit()
+            .putString("week_tv_ja-JP", Json.encodeToString(stale))
+            .putString("week_movie_ja-JP", Json.encodeToString(freshEmpty))
+            .commit()
+        val paths = mutableListOf<String>()
+        val repository = WeeklyAnimationRepository(context, client {
+            paths.add(it.encodedPath)
+            throw IOException("offline")
+        })
+
+        val movies = repository.observe(SearchType.MOVIE, "ja-JP", hasKey = true).toList().single()
+        assertEquals(freshEmpty, movies.snapshot)
+        assertNull(movies.issue)
+        assertTrue(paths.isEmpty())
+        val tv = repository.observe(SearchType.SERIES, "ja-JP", hasKey = true).toList()
+        assertTrue(tv.first().loading)
+        assertEquals(stale, tv.last().snapshot)
+        assertEquals(WeeklyAnimation.Issue.NETWORK, tv.last().issue)
+        assertEquals(List(2) { "/3/trending/tv/week" }, paths)
+        paths.clear()
+        val noKey = repository.observe(SearchType.SERIES, "ja-JP", hasKey = false).toList().single()
+        assertEquals(stale, noKey.snapshot)
+        assertEquals(WeeklyAnimation.Issue.MISSING_KEY, noKey.issue)
+        assertTrue(paths.isEmpty())
+    }
+
+    @Test fun removingSeasonSplitsWholeAndKeepsOtherSeasonsAndTheirData() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as AniShelfApp
+        val db = app.container.db
+        val dao = db.entryDao()
+        val repository = app.container.repository
+        val series = EntryEntity(
+            dedupeKey = "split-whole", title = "Series", tmdbId = 7242, notes = "Series review",
+            currentEpisode = 2, seasonProgressJson = """{"3":4}""",
+        )
+        val original = dao.insert(series)
+        val removedDuplicate = dao.insert(series.copy(dedupeKey = "split-s2", animeType = "season", seasonNumber = 2))
+        val movie = dao.insert(series.copy(dedupeKey = "split-film", animeType = "movie", mediaType = "movie"))
+        db.episodeWatchDao().put(listOf(EpisodeWatch(original, 3, 5, true, 8)))
+        db.episodeFavoriteDao().add(EpisodeFavoriteEntity(original, 3, 5))
+        db.episodeNoteDao().upsertAll(listOf(EpisodeNoteEntity(original, 3, 5, "Third season", 9)))
+        val catalog = (1..3).map { SeasonSummary(it, "Season $it", 10) }
+
+        repository.removeSearchSeason(7242, 2, catalog)
+
+        assertNull(dao.getById(original))
+        assertNull(dao.getById(removedDuplicate))
+        assertNotNull(dao.getById(movie))
+        val seasons = dao.seriesEntries(7242).associateBy { it.seasonNumber }
+        assertEquals(setOf(1, 3), seasons.keys)
+        assertEquals("Series review", seasons.getValue(1).notes)
+        val third = seasons.getValue(3)
+        assertEquals(4, third.currentEpisode)
+        assertTrue(db.episodeWatchDao().records(third.id).single().watched)
+        assertTrue(db.episodeFavoriteDao().isFavorite(third.id, 3, 5))
+        assertEquals("Third season", db.episodeNoteDao().getFor(third.id).single().text)
+        repository.deleteEntries(seasons.values.map { it.id } + movie)
+    }
+
+    @Test fun previewUsesTypedLocalizedDetailsAndReadsProductionAndCredits() = runBlocking {
+        val tmdb = client { url ->
+            assertEquals("/3/movie/42", url.encodedPath)
+            assertEquals("zh-CN", url.queryParameter("language"))
+            assertEquals("credits", url.queryParameter("append_to_response"))
+            """{"poster_path":"/poster.jpg","backdrop_path":"/still.jpg","overview":"Overview",
+                "production_countries":[{"iso_3166_1":"JP"}],
+                "production_companies":[{"name":"Studio"}],
+                "genres":[{"id":16,"name":"动画"},{"id":35,"name":"喜剧"},{"id":28,"name":"动作"}],
+                "credits":{"cast":[{"name":"Actor","character":"Role"}],"crew":[{"name":"Crew","job":"Director"}]}}"""
+        }
+        val preview = tmdb.searchWorkDetails(SearchHit(42, "movie", "Film", null, null, null, 0.0), "zh-CN")
+        assertEquals("/still.jpg", preview.backdropPath)
+        assertEquals(listOf("JP"), preview.regions)
+        assertEquals(listOf("Studio"), preview.companies)
+        assertEquals(listOf("喜剧", "动作"), preview.genres)
+        assertEquals("Role", preview.credits.characters.single().character)
+        assertEquals("Director", preview.credits.staff.single().job)
+    }
+
+    @Test fun previewKeepsOriginalWritingAndDirectionWhenCrewIsCrowded() = runBlocking {
+        val directors = (1..14).joinToString(",") { """{"name":"Director $it","job":"Series Director"}""" }
+        val tmdb = client {
+            """{"credits":{"crew":[$directors,
+                  {"name":"Original author","job":"Original Story"},
+                  {"name":"Script leads","job":"Series Composition"},
+                  {"name":"Other","job":"Producer"}]}}"""
+        }
+        val preview = tmdb.searchWorkDetails(SearchHit(42, "tv", "Series", null, null, null, 0.0), "zh-CN")
+        assertEquals(
+            listOf("Original author", "Script leads", "Director 1", "Director 2", "Director 3"),
+            preview.credits.staff.map { it.name },
+        )
+    }
+
+    @Test fun previewHidesOnlyTrailingVoiceMarkers() {
+        assertEquals("Tanjirō Kamado", previewCharacterName("Tanjirō Kamado (voice)"))
+        assertEquals("主角", previewCharacterName("主角（VOICE） "))
+        assertEquals("Actor (young) / Actor", previewCharacterName("Actor (young) / Actor (voice)"))
+        assertEquals("Voice (voice) Actor", previewCharacterName("Voice (voice) Actor"))
+    }
+
+    @Test fun previewRequiresANewDownwardGestureStartingAtTheTop() = runBlocking {
+        var scrolled = true
+        val connection = PreviewContentScroll { scrolled }
+        val zero = androidx.compose.ui.geometry.Offset.Zero
+        val down = androidx.compose.ui.geometry.Offset(0f, 25f)
+        val up = androidx.compose.ui.geometry.Offset(0f, -25f)
+        val user = androidx.compose.ui.input.nestedscroll.NestedScrollSource.UserInput
+        val sideEffect = androidx.compose.ui.input.nestedscroll.NestedScrollSource.SideEffect
+        val velocity = androidx.compose.ui.unit.Velocity(0f, 120f)
+        val stopped = androidx.compose.ui.unit.Velocity.Zero
+
+        connection.beginGesture()
+        assertEquals(down, connection.onPostScroll(zero, down, user))
+        scrolled = false
+        assertEquals(down, connection.onPostScroll(down, down, user))
+        assertEquals(down, connection.onPostScroll(zero, down, sideEffect))
+        assertEquals(up, connection.onPostScroll(zero, up, user))
+        assertEquals(velocity, connection.onPostFling(stopped, velocity))
+        connection.beginGesture()
+        assertEquals(zero, connection.onPostScroll(zero, down, user))
+        assertEquals(stopped, connection.onPostFling(stopped, velocity))
+        assertEquals(velocity, connection.onPostFling(stopped, velocity))
+    }
+
+    @Test fun historyIgnoresWhitespaceDeduplicatesAndKeepsTenQueries() {
+        assertEquals(listOf("K", "86"), updatedHistory(listOf("86", "k"), " K "))
+        assertEquals(emptyList<String>(), updatedHistory(emptyList(), "  "))
+        assertEquals(10, updatedHistory((1..10).map { it.toString() }, "K").size)
+    }
+}

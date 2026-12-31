@@ -37,6 +37,13 @@ The interaction baseline is the 0.2.51 build (version code 95), with the compact
 - A viewing mark changes only the addressed work, season, and episode. Preserve nonsequential marks, specials, separate favorites, and existing note associations. Keep Android backup compatibility, legacy progress restoration, completion confirmation, and undo semantics.
 - Preserve portrait and compact layouts, light and dark themes, larger text, and accessibility actions for gesture-only interactions.
 
+## Search and collection management
+
+- TMDb search accepts a nonblank title, including single-character queries. It shows only animated series and films. The Library source searches saved works and opens their details directly. The result-card Manage action opens collection management.
+- When enabled, weekly animated trends appear in the collapsed, blank TMDb view. The expanded view shows search history and suggestions. Tapping a TMDb result, suggestion, or trend poster opens a preview.
+- Manage lists individual seasons and the whole-work option. Adding an unsaved season updates the list. Removing a saved season requires confirmation. If it belonged to a whole-series entry, split the remaining seasons into independent entries in the same transaction and retain their episode marks, notes, favorites, and categories.
+- The preview handle drags the sheet from any scroll position. A swipe beginning in scrolled content stops at the top. A fresh downward swipe from the top can move the sheet.
+
 ## Change review and manual regression checks
 
 Describe intentional behavior changes in the PR, explain the reason, and update this baseline alongside the implementation. If a change affects shared navigation, gestures, watching state, or note storage, verify the neighboring screens that use the same behavior. Add focused automated coverage when an existing test does not protect a specific regression. Record what was actually exercised and what remains unverified.

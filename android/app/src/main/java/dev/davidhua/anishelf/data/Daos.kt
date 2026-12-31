@@ -13,6 +13,9 @@ interface EntryDao {
     suspend fun findByTmdbIdentity(id: Int, type: String, season: Int?): EntryEntity?
 
 
+    @Query("SELECT * FROM entries WHERE tmdbId = :id AND animeType IN ('series', 'season') ORDER BY id")
+    suspend fun seriesEntries(id: Int): List<EntryEntity>
+
     @Query("SELECT * FROM entries ORDER BY title COLLATE NOCASE")
     fun observeAll(): Flow<List<EntryEntity>>
 
@@ -166,6 +169,9 @@ interface CategoryDao {
 
     @Query("SELECT * FROM categories ORDER BY name COLLATE NOCASE")
     suspend fun getAll(): List<CategoryEntity>
+
+    @Query("SELECT categoryId FROM entry_categories WHERE entryId = :entryId")
+    suspend fun idsForEntry(entryId: Long): List<Long>
 
     @Query("SELECT categoryId FROM entry_categories WHERE entryId = :entryId")
     fun observeIdsForEntry(entryId: Long): Flow<List<Long>>

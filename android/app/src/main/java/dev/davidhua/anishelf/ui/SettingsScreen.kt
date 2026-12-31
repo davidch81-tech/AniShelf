@@ -134,6 +134,7 @@ fun SettingsScreen(
     val showDetailLogo by vm.showDetailLogo.collectAsStateWithLifecycle()
     val searchDefaultTab by vm.searchDefaultTab.collectAsStateWithLifecycle()
     val searchLanguage by vm.searchLanguage.collectAsStateWithLifecycle()
+    val showWeeklyAnimation by vm.showWeeklyAnimation.collectAsStateWithLifecycle()
     val posterLanguage by vm.posterLanguageState.collectAsStateWithLifecycle()
     val metadataRefreshDays by vm.metadataRefreshDaysState.collectAsStateWithLifecycle()
     val imageCacheLimitMb by vm.imageCacheLimitMbState.collectAsStateWithLifecycle()
@@ -399,6 +400,10 @@ fun SettingsScreen(
                             ChoiceButtons(listOf("tmdb" to "TMDb", "library" to "资料库"), searchDefaultTab, vm::setSearchDefaultTab)
                             Text("搜索语言")
                             ChoiceButtons(listOf("zh" to "中文", "ja" to "日本語", "en" to "English"), searchLanguage, vm::setSearchLanguage)
+                            SettingSwitchRow(
+                                "显示本周热门动画", "在 TMDb 搜索页未输入关键词时显示", showWeeklyAnimation,
+                                vm::setShowWeeklyAnimation,
+                            )
                         }
                     }
                 }

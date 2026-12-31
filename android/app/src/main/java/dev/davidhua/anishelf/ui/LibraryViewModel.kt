@@ -269,6 +269,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     val showDetailLogo = container.showDetailLogo
     val searchDefaultTab = MutableStateFlow(prefs.searchDefaultTab)
     val searchLanguage = MutableStateFlow(prefs.searchLanguage)
+    val showWeeklyAnimation = MutableStateFlow(prefs.showWeeklyAnimation)
     val posterLanguageState = MutableStateFlow(prefs.posterLanguage)
     val metadataRefreshDaysState = MutableStateFlow(prefs.metadataRefreshDays)
     val imageCacheLimitMbState = MutableStateFlow(prefs.imageCacheLimitMb)
@@ -307,6 +308,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     fun setSearchDefaultTab(value: String) {
         prefs.searchDefaultTab = value
         searchDefaultTab.value = value
+    }
+
+    fun setShowWeeklyAnimation(value: Boolean) {
+        prefs.showWeeklyAnimation = value
+        showWeeklyAnimation.value = value
     }
 
     fun setSearchLanguage(value: String) {
