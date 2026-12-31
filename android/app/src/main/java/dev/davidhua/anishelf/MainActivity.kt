@@ -513,6 +513,7 @@ private fun AppRoot(
                 val vm: dev.davidhua.anishelf.ui.NotebookViewModel = viewModel()
                 dev.davidhua.anishelf.ui.NotebookScreen(
                     vm,
+                    onDraftActive = { notebook.savedStateHandle["activeNotebookDraft"] = it },
                     onBack = { nav.popBackStack() },
                     onOpenEpisode = { season, number ->
                         val id = requireNotNull(notebook.arguments).getLong("id")
@@ -558,8 +559,16 @@ private fun AppRoot(
                 nav.setViewModelStore(viewModelStoreOwner.viewModelStore)
                 nav.graph = graph
             }
-            if (nav.currentDestination?.route != shortcut.route) {
-                nav.navigateToShortcut(shortcut)
+            // Resetting the stack would destroy the editor and its unsaved attachments.
+            if (nav.currentBackStackEntry?.savedStateHandle?.get<Boolean>("activeNotebookDraft") == true) {
+                showNavHost = true
+                onShortcutHandled()
+                android.widget.Toast.makeText(context, "请先保存或关闭当前笔记", android.widget.Toast.LENGTH_SHORT).show()
+                return@LaunchedEffect
+            }
+            val previousId = nav.currentBackStackEntry?.id
+            nav.navigateToShortcut(shortcut)
+            if (nav.currentBackStackEntry?.id != previousId) {
                 shortcutEntryId = nav.currentBackStackEntry?.id
             }
             showNavHost = true
@@ -664,13 +673,7 @@ private fun AppRoot(
             reducedMotion = reduceAnimations || openingFromShortcut,
             backdrop = visibleBackdrop,
             visible = showTabs,
-            onSelect = { target ->
-                if (target != route) nav.navigate(target) {
-                    popUpTo("library") { saveState = true }
-                    launchSingleTop = true
-                    restoreState = true
-                }
-            },
+            onSelect = nav::selectTab,
             modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
         )
         if (showChrome) {

@@ -39,12 +39,17 @@ class NotebookToolsTest {
             assertFalse(preview.exists())
             assertEquals("preview", shared.readText())
             preview.writeText("interrupted")
-            val start = maxOf(shared.lastModified(), preview.lastModified()) + 1000L
+            val capture = cache.resolve("notebook-camera/note-active.jpg")
+            capture.parentFile!!.mkdirs()
+            capture.writeText("photo")
+            val start = maxOf(capture.lastModified(), shared.lastModified(), preview.lastModified()) + 1000L
             cleanNotebookCache(cache, start)
             assertFalse(preview.exists())
             assertTrue(shared.exists())
+            assertTrue(capture.exists())
             cleanNotebookCache(cache, start + 86_400_000L)
             assertFalse(shared.exists())
+            assertFalse(capture.exists())
         } finally {
             cache.deleteRecursively()
         }

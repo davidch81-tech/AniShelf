@@ -14,6 +14,9 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -39,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidhua.anishelf.ui.theme.ArtworkColorTheme
+import kotlinx.coroutines.launch
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.EpisodeNoteEntity
 import dev.davidhua.anishelf.data.SeasonSummary
@@ -100,14 +104,25 @@ private fun EpisodesContent(
     val season = seasons.find { it.seasonNumber == requested } ?: seasons.first()
     val key = season.seasonNumber
     val hasTmdb = item.tmdbId != null
+    val seasonNumbers = remember(seasons) { seasons.map { it.seasonNumber } }
+    val seasonIndex = seasonNumbers.indexOf(key)
+    val seasonPager = androidx.compose.runtime.key(seasonNumbers) {
+        rememberPagerState(initialPage = seasonIndex) { seasonNumbers.size }
+    }
     LaunchedEffect(key, season.episodeCount, item.tmdbId) {
         if (hasTmdb) vm.loadSeason(key)
+    }
+    // Season metadata can arrive after the current season has already loaded.
+    val neighbors = adjacentSeasons(seasonNumbers, seasonIndex)
+    LaunchedEffect(neighbors, item.tmdbId) {
+        if (hasTmdb) neighbors.forEach { vm.loadSeason(it) }
     }
 
     val watch = remember(item, key, records) { item.watchFor(key, records.orEmpty()) }
     val all = remember(episodes, key) {
         episodes.filter { it.seasonNumber == key && it.number > 0 }.distinctBy { it.number }.sortedBy { it.number }
     }
+    val progress = episodeProgress(key, loading, refreshing, recordsReady = records != null, hasEpisodes = all.isNotEmpty())
     val saved = remember(favorites, key) { favorites.filter { it.first == key }.map { it.second }.toSet() }
     val noted = remember(notes, key) {
         notes.filter { it.seasonNumber == key && it.text.isNotBlank() }.map { it.episodeNumber }.toSet()
@@ -129,11 +144,11 @@ private fun EpisodesContent(
     var menu by remember { mutableStateOf(false) }
     var jumping by remember { mutableStateOf(false) }
     var jumpQuery by remember { mutableStateOf("") }
-    var showNotes by remember { mutableStateOf(false) }
 
     val haptics = rememberHaptics()
-    val list = rememberLazyListState()
-    val grid = rememberLazyGridState()
+    // Apply the new season and its initial scroll position in the same layout pass.
+    val list = androidx.compose.runtime.key(key) { rememberLazyListState() }
+    val grid = androidx.compose.runtime.key(key) { rememberLazyGridState() }
     val isList = mode == EpisodeLayout.List
     val topButtonThreshold = with(LocalDensity.current) { 96.dp.roundToPx() }
     val showBackToTop by remember(isList, list, grid, topButtonThreshold) {
@@ -191,6 +206,30 @@ private fun EpisodesContent(
         finishSelection()
     }
 
+    fun applySeason(number: Int) {
+        if (number == key) return
+        requested = number
+        anchor = null
+        finishSelection()
+    }
+
+    val scope = rememberCoroutineScope()
+    fun selectSeason(number: Int, animate: Boolean) {
+        val index = seasonNumbers.indexOf(number)
+        if (index < 0) return
+        if (animate && !reduced) {
+            scope.launch { seasonPager.animateScrollToPage(index) }
+        } else {
+            // The compact toolbar can select a season before the pager is laid out.
+            seasonPager.requestScrollToPage(index)
+            applySeason(number)
+        }
+    }
+    LaunchedEffect(seasonPager, seasonPager.settledPage) {
+        val number = seasonNumbers[seasonPager.settledPage.coerceIn(seasonNumbers.indices)]
+        applySeason(number)
+    }
+
     BackHandler(enabled = selecting, onBack = ::finishSelection)
     Scaffold(
         modifier = Modifier.imePadding(),
@@ -200,12 +239,6 @@ private fun EpisodesContent(
             // Reserve space for rows in landscape or when the IME is visible.
             val room = maxHeight - if (searching && !selecting) 72.dp else 0.dp
             val compact = room < 336.dp
-            val selectSeason: (Int) -> Unit = {
-                requested = it
-                anchor = null
-                finishSelection()
-                scroll(0)
-            }
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (selecting) {
@@ -223,7 +256,9 @@ private fun EpisodesContent(
                     } else {
                         PageBackButton(onClick = onBack)
                         if (compact && seasons.size > 1) {
-                            Box(Modifier.weight(1f)) { SeasonSelector(seasons, season, selectSeason) }
+                            Box(Modifier.weight(1f)) {
+                                SeasonSelector(seasons, season) { selectSeason(it, animate = false) }
+                            }
                         } else {
                             Text("分集列表", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 style = MaterialTheme.typography.titleLarge)
@@ -259,10 +294,16 @@ private fun EpisodesContent(
                                         jumping = true
                                     })
                                 }
+                                DropdownMenuItem(
+                                    text = { Text("批量选择") },
+                                    enabled = records != null && results.isNotEmpty(),
+                                    onClick = {
+                                        menu = false
+                                        selecting = true
+                                    },
+                                )
                                 DropdownMenuItem(text = { Text("手动记录观看进度…") }, enabled = records != null,
                                     onClick = { menu = false; manualWatch = true })
-                                DropdownMenuItem(text = { Text("分集记录（${notes.size}）") }, enabled = notes.isNotEmpty(),
-                                    onClick = { menu = false; showNotes = true })
                                 DropdownMenuItem(text = { Text("刷新季度") }, enabled = hasTmdb && !refreshing,
                                     onClick = { menu = false; vm.refreshSeasons(key) })
                                 DropdownMenuItem(text = { Text("刷新本季分集") },
@@ -279,7 +320,11 @@ private fun EpisodesContent(
                         scroll(0)
                     }, "搜索本季集数或标题")
                 }
-                if (!compact) SeasonCard(seasons, season, watch.count, reduced, selectSeason)
+                if (!compact) SeasonCard(
+                    seasons, seasonPager, reduced, enabled = !selecting,
+                    watchedCount = { item.watchFor(it, records.orEmpty()).count },
+                    onSelect = { selectSeason(it, animate = true) },
+                )
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(WatchFilter.entries) { option ->
@@ -303,8 +348,10 @@ private fun EpisodesContent(
                         }
                         val failure = errors[key]
                         when {
-                            key in loading || records == null || refreshing -> LinearProgressIndicator(Modifier.fillMaxWidth())
-                            failure != null && hasTmdb -> RetryNotice(failure) { vm.loadSeason(key, force = true) }
+                            progress == EpisodeProgress.Inline ->
+                                LinearProgressIndicator(Modifier.fillMaxWidth())
+                            failure != null && progress == EpisodeProgress.None && hasTmdb ->
+                                RetryNotice(failure) { vm.loadSeason(key, force = true) }
                             all.isEmpty() && hasTmdb -> RetryNotice("暂时没有可显示的分集。") {
                                 vm.loadSeason(key, force = true)
                             }
@@ -340,9 +387,13 @@ private fun EpisodesContent(
                                 onOpenEpisode(key, number)
                             }
                         },
-                        onLongClick = {
+                        onStartSelection = {
                             selecting = true
                             selected = selected + number
+                        },
+                        onFavorite = {
+                            haptics.tick()
+                            vm.toggleEpisodeFavorite(key, number)
                         },
                         onWatch = {
                             haptics.tick()
@@ -352,7 +403,8 @@ private fun EpisodesContent(
                 }
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     val content = Modifier.fillMaxSize()
-                    val padding = PaddingValues(bottom = if (showBackToTop) 80.dp else 16.dp)
+                    // Keep the viewport stable as the floating button appears or disappears.
+                    val padding = PaddingValues(bottom = 72.dp)
                     if (isList) {
                         LazyColumn(content, state = list, contentPadding = padding, verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             item("notices") { notices() }
@@ -370,6 +422,9 @@ private fun EpisodesContent(
                                 cell(index, episode)
                             }
                         }
+                    }
+                    if (progress == EpisodeProgress.Overlay) {
+                        LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth())
                     }
                     EpisodeBackToTop(
                         visible = showBackToTop,
@@ -427,21 +482,6 @@ private fun EpisodesContent(
                 dismissButton = { TextButton(onClick = { jumping = false }) { Text("关闭") } },
             )
         }
-        if (showNotes) AlertDialog(
-            onDismissRequest = { showNotes = false },
-            title = { Text("分集记录") },
-            text = {
-                LazyColumn(Modifier.heightIn(max = 380.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(notes) { note ->
-                        Column {
-                            Text("S${note.seasonNumber} E${note.episodeNumber}", color = MaterialTheme.colorScheme.primary)
-                            Text(note.text)
-                        }
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { showNotes = false }) { Text("关闭") } },
-        )
         batch?.let { target ->
             val action = if (target) "标记已看" else "标记未看"
             ConfirmAction(action, "${season.name}，已选 ${selected.size} 集。确认更改这些分集？",
@@ -483,25 +523,73 @@ private fun EpisodeBackToTop(
 @Composable
 private fun SeasonCard(
     seasons: List<SeasonSummary>,
-    season: SeasonSummary,
-    count: Int,
+    pager: PagerState,
     reduced: Boolean,
+    enabled: Boolean,
+    watchedCount: (Int) -> Int,
     onSelect: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val total = season.episodeCount
+    val page = pager.currentPage
     Surface(shape = MaterialTheme.shapes.extraLarge, color = colors.secondaryContainer) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
-            if (seasons.size > 1) SeasonSelector(seasons, season, onSelect)
-            else Text(season.name, style = MaterialTheme.typography.titleMedium)
-            val progress = if (total > 0) count.toFloat() / total else 0f
-            val ratio = if (total > 0) " / $total 集  ·  ${"%.1f".format(progress * 100)}%" else " 集 · 总数未知"
-            Text("已看 $count$ratio", style = MaterialTheme.typography.titleLarge)
-            if (total > 0) {
-                Spacer(Modifier.height(8.dp))
-                val level = progress.coerceIn(0f, 1f)
-                val value = if (reduced) level else animateFloatAsState(level, label = "季度进度").value
-                LinearProgressIndicator(progress = { value }, modifier = Modifier.fillMaxWidth())
+        Box {
+            HorizontalPager(
+                state = pager,
+                key = { seasons[it].seasonNumber },
+                userScrollEnabled = enabled && seasons.size > 1,
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth(),
+            ) { index ->
+                val season = seasons[index]
+                val total = season.episodeCount
+                val count = watchedCount(season.seasonNumber)
+                val progress = if (total > 0) (count.toFloat() / total).coerceIn(0f, 1f) else 0f
+                val summary = if (total > 0) {
+                    "已看 $count / $total 集 · ${"%.1f".format(progress * 100)}%"
+                } else {
+                    "已看 $count 集 · 总数未知"
+                }
+                Column(
+                    Modifier.fillMaxWidth()
+                        .padding(horizontal = if (seasons.size > 1) 48.dp else 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (seasons.size > 1 && enabled) {
+                        SeasonSelector(
+                            seasons, season,
+                            compact = true,
+                            textStyle = MaterialTheme.typography.titleMedium,
+                            onSelect = onSelect,
+                        )
+                    } else {
+                        Text(
+                            season.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(summary, style = MaterialTheme.typography.titleLarge)
+                    if (total > 0) {
+                        val value = if (reduced) progress else animateFloatAsState(progress, label = "季度进度").value
+                        LinearProgressIndicator(
+                            progress = { value },
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                        )
+                    }
+                }
+            }
+            if (seasons.size > 1) {
+                IconButton(
+                    onClick = { seasons.getOrNull(page - 1)?.let { onSelect(it.seasonNumber) } },
+                    enabled = enabled && page > 0,
+                    modifier = Modifier.align(Alignment.CenterStart),
+                ) { Icon(Icons.Outlined.ChevronLeft, "上一季") }
+                IconButton(
+                    onClick = { seasons.getOrNull(page + 1)?.let { onSelect(it.seasonNumber) } },
+                    enabled = enabled && page < seasons.lastIndex,
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                ) { Icon(Icons.Outlined.ChevronRight, "下一季") }
             }
         }
     }

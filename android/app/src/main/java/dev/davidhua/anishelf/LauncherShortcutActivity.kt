@@ -23,7 +23,25 @@ internal fun NavHostController.navigateToShortcut(shortcut: LauncherShortcut) {
     if (shortcut == LauncherShortcut.Library) {
         popBackStack(shortcut.route, inclusive = false)
     } else {
-        navigate(shortcut.route)
+        if (currentDestination?.route == shortcut.route &&
+            previousBackStackEntry?.destination?.route == LauncherShortcut.Library.route
+        ) return
+        navigate(shortcut.route) { popUpTo(LauncherShortcut.Library.route) }
+    }
+}
+
+internal fun NavHostController.selectTab(target: String) {
+    if (currentDestination?.route == target) return
+    val library = LauncherShortcut.Library.route
+    // Restoring the root can replay the stack we just saved above it.
+    if (target == library) {
+        popBackStack(library, inclusive = false, saveState = true)
+    } else {
+        navigate(target) {
+            popUpTo(library) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
     }
 }
 

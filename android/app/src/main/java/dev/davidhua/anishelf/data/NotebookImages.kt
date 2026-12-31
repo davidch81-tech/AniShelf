@@ -3,14 +3,20 @@ package dev.davidhua.anishelf.data
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.net.Uri
+import androidx.exifinterface.media.ExifInterface
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
 import java.util.UUID
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 
 internal val notebookImagePattern =
@@ -23,6 +29,21 @@ internal fun validNotebookImageSize(width: Int, height: Int): Boolean =
 class NotebookImages(context: Context) {
     private val app = context.applicationContext
     private val folder = app.filesDir.resolve("notebook-images")
+    private val cameraDraftDirectory = app.noBackupFilesDir.resolve("notebook-camera-drafts")
+    internal val cameraDirectory = app.cacheDir.resolve("notebook-camera")
+    internal val cameraDrafts = CameraDraftStore(cameraDraftDirectory)
+
+    internal fun clearLibraryFiles(): Boolean {
+        var cleared = true
+        for (directory in listOf(cameraDraftDirectory, cameraDirectory, folder)) {
+            try {
+                if (!directory.deleteRecursively()) cleared = false
+            } catch (_: SecurityException) {
+                cleared = false
+            }
+        }
+        return cleared
+    }
 
     internal fun file(id: String): File {
         require(id.matches(Regex("[0-9a-f]{32}")))
@@ -38,8 +59,21 @@ class NotebookImages(context: Context) {
         var sample = 1
         while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 1800) sample *= 2
         options.inSampleSize = sample
-        val bitmap = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        val orientation = try {
+            resolver.openInputStream(uri)?.use { ExifInterface(it) }
+        } catch (_: IOException) {
+            null
+        }
+        val decoded = resolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
             ?: error("无法读取这张图片")
+        val bitmap = if (orientation != null && (orientation.isFlipped || orientation.rotationDegrees != 0)) {
+            val matrix = Matrix().apply {
+                if (orientation.isFlipped) postScale(-1f, 1f)
+                postRotate(orientation.rotationDegrees.toFloat())
+            }
+            Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                .also { if (it !== decoded) decoded.recycle() }
+        } else decoded
         val id = UUID.randomUUID().toString().replace("-", "")
         try {
             val bytes = java.io.ByteArrayOutputStream()
@@ -108,6 +142,56 @@ class NotebookImages(context: Context) {
 private const val MaxImageBytes = 2 * 1024 * 1024
 private const val MaxBackupBytes = 32L * 1024 * 1024
 private val storedImageName = Regex("""([0-9a-f]{32})\.jpg(?:\.bak|\.new)?""")
+
+@Serializable
+internal data class CameraDraftPage(
+    val season: Int,
+    val episode: Int,
+    // A null body records only the selection. An empty string is an unsaved deletion.
+    val text: String?,
+    val selectionStart: Int,
+    val selectionEnd: Int,
+)
+
+// Accessed under the repository's notebook lock, including during startup cleanup.
+internal class CameraDraftStore(private val directory: File) {
+    private fun file(capture: String) = directory.resolve("$capture.json")
+
+    fun save(capture: String, pages: List<CameraDraftPage>) {
+        directory.mkdirs()
+        val pending = directory.resolve("$capture.tmp")
+        try {
+            pending.writeText(Json.encodeToString(pages))
+            check(pending.renameTo(file(capture)))
+        } finally {
+            pending.delete()
+        }
+    }
+
+    fun read(capture: String): List<CameraDraftPage> = Json.decodeFromString(file(capture).readText())
+
+    fun remove(capture: String) {
+        file(capture).delete()
+    }
+
+    fun pendingImageIds(now: Long = System.currentTimeMillis()): Set<String> {
+        // An unreadable directory cannot establish that attachments are unused.
+        if (Files.notExists(directory.toPath())) return emptySet()
+        val snapshots = directory.listFiles() ?: throw IOException("Cannot list camera drafts")
+        // Abandoned captures expire with the camera output after a day.
+        val cutoff = now - 24 * 60 * 60 * 1000L
+        return buildSet {
+            for (snapshot in snapshots) {
+                if (snapshot.extension == "tmp" || Files.getLastModifiedTime(snapshot.toPath()).toMillis() < cutoff) {
+                    snapshot.delete()
+                } else if (snapshot.extension == "json") {
+                    val pages = read(snapshot.nameWithoutExtension)
+                    addAll(notebookImageIds(pages.asSequence().mapNotNull { it.text }))
+                }
+            }
+        }
+    }
+}
 
 // A draft may move an image across pages or restore it from undo history.
 internal class DraftImages {

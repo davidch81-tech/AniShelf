@@ -9,6 +9,21 @@ import dev.davidhua.anishelf.data.SeasonWatch
 internal enum class EpisodeLayout(val label: String) { List("列表"), Stills("剧照"), Numbers("集数") }
 internal enum class WatchFilter(val label: String) { All("全部"), Unseen("未看"), Seen("已看") }
 
+internal enum class EpisodeProgress { None, Inline, Overlay }
+
+internal fun episodeProgress(
+    season: Int,
+    loadingSeasons: Set<Int>,
+    refreshingSeasons: Boolean,
+    recordsReady: Boolean,
+    hasEpisodes: Boolean,
+): EpisodeProgress = when {
+    !recordsReady -> EpisodeProgress.Inline
+    !refreshingSeasons && season !in loadingSeasons -> EpisodeProgress.None
+    hasEpisodes -> EpisodeProgress.Overlay
+    else -> EpisodeProgress.Inline
+}
+
 internal data class EpisodeFilter(
     val query: String,
     val status: WatchFilter,
@@ -45,6 +60,9 @@ internal fun episodeSeasons(item: EntryEntity, episodes: List<EpisodeInfo>): Lis
         SeasonSummary(season, summary?.name?.takeIf { it.isNotBlank() } ?: fallback, total ?: 0)
     }
 }
+
+internal fun adjacentSeasons(seasonNumbers: List<Int>, index: Int): List<Int> =
+    listOfNotNull(seasonNumbers.getOrNull(index - 1), seasonNumbers.getOrNull(index + 1))
 
 internal data class EpisodeRange(val first: Int, val last: Int, val index: Int)
 
