@@ -7,6 +7,16 @@ import org.junit.Test
 class EpisodeBrowserTest {
     private val episodes = (1..1203).map { EpisodeInfo(it, title = "Episode $it") }
 
+    @Test fun activeSeasonRefreshOverlaysCachedRowsAndIgnoresAdjacentPreloads() {
+        val adjacent = setOf(1, 3)
+        val current = adjacent + 2
+        assertEquals(EpisodeProgress.None, episodeProgress(2, adjacent, false, recordsReady = true, hasEpisodes = true))
+        assertEquals(EpisodeProgress.Overlay, episodeProgress(2, current, false, recordsReady = true, hasEpisodes = true))
+        assertEquals(EpisodeProgress.Overlay, episodeProgress(2, adjacent, true, recordsReady = true, hasEpisodes = true))
+        assertEquals(EpisodeProgress.Inline, episodeProgress(2, current, false, recordsReady = true, hasEpisodes = false))
+        assertEquals(EpisodeProgress.Inline, episodeProgress(2, current, false, recordsReady = false, hasEpisodes = true))
+    }
+
     @Test fun jumpsUseVisibleIndicesAndHandleShortAndLongTails() {
         assertTrue(episodeRanges(episodes.take(12), 12).isEmpty())
         assertEquals(EpisodeRange(151, 167, 150), episodeRanges(episodes.take(167), 167).last())

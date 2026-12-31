@@ -121,6 +121,7 @@ private fun EpisodesContent(
     val all = remember(episodes, key) {
         episodes.filter { it.seasonNumber == key && it.number > 0 }.distinctBy { it.number }.sortedBy { it.number }
     }
+    val progress = episodeProgress(key, loading, refreshing, recordsReady = records != null, hasEpisodes = all.isNotEmpty())
     val saved = remember(favorites, key) { favorites.filter { it.first == key }.map { it.second }.toSet() }
     val noted = remember(notes, key) {
         notes.filter { it.seasonNumber == key && it.text.isNotBlank() }.map { it.episodeNumber }.toSet()
@@ -346,9 +347,9 @@ private fun EpisodesContent(
                         }
                         val failure = errors[key]
                         when {
-                            records == null || (all.isEmpty() && (key in loading || refreshing)) ->
+                            progress == EpisodeProgress.Inline ->
                                 LinearProgressIndicator(Modifier.fillMaxWidth())
-                            failure != null && key !in loading && !refreshing && hasTmdb ->
+                            failure != null && progress == EpisodeProgress.None && hasTmdb ->
                                 RetryNotice(failure) { vm.loadSeason(key, force = true) }
                             all.isEmpty() && hasTmdb -> RetryNotice("暂时没有可显示的分集。") {
                                 vm.loadSeason(key, force = true)
@@ -421,7 +422,7 @@ private fun EpisodesContent(
                             }
                         }
                     }
-                    if (refreshing && all.isNotEmpty() && records != null) {
+                    if (progress == EpisodeProgress.Overlay) {
                         LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth())
                     }
                     EpisodeBackToTop(
