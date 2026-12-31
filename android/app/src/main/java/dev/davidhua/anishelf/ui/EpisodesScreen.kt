@@ -110,11 +110,12 @@ private fun EpisodesContent(
         rememberPagerState(initialPage = seasonIndex) { seasonNumbers.size }
     }
     LaunchedEffect(key, season.episodeCount, item.tmdbId) {
-        if (hasTmdb) {
-            vm.loadSeason(key)
-            seasonNumbers.getOrNull(seasonIndex - 1)?.let { vm.loadSeason(it) }
-            seasonNumbers.getOrNull(seasonIndex + 1)?.let { vm.loadSeason(it) }
-        }
+        if (hasTmdb) vm.loadSeason(key)
+    }
+    // Season metadata can arrive after the current season has already loaded.
+    val neighbors = adjacentSeasons(seasonNumbers, seasonIndex)
+    LaunchedEffect(neighbors, item.tmdbId) {
+        if (hasTmdb) neighbors.forEach { vm.loadSeason(it) }
     }
 
     val watch = remember(item, key, records) { item.watchFor(key, records.orEmpty()) }

@@ -61,6 +61,9 @@ internal fun episodeSeasons(item: EntryEntity, episodes: List<EpisodeInfo>): Lis
     }
 }
 
+internal fun adjacentSeasons(seasonNumbers: List<Int>, index: Int): List<Int> =
+    listOfNotNull(seasonNumbers.getOrNull(index - 1), seasonNumbers.getOrNull(index + 1))
+
 internal data class EpisodeRange(val first: Int, val last: Int, val index: Int)
 
 internal fun episodeRanges(
