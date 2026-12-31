@@ -1,6 +1,6 @@
 # 070 — Android search and discovery: Action log
 
-**Status** — In progress. The contained search and suggestions slice is available in the local Android 0.3.1 debug build (version code 98).
+**Status** — In progress. The current Android validation build is 0.3.4.10 (version code 111).
 
 ## Timeline
 
@@ -105,6 +105,12 @@ Clean signed Debug assembly and all 171 automated tests passed. The APK uses ver
 A repeated response page is treated as an incomplete refresh, so the previous cache remains useful and retry stays available. Collection writes and backup restore prefer TMDb identity over title equality. Same-title versions remain separate, including when the remaining seasons are materialized from a whole work. An existing season's recorded progress stays authoritative during the split.
 
 The reviewed revision passed a clean Debug build, 173 automated tests, and Debug Lint with 0 errors and 32 warnings. Live TMDb pagination and device regressions remain unverified.
+
+## Android 0.3.4.10
+
+Search and collection management use the matched TMDb media type and ID across rematches and backup restore. Whole-work removal checks the confirmed entries inside the transaction. Splitting a series keeps specials backed only by restored progress or cached episodes. See [Rematched works and specials](006-rematches-and-specials.md).
+
+Two regression tests reproduced the previous failures. The clean Debug build passed all 176 tests. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.9. An upgrade on a physical device remains unverified.
 
 ## Open work
 

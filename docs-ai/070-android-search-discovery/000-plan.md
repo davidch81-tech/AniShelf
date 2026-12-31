@@ -60,3 +60,5 @@ Sources: [TMDb popularity and trending](https://developer.themoviedb.org/docs/po
 - 2026-12-31 — [Weekly animation shelves](004-weekly-animation.md) records weekly trends, cache behavior, and the Settings switch.
 
 - 2026-12-31 — [Season management and search preview](005-season-management-and-preview.md) replaces the separate management modes and documents season splitting.
+
+- 2027-01-01 — [Rematched works and specials](006-rematches-and-specials.md) defines collection identity after a rematch and how a split recognizes season zero.

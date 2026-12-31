@@ -55,7 +55,7 @@ internal data class SearchInput(
     fun normalized() = copy(query = query.trim())
 
     fun matches(entry: EntryEntity): Boolean {
-        val movie = entry.animeType == "movie"
+        val movie = entry.searchMediaType == "movie"
         if (type == SearchType.MOVIE && !movie || type == SearchType.SERIES && movie) return false
         val matched = entry.title.contains(query, ignoreCase = true) ||
             entry.parentTitle?.contains(query, ignoreCase = true) == true ||
@@ -83,6 +83,14 @@ internal fun updatedHistory(history: List<String>, query: String): List<String> 
 }
 
 internal data class WeeklyAnimationKey(val type: SearchType, val language: SearchLanguage)
+
+// A rematch can change the TMDb namespace without changing the local tracking format.
+internal val EntryEntity.searchMediaType: String
+    get() = if (tmdbId != null) mediaType else if (animeType == "movie") "movie" else "tv"
+
+internal fun searchAddStates(entries: List<EntryEntity>) = entries.filter { it.tmdbId != null }
+    .groupBy { it.mediaType to requireNotNull(it.tmdbId) }
+    .mapValues { (_, group) -> SearchHubViewModel.AddState(group) }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
@@ -209,25 +217,21 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), null)
 
     data class AddState(val entries: List<EntryEntity> = emptyList()) {
-        val wholeAdded: Boolean get() = entries.any { it.animeType != "season" }
-        val addedSeasons: Set<Int> get() = entries.mapNotNull {
-            if (it.animeType == "season") it.seasonNumber else null
-        }.toSet()
+        val movie = entries.firstOrNull()?.searchMediaType == "movie"
+        val wholeEntry = entries.firstOrNull { movie || it.animeType != "season" }
+        val wholeAdded: Boolean get() = wholeEntry != null
+        val canManageSeasons = !movie && entries.none { it.animeType == "movie" }
     }
 
     val addStates = repository.observeEntries()
-        .map { list ->
-            list.filter { it.tmdbId != null }
-                .groupBy { (if (it.animeType == "movie") "movie" else "tv") to it.tmdbId!! }
-                .mapValues { (_, entries) -> AddState(entries) }
-        }
+        .map(::searchAddStates)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    fun remove(ids: List<Long>) {
-        if (ids.isEmpty() || !_adding.compareAndSet(false, true)) return
+    fun remove(entries: List<EntryEntity>) {
+        if (entries.isEmpty() || !_adding.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                repository.deleteEntries(ids)
+                repository.removeSearchEntries(entries)
                 _events.emit("已从资料库移除")
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -240,7 +244,7 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     internal fun removeSeason(hit: SearchHit, number: Int, catalog: List<SeasonSummary>) {
-        if (!_adding.compareAndSet(false, true)) return
+        if (hit.mediaType != "tv" || !_adding.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
                 repository.removeSearchSeason(hit.tmdbId, number, catalog)

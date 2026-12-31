@@ -194,10 +194,10 @@ fun SearchHubScreen(
                 when {
                     result is SearchResult.Local && result.entries.isNotEmpty() ->
                         LibraryResults(result.entries, { openEntry(it.id) }) { entry ->
-                            val mediaType = if (entry.animeType == "movie") "movie" else "tv"
+                            val mediaType = entry.searchMediaType
                             val related = addStates[mediaType to entry.tmdbId]?.entries.orEmpty()
                             val title = entry.parentTitle ?: entry.title
-                            val hit = entry.tmdbId?.takeIf { mediaType == "tv" }?.let { id ->
+                            val hit = entry.tmdbId?.let { id ->
                                 SearchHit(id, mediaType, title, null, entry.year, entry.posterPath, 0.0)
                             }
                             collection = SearchCollection(title, related.ifEmpty { listOf(entry) }, hit)
@@ -216,7 +216,7 @@ fun SearchHubScreen(
 
             preview?.let { hit ->
                 val state = addState(hit)
-                val entry = state.entries.firstOrNull { it.animeType != "season" }
+                val entry = state.wholeEntry
                 SearchWorkPreview(
                     hit = hit,
                     local = entry,
@@ -239,30 +239,30 @@ fun SearchHubScreen(
                     title = saved.title,
                     state = state,
                     adding = adding,
-                    load = hit?.takeIf { it.mediaType == "tv" }?.let { series -> suspend { vm.seasons(series) } },
+                    load = hit?.takeIf { it.mediaType == "tv" && state.canManageSeasons }
+                        ?.let { series -> suspend { vm.seasons(series) } },
                     onDismiss = { collection = null },
                     onRemoveWhole = {
                         val entries = state.entries
-                        val label = if (entries.any { it.animeType == "movie" }) "取消加入电影" else "取消加入整部"
+                        val label = if (state.movie) "取消加入电影" else "取消加入整部"
                         removal = RemovalChoice(
                             label,
                             "将删除 ${entries.size} 条资料库记录及其观看进度、评分、笔记和分集收藏。",
                         ) {
-                            vm.remove(entries.map { it.id })
+                            vm.remove(entries)
                             collection = null
                         }
                     },
                     onRemoveSeason = { number, catalog ->
                         val label = number?.let { "取消加入第 $it 季" } ?: "取消加入季度条目"
-                        val ids = state.entries.filter { it.animeType == "season" && it.seasonNumber == number }
-                            .map { it.id }
+                        val selected = state.entries.filter { it.animeType == "season" && it.seasonNumber == number }
                         removal = RemovalChoice(
                             label,
                             "将移除这一季及其观看记录和笔记。其余季度将在资料库中分开显示，整部条目将不再保留。",
                         ) {
                             if (hit != null && number != null) vm.removeSeason(hit, number, catalog)
                             else {
-                                vm.remove(ids)
+                                vm.remove(selected)
                                 if (hit == null) collection = null
                             }
                         }
@@ -321,10 +321,10 @@ private fun CollectionSheet(
     }
 
     val catalog = seasons.orEmpty()
-    val saved = state.entries.filter { it.animeType == "season" }
+    val saved = state.entries.filter { state.canManageSeasons && it.animeType == "season" }
         .groupBy { it.seasonNumber }
     val allSeasons = (catalog.map { it.seasonNumber } + saved.keys).distinct().sortedBy { it }
-    val movie = state.entries.any { it.animeType == "movie" }
+    val movie = state.movie
     AppSheet(onDismiss = onDismiss, dismissEnabled = !adding) {
         if (adding) TaskProgress("正在更新资料库")
         LazyColumn(
@@ -483,8 +483,7 @@ private fun LibraryResults(
     onOpenEntry: (EntryEntity) -> Unit,
     onManage: (EntryEntity) -> Unit,
 ) {
-    val series = results.filter { it.animeType != "movie" }
-    val movies = results.filter { it.animeType == "movie" }
+    val (movies, series) = results.partition { it.searchMediaType == "movie" }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -675,7 +674,7 @@ private fun LibraryRow(
                 Text(
                     text = listOfNotNull(
                         entry.year?.toString(),
-                        if (entry.animeType == "movie") "动画电影" else progressText(entry),
+                        if (entry.searchMediaType == "movie") "动画电影" else progressText(entry),
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

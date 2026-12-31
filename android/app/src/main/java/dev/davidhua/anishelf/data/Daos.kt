@@ -9,11 +9,19 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface EntryDao {
-    @Query("SELECT * FROM entries WHERE tmdbId = :id AND animeType = :type AND seasonNumber IS :season LIMIT 1")
-    suspend fun findByTmdbIdentity(id: Int, type: String, season: Int?): EntryEntity?
+    @Query("""
+        SELECT * FROM entries WHERE tmdbId = :id AND mediaType = :mediaType
+        AND animeType = :type AND seasonNumber IS :season LIMIT 1
+    """)
+    suspend fun findByTmdbIdentity(id: Int, mediaType: String, type: String, season: Int?): EntryEntity?
 
+    @Query("""
+        SELECT * FROM entries WHERE tmdbId = :id AND mediaType = :mediaType
+        AND (mediaType = 'movie' OR animeType != 'season') ORDER BY id LIMIT 1
+    """)
+    suspend fun findWholeWork(id: Int, mediaType: String): EntryEntity?
 
-    @Query("SELECT * FROM entries WHERE tmdbId = :id AND animeType IN ('series', 'season') ORDER BY id")
+    @Query("SELECT * FROM entries WHERE tmdbId = :id AND mediaType = 'tv' AND animeType IN ('series', 'season') ORDER BY id")
     suspend fun seriesEntries(id: Int): List<EntryEntity>
 
     @Query("SELECT * FROM entries ORDER BY title COLLATE NOCASE")

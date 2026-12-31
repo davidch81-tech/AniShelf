@@ -145,10 +145,17 @@ class SearchHubTest {
         val second = dao.insert(series.copy(dedupeKey = "s2", animeType = "season", seasonNumber = 2))
         val movie = dao.insert(series.copy(dedupeKey = "film", animeType = "movie", mediaType = "movie"))
 
-        repository.deleteEntries(listOf(first))
+        repository.removeSearchEntries(listOf(requireNotNull(dao.getById(first))))
         assertEquals(setOf(whole, second, movie), dao.getAllOnce().map { it.id }.toSet())
-        repository.deleteEntries(listOf(whole, second))
+        val confirmed = listOf(whole, second).map { requireNotNull(dao.getById(it)) }
+        dao.update(confirmed.last().copy(mediaType = "movie"))
+        val failure = runCatching { repository.removeSearchEntries(confirmed) }.exceptionOrNull()
+        assertTrue(failure is IllegalStateException)
+        assertEquals(setOf(whole, second, movie), dao.getAllOnce().map { it.id }.toSet())
+        dao.update(confirmed.last())
+        repository.removeSearchEntries(confirmed)
         assertEquals(listOf(movie), dao.getAllOnce().map { it.id })
+        repository.deleteEntry(movie)
     }
 
     @Test fun weeklyTrendPreservesRankingAndUsesTheLocalizedTypedEndpoints() = runBlocking {
@@ -265,6 +272,82 @@ class SearchHubTest {
         repository.deleteEntries(listOf(firstId, secondId))
     }
 
+    @Test fun rematchedMoviesStaySeparateFromTvWithTheSameId() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as AniShelfApp
+        val dao = app.container.db.entryDao()
+        val repository = app.container.repository
+        val tv = SearchHit(4242, "tv", "Series", null, null, null, 0.0)
+        val film = repository.addFromSearch(tv)
+        dao.clearTmdbMatch(film, 1)
+        dao.applyTmdbMatch(film, tv.tmdbId, "movie", null, 1f, 2)
+        val season = dao.insert(EntryEntity(
+            dedupeKey = "rematched-season", title = "Film", animeType = "season", seasonNumber = 2,
+            mediaType = "movie", tmdbId = tv.tmdbId, notes = "Keep me",
+        ))
+        val whole = repository.addFromSearch(tv)
+        assertNotEquals(film, whole)
+        assertEquals(film, repository.addFromSearch(tv.copy(mediaType = "movie")))
+        val states = searchAddStates(dao.getAllOnce())
+        val movies = states.getValue("movie" to tv.tmdbId)
+        assertTrue(movies.wholeAdded)
+        assertFalse(movies.canManageSeasons)
+        assertEquals(setOf(film, season), movies.entries.map { it.id }.toSet())
+        assertEquals(whole, states.getValue("tv" to tv.tmdbId).entries.single().id)
+        val moviesOnly = SearchInput(SearchMode.LIBRARY, SearchLanguage.CHINESE, tv.title, SearchType.MOVIE)
+        assertTrue(moviesOnly.matches(requireNotNull(dao.getById(film))))
+        assertFalse(moviesOnly.matches(requireNotNull(dao.getById(whole))))
+        val before = listOf(dao.getById(film), dao.getById(season))
+        repository.removeSearchSeason(tv.tmdbId, 1, listOf(SeasonSummary(1, "S1", 5), SeasonSummary(2, "S2", 8)))
+        assertEquals(before, listOf(dao.getById(film), dao.getById(season)))
+        assertNull(dao.getById(whole))
+        val retained = dao.seriesEntries(tv.tmdbId).single()
+        assertEquals(2, retained.seasonNumber)
+        assertEquals("tv", retained.mediaType)
+        assertNotEquals(season, retained.id)
+        repository.removeSearchEntries(searchAddStates(dao.getAllOnce()).getValue("tv" to tv.tmdbId).entries)
+        assertEquals(before, listOf(dao.getById(film), dao.getById(season)))
+        repository.deleteEntries(listOf(film, season))
+    }
+
+    @Test fun backupRestoreKeepsRematchedNamespaceEvenWhenLocalTypesAndTitlesMatch() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as AniShelfApp
+        val dao = app.container.db.entryDao()
+        val repository = app.container.repository
+        val tv = SearchHit(4243, "tv", "Shared title", null, null, null, 0.0)
+        val film = repository.addFromSearch(tv)
+        dao.update(requireNotNull(dao.getById(film)).copy(mediaType = "movie", notes = "Film"))
+        repository.importLibrary(AniShelfExport(entries = listOf(
+            ExportEntry(title = tv.title, tmdbId = tv.tmdbId, notes = "TV"),
+        )))
+        val backup = repository.exportLibrary(includeImages = false).entries.filter { it.tmdbId == tv.tmdbId }
+        assertEquals(2, backup.size)
+        assertEquals("https://www.themoviedb.org/movie/4243", backup.single { it.notes == "Film" }.detailsURL)
+        repository.deleteEntries(dao.getAllOnce().filter { it.tmdbId == tv.tmdbId }.map { it.id })
+        repository.importLibrary(AniShelfExport(entries = backup))
+        val restored = dao.getAllOnce().filter { it.tmdbId == tv.tmdbId }
+        assertEquals(mapOf("movie" to "Film", "tv" to "TV"), restored.associate { it.mediaType to it.notes })
+        repository.deleteEntries(restored.map { it.id })
+    }
+
+    @Test fun splittingKeepsSpecialsWithOnlyRestoredProgressOrCachedEpisodes() = runBlocking {
+        val app = RuntimeEnvironment.getApplication() as AniShelfApp
+        val dao = app.container.db.entryDao()
+        val repository = app.container.repository
+        repository.importLibrary(AniShelfExport(entries = listOf(
+            ExportEntry(title = "Restored", tmdbId = 801, androidEpisodeWatchBaselineV1 = mapOf(0 to 2)),
+        )))
+        val cache = """[{"seasonNumber":0,"number":1,"title":"Special"}]"""
+        dao.insert(EntryEntity(dedupeKey = "cached", title = "Cached", tmdbId = 802, episodesJson = cache))
+        val catalog = listOf(SeasonSummary(1, "S1", 5))
+        for (id in listOf(801, 802)) {
+            repository.removeSearchSeason(id, 1, catalog)
+            assertEquals(listOf(0), dao.seriesEntries(id).map { it.seasonNumber })
+        }
+        assertEquals(2, dao.seriesEntries(801).single().currentEpisode)
+        assertEquals(1, dao.seriesEntries(802).single().totalEpisodes)
+        repository.deleteEntries((dao.seriesEntries(801) + dao.seriesEntries(802)).map { it.id })
+    }
+
     @Test fun removingSeasonSplitsWholeAndKeepsOtherSeasonsAndTheirData() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as AniShelfApp
         val db = app.container.db
@@ -288,7 +371,10 @@ class SearchHubTest {
         dao.update(requireNotNull(dao.getById(first)).copy(currentEpisode = 0))
         db.episodeWatchDao().put(listOf(EpisodeWatch(original, 3, 5, true, 8)))
         db.episodeFavoriteDao().add(EpisodeFavoriteEntity(original, 3, 5))
-        db.episodeNoteDao().upsertAll(listOf(EpisodeNoteEntity(original, 3, 5, "Third season", 9)))
+        db.episodeNoteDao().upsertAll(listOf(
+            EpisodeNoteEntity(original, 3, 5, "Third season", 9),
+            EpisodeNoteEntity(original, 0, 0, "Work note", 10),
+        ))
         val catalog = (1..3).map { SeasonSummary(it, "Season $it", 10) }
 
         repository.removeSearchSeason(7242, 2, catalog)
@@ -300,6 +386,7 @@ class SearchHubTest {
         assertEquals(setOf(1, 3), seasons.keys)
         assertEquals("Series review", seasons.getValue(1).notes)
         assertEquals(first, seasons.getValue(1).id)
+        assertEquals("Work note", db.episodeNoteDao().getFor(first).single().text)
         assertEquals(0, seasons.getValue(1).currentEpisode)
         assertEquals(7243, dao.getById(unrelated)?.tmdbId)
         val third = seasons.getValue(3)

@@ -273,6 +273,7 @@ class LibraryRepository(
         status: WatchStatus = WatchStatus.PLANNED,
     ): Long =
         db.withTransaction {
+            require(season == null || hit.mediaType == "tv")
             val animeType = when {
                 hit.mediaType == "movie" -> "movie"
                 season != null -> "season"
@@ -284,9 +285,12 @@ class LibraryRepository(
                 hit.title
             }
             val seasonNumber = season?.seasonNumber
-            entries.findByTmdbIdentity(hit.tmdbId, animeType, seasonNumber)?.let {
-                return@withTransaction it.id
+            val existing = if (seasonNumber == null) {
+                entries.findWholeWork(hit.tmdbId, hit.mediaType)
+            } else {
+                entries.findByTmdbIdentity(hit.tmdbId, hit.mediaType, animeType, seasonNumber)
             }
+            if (existing != null) return@withTransaction existing.id
             val key = availableDedupeKey(dedupeKey(title, animeType, seasonNumber), hit.tmdbId)
             val now = System.currentTimeMillis()
             entries.insert(
@@ -567,15 +571,16 @@ class LibraryRepository(
                 }
             }
             list.forEachIndexed { index, item ->
-                val mediaType = if (item.animeType == "movie") "movie" else "tv"
                 val key = dedupeKey(item.title, item.animeType, item.seasonNumber)
-                val tmdbId = item.tmdbId ?: item.detailsURL?.let {
-                    Regex("""^https?://(?:www\.)?themoviedb\.org/(?:tv|movie)/(\d+)""").find(it)?.groupValues?.get(1)?.toIntOrNull()
-                }
+                val link = item.detailsURL?.let { TMDB_DETAILS_URL.find(it)?.groupValues }
+                val linkedId = link?.get(2)?.toIntOrNull()
+                val tmdbId = item.tmdbId ?: linkedId
+                val mediaType = link?.get(1)?.takeIf { linkedId == tmdbId }
+                    ?: if (item.animeType == "movie") "movie" else "tv"
                 val existing = tmdbId?.let {
-                    entries.findByTmdbIdentity(it, item.animeType, item.seasonNumber)
+                    entries.findByTmdbIdentity(it, mediaType, item.animeType, item.seasonNumber)
                 } ?: entries.findByDedupeKey(key)?.takeIf {
-                    tmdbId == null || it.tmdbId == null || it.tmdbId == tmdbId
+                    tmdbId == null || it.tmdbId == null || (it.tmdbId == tmdbId && it.mediaType == mediaType)
                 }
                 val localWatch = if (existing != null && item.androidEpisodeWatch.isNotEmpty()) {
                     watch.records(existing.id)
@@ -590,7 +595,7 @@ class LibraryRepository(
                     releaseDate = item.releaseDate ?: existing?.releaseDate,
                     animeType = item.animeType,
                     seasonNumber = item.seasonNumber,
-                    mediaType = mediaType,
+                    mediaType = if (tmdbId == null && existing != null) existing.mediaType else mediaType,
                     score = item.score?.takeIf(Double::isFinite)?.let {
                         (it * if (payload.scoreScale == 10) 1.0 else 2.0).coerceIn(0.0, 10.0)
                     },
@@ -851,9 +856,8 @@ class LibraryRepository(
                     tmdbSeasonId = entry.tmdbSeasonId ?: MetadataCodec.seasons(entry)
                         .firstOrNull { it.seasonNumber == entry.seasonNumber }?.tmdbSeasonId,
                     detailsURL = entry.tmdbId?.let {
-                        val type = if (entry.animeType == "movie") "movie" else "tv"
-                        "https://www.themoviedb.org/$type/$it" +
-                            (entry.seasonNumber?.let { season -> "/season/$season" } ?: "")
+                        "https://www.themoviedb.org/${entry.mediaType}/$it" +
+                            (entry.seasonNumber?.takeUnless { entry.isTmdbMovie }?.let { season -> "/season/$season" } ?: "")
                     },
                     posterPath = entry.posterPath,
                     backdropPath = entry.backdropPath,
@@ -1000,6 +1004,19 @@ class LibraryRepository(
         scheduleImageCleanup()
     }
 
+    internal suspend fun removeSearchEntries(confirmed: List<EntryEntity>) = withNotebookLock {
+        db.withTransaction {
+            // A rematch or restore can change the work behind an open confirmation dialog.
+            for (entry in confirmed) {
+                val current = checkNotNull(entries.getById(entry.id))
+                check(current.mediaType == entry.mediaType && current.tmdbId == entry.tmdbId &&
+                    current.animeType == entry.animeType && current.seasonNumber == entry.seasonNumber)
+                deleteEntryRows(current.id)
+            }
+        }
+        scheduleImageCleanup()
+    }
+
     private suspend fun deleteEntryRows(id: Long) {
         notes.deleteFor(id)
         favorites.deleteFor(id)
@@ -1040,16 +1057,19 @@ class LibraryRepository(
         val categoryIds = categories.idsForEntry(series.id)
         val known = (catalog + MetadataCodec.seasons(series)).distinctBy { it.seasonNumber }
             .associateBy { it.seasonNumber }
-        val seasonNumbers = (known.keys + watched.keys + episodeNotes.keys + episodeFavorites.keys +
+        // A work-level note uses (0, 0). Only numbered notes establish a specials season.
+        val notedSeasons = episodeNotes.filter { (season, notes) ->
+            season != 0 || notes.any { it.episodeNumber > 0 }
+        }.keys
+        val seasonNumbers = (known.keys + watched.keys + notedSeasons + episodeFavorites.keys +
             episodes.keys + MetadataCodec.seasonProgress(series).keys +
             if (series.currentEpisode != null) setOf(series.seasonNumber ?: 1) else emptySet())
-            .filter { it >= 0 && it != excluded && (it > 0 || it in known || it in watched ||
-                it in episodeFavorites || episodeNotes[it].orEmpty().any { note -> note.episodeNumber > 0 }) }
+            .filter { it >= 0 && it != excluded }
             .sorted()
         for ((index, number) in seasonNumbers.withIndex()) {
             val season = known[number]
             val title = "${series.title} 第${number}季"
-            val existing = entries.findByTmdbIdentity(tmdbId, "season", number)
+            val existing = entries.findByTmdbIdentity(tmdbId, "tv", "season", number)
             val progress = series.progressForSeason(number)
             val episodeCount = season?.episodeCount?.takeIf { it > 0 } ?: episodes[number]?.size
             val base = existing ?: series.copy(
@@ -1182,6 +1202,8 @@ class LibraryRepository(
     }
 
     private companion object {
+        val TMDB_DETAILS_URL = Regex("""^https?://(?:www\.)?themoviedb\.org/(tv|movie)/(\d+)""")
+
         /** 元数据缓存 7 天，过期后进详情页会静默刷新 */
         const val METADATA_TTL_MILLIS = 7L * 24 * 60 * 60 * 1000
     }
