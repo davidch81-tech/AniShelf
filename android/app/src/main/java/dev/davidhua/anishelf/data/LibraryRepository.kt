@@ -210,25 +210,39 @@ class LibraryRepository(
 
     private suspend fun pruneImages() {
         val images = notebookImages ?: return
+        val pending = images.cameraDrafts.pendingImageIds()
         val stored = images.storedIds()
         if (stored.isEmpty()) return
         val saved = notebookImageIds(notes.textsWithImages().asSequence())
-        draftImages.unused(stored, saved).forEach(images::remove)
+        draftImages.unused(stored, saved + pending).forEach(images::remove)
     }
 
-    internal fun scheduleImageCleanup(finishedDraft: Any? = null) {
+    internal suspend fun cleanupImages(finishedDraft: Any? = null, finishedCapture: String? = null) = withNotebookLock {
+        if (finishedDraft != null) draftImages.release(finishedDraft)
+        if (finishedCapture != null) notebookImages?.cameraDrafts?.remove(finishedCapture)
+        pruneImages()
+    }
+
+    internal fun scheduleImageCleanup(finishedDraft: Any? = null, finishedCapture: String? = null) {
         cleanupScope.launch {
             try {
-                notebookMutex.withLock {
-                    if (finishedDraft != null) draftImages.release(finishedDraft)
-                    pruneImages()
-                }
+                cleanupImages(finishedDraft, finishedCapture)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
                 android.util.Log.w("Notebook", "Image cleanup deferred", error)
             }
         }
+    }
+
+    internal suspend fun saveCameraDraft(capture: String, pages: List<CameraDraftPage>) = withNotebookLock {
+        checkNotNull(notebookImages).cameraDrafts.save(capture, pages)
+    }
+
+    internal suspend fun restoreCameraDraft(capture: String, owner: Any) = withNotebookLock {
+        val pages = checkNotNull(notebookImages).cameraDrafts.read(capture)
+        draftImages.retain(owner, notebookImageIds(pages.asSequence().map { it.text }))
+        pages
     }
 
     internal suspend fun addDraftImage(owner: Any, uri: Uri): String = withNotebookLock {

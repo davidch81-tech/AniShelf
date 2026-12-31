@@ -13,6 +13,9 @@ import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 
 internal val notebookImagePattern =
@@ -25,6 +28,7 @@ internal fun validNotebookImageSize(width: Int, height: Int): Boolean =
 class NotebookImages(context: Context) {
     private val app = context.applicationContext
     private val folder = app.filesDir.resolve("notebook-images")
+    internal val cameraDrafts = CameraDraftStore(app.noBackupFilesDir.resolve("notebook-camera-drafts"))
 
     internal fun file(id: String): File {
         require(id.matches(Regex("[0-9a-f]{32}")))
@@ -123,6 +127,52 @@ class NotebookImages(context: Context) {
 private const val MaxImageBytes = 2 * 1024 * 1024
 private const val MaxBackupBytes = 32L * 1024 * 1024
 private val storedImageName = Regex("""([0-9a-f]{32})\.jpg(?:\.bak|\.new)?""")
+
+@Serializable
+internal data class CameraDraftPage(
+    val season: Int,
+    val episode: Int,
+    val text: String,
+    val selectionStart: Int,
+    val selectionEnd: Int,
+)
+
+// Accessed under the repository's notebook lock, including during startup cleanup.
+internal class CameraDraftStore(private val directory: File) {
+    private fun file(capture: String) = directory.resolve("$capture.json")
+
+    fun save(capture: String, pages: List<CameraDraftPage>) {
+        directory.mkdirs()
+        val pending = directory.resolve("$capture.tmp")
+        try {
+            pending.writeText(Json.encodeToString(pages))
+            check(pending.renameTo(file(capture)))
+        } finally {
+            pending.delete()
+        }
+    }
+
+    fun read(capture: String): List<CameraDraftPage> = Json.decodeFromString(file(capture).readText())
+
+    fun remove(capture: String) {
+        file(capture).delete()
+    }
+
+    fun pendingImageIds(now: Long = System.currentTimeMillis()): Set<String> {
+        // Abandoned captures expire with the camera output after a day.
+        val cutoff = now - 24 * 60 * 60 * 1000L
+        return buildSet {
+            for (snapshot in directory.listFiles().orEmpty()) {
+                if (snapshot.lastModified() < cutoff || snapshot.extension == "tmp") {
+                    snapshot.delete()
+                } else if (snapshot.extension == "json") {
+                    val pages = read(snapshot.nameWithoutExtension)
+                    addAll(notebookImageIds(pages.asSequence().map { it.text }))
+                }
+            }
+        }
+    }
+}
 
 // A draft may move an image across pages or restore it from undo history.
 internal class DraftImages {

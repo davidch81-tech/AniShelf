@@ -28,6 +28,7 @@ The interaction baseline is the 0.2.51 build (version code 95), with the compact
 - Preserve the Library Notebook entry, the launcher Notebook shortcut, the work Notebook tile, and the in-page Episode Note entry. The library notebook keeps search, per-work grouping, and recent edits. Preserve viewing and editing for work-level and season/episode notes.
 - Both Insert Image controls open the same chooser with Take Photo and Import from Photos. The photo picker and system camera feed the existing attachment pipeline and insert into the active draft. A cancelled or failed external action leaves the text and existing images intact and reports failures without clearing the draft.
 - Keep camera output temporary. Apply EXIF orientation before storing the imported attachment. Saved attachments remain readable after temporary files are deleted and survive export and restore. Preserve references while any saved note or draft uses an attachment.
+- If Android reclaims the app process while the camera is open, restore all dirty pages and their images on success or cancellation. Insert a successful capture at the restored selection in the active draft.
 - Preserve read, edit, save, discard, and Back behavior. Do not silently discard a dirty draft when an external shortcut brings the app to the foreground. Saved notes must reopen under the same work and episode association.
 
 ## Launch and data invariants

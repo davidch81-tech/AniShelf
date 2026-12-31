@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import coil.compose.AsyncImage
 import dev.davidhua.anishelf.AniShelfApp
+import dev.davidhua.anishelf.data.CameraDraftPage
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.EpisodeNoteEntity
 import dev.davidhua.anishelf.data.MetadataCodec
@@ -107,12 +108,31 @@ class NotebookViewModel(app: Application, state: SavedStateHandle) : AndroidView
 
     internal suspend fun addImage(uri: android.net.Uri) = repo.addDraftImage(imageOwner(), uri)
 
+    internal suspend fun saveCameraDraft(capture: String) {
+        val pages = drafts.map { (page, value) ->
+            CameraDraftPage(page.season, page.episode, value.text, value.selection.start, value.selection.end)
+        }
+        repo.saveCameraDraft(capture, pages)
+    }
+
+    internal suspend fun restoreCameraDraft(capture: String) {
+        if (drafts.isNotEmpty()) return
+        for (page in repo.restoreCameraDraft(capture, imageOwner())) {
+            drafts[NotePage(page.season, page.episode)] =
+                TextFieldValue(page.text, TextRange(page.selectionStart, page.selectionEnd))
+        }
+    }
+
+    internal fun finishCapture(capture: String) {
+        repo.scheduleImageCleanup(finishedCapture = capture)
+    }
+
     internal fun retainImages(text: String) {
         if ("anishelf-image:" in text) repo.retainDraftImages(imageOwner(), text)
     }
 
     internal fun finishDraft() {
-        draftOwner?.let(repo::scheduleImageCleanup)
+        draftOwner?.let { repo.scheduleImageCleanup(finishedDraft = it) }
         draftOwner = null
     }
 
@@ -175,7 +195,7 @@ fun NotebookScreen(
     var confirmExit by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var captureName by rememberSaveable { mutableStateOf<String?>(null) }
-    var captured by rememberSaveable { mutableStateOf(false) }
+    var captureResult by rememberSaveable { mutableStateOf<Boolean?>(null) }
     var importing by remember { mutableStateOf(false) }
     var addMenu by remember { mutableStateOf(false) }
     val dirty = vm.drafts.isNotEmpty()
@@ -323,32 +343,51 @@ fun NotebookScreen(
         }
     }
     val cameraDir = context.cacheDir.resolve("notebook-camera")
-    fun clearCapture() {
-        captureName?.let { cameraDir.resolve(it).delete() }
+    fun clearCapture(name: String) {
+        cameraDir.resolve(name).delete()
+        vm.finishCapture(name)
         captureName = null
-        captured = false
+        captureResult = null
     }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-        if (success) captured = true else clearCapture()
+        captureResult = success
     }
     fun takePhoto() {
-        try {
-            cameraDir.mkdirs()
-            val file = File.createTempFile("note-", ".jpg", cameraDir)
-            captureName = file.name
-            camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.notebook-share", file))
-        } catch (_: Exception) {
-            clearCapture()
-            report("无法打开相机，草稿已保留")
+        importing = true
+        scope.launch {
+            var output: File? = null
+            try {
+                cameraDir.mkdirs()
+                val file = File.createTempFile("note-", ".jpg", cameraDir)
+                output = file
+                vm.saveCameraDraft(file.name)
+                captureName = file.name
+                camera.launch(FileProvider.getUriForFile(context, "${context.packageName}.notebook-share", file))
+                output = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                report("无法打开相机，草稿已保留")
+            } finally {
+                output?.let { clearCapture(it.name) }
+                importing = false
+            }
         }
     }
-    // The result may arrive before the note has reloaded after activity recreation.
-    LaunchedEffect(captured, ready, page) {
+    // A cancelled camera can also return to a new process with an empty ViewModel.
+    LaunchedEffect(captureResult, ready, page) {
         val name = captureName ?: return@LaunchedEffect
-        if (captured && ready && page != null) {
-            insertImage(android.net.Uri.fromFile(cameraDir.resolve(name)), page)
-            clearCapture()
+        val success = captureResult ?: return@LaunchedEffect
+        if (success && !ready) return@LaunchedEffect
+        try {
+            vm.restoreCameraDraft(name)
+            if (success && page != null) insertImage(android.net.Uri.fromFile(cameraDir.resolve(name)), page)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            report("无法恢复拍照前的笔记草稿")
         }
+        clearCapture(name)
     }
 
     val pageHeader: @Composable () -> Unit = {
@@ -590,7 +629,7 @@ fun NotebookScreen(
                     if (entry.animeType != "movie") Icon(Icons.Outlined.ExpandMore, "关联分集")
                 }
                 if (associatedExpanded) pageHeader()
-                if (importing || captured) TaskProgress("正在导入插图")
+                if (importing || captureResult == true) TaskProgress("正在导入插图")
                 key(page, sourceMode) {
                     parts.forEachIndexed { index, part ->
                         key(index, part.imageId != null) {

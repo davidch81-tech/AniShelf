@@ -1,7 +1,13 @@
 package dev.davidhua.anishelf.data
 
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.exifinterface.media.ExifInterface
-
+import androidx.lifecycle.SavedStateHandle
+import dev.davidhua.anishelf.AniShelfApp
+import dev.davidhua.anishelf.ui.NotePage
+import dev.davidhua.anishelf.ui.NotebookViewModel
+import dev.davidhua.anishelf.ui.insertNotebookBlock
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
@@ -185,6 +191,41 @@ class NotebookDataTest {
 @org.robolectric.annotation.Config(sdk = [35])
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class NotebookCaptureTest {
+    @Test fun cameraDraftSurvivesStartupCleanupAndReturnsToTheEditor() = kotlinx.coroutines.runBlocking {
+        val app = org.robolectric.RuntimeEnvironment.getApplication() as AniShelfApp
+        val images = app.container.notebookImages
+        val repo = app.container.repository
+        val capture = "note-test.jpg"
+        val image = "0123456789abcdef0123456789abcdef"
+        val orphan = "a".repeat(32)
+        val episode = NotePage(0, 3)
+        val review = TextFieldValue("未保存的总评")
+        val draft = TextFieldValue("上文\n![插图](anishelf-image:$image)\n下文", TextRange(2, 1))
+        fun editor() = NotebookViewModel(app, SavedStateHandle(mapOf("id" to 42L)))
+        val original = editor()
+        original.drafts[NotePage()] = review
+        original.drafts[episode] = draft
+        original.saveCameraDraft(capture)
+
+        // At startup the files exist but there are no in-memory owners yet.
+        images.file(image).parentFile!!.mkdirs()
+        images.file(image).writeText("attachment")
+        images.file(orphan).writeText("unused")
+        repo.cleanupImages()
+        assertEquals(setOf(image), images.storedIds())
+
+        val restored = editor()
+        restored.restoreCameraDraft(capture)
+        repo.cleanupImages(finishedCapture = capture)
+        assertEquals(emptySet<String>(), images.cameraDrafts.pendingImageIds())
+        assertEquals("attachment", images.file(image).readText())
+        assertEquals(original.drafts.toMap(), restored.drafts.toMap())
+        val photo = "![插图](anishelf-image:${"b".repeat(32)})"
+        val inserted = insertNotebookBlock(restored.drafts.getValue(episode), photo)
+        assertEquals("上文\n$photo\n![插图](anishelf-image:$image)\n下文", inserted.text)
+        restored.finishDraft()
+    }
+
     @Test fun portraitCaptureIsReadableAndUprightAfterRemovingTheTemporaryFile() = kotlinx.coroutines.runBlocking {
         val context = org.robolectric.RuntimeEnvironment.getApplication()
         val directory = context.cacheDir.resolve("notebook-camera").apply { mkdirs() }
