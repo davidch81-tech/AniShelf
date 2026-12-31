@@ -873,14 +873,14 @@ class LibraryRepository(
         )
     }
 
-    suspend fun deleteAll() = withNotebookLock {
+    suspend fun deleteAll(): Boolean = withNotebookLock {
         db.withTransaction {
             favorites.deleteAll()
             categories.deleteAllRefs()
             notes.deleteAll()
             entries.deleteAll()
         }
-        scheduleImageCleanup()
+        notebookImages?.clearLibraryFiles() ?: true
     }
 
     // ---------------------------------------------------------------- 修改

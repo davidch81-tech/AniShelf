@@ -354,7 +354,7 @@ fun NotebookScreen(
             }
         }
     }
-    val cameraDir = context.cacheDir.resolve("notebook-camera")
+    val cameraDir = vm.images.cameraDirectory
     fun clearCapture(name: String) {
         cameraDir.resolve(name).delete()
         vm.finishCapture(name)

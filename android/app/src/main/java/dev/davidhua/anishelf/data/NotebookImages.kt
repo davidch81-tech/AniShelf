@@ -29,7 +29,21 @@ internal fun validNotebookImageSize(width: Int, height: Int): Boolean =
 class NotebookImages(context: Context) {
     private val app = context.applicationContext
     private val folder = app.filesDir.resolve("notebook-images")
-    internal val cameraDrafts = CameraDraftStore(app.noBackupFilesDir.resolve("notebook-camera-drafts"))
+    private val cameraDraftDirectory = app.noBackupFilesDir.resolve("notebook-camera-drafts")
+    internal val cameraDirectory = app.cacheDir.resolve("notebook-camera")
+    internal val cameraDrafts = CameraDraftStore(cameraDraftDirectory)
+
+    internal fun clearLibraryFiles(): Boolean {
+        var cleared = true
+        for (directory in listOf(cameraDraftDirectory, cameraDirectory, folder)) {
+            try {
+                if (!directory.deleteRecursively()) cleared = false
+            } catch (_: SecurityException) {
+                cleared = false
+            }
+        }
+        return cleared
+    }
 
     internal fun file(id: String): File {
         require(id.matches(Regex("[0-9a-f]{32}")))

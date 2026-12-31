@@ -193,20 +193,30 @@ class NotebookDataTest {
 @org.robolectric.annotation.Config(sdk = [35])
 @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class NotebookCaptureTest {
-    @Test fun deletingTheLibrarySucceedsWhenACameraDraftCannotBeRead() = kotlinx.coroutines.runBlocking {
+    @Test fun deletingTheLibraryClearsCameraDraftsAndImagesWithoutReadingCheckpoints() = kotlinx.coroutines.runBlocking {
         val app = org.robolectric.RuntimeEnvironment.getApplication() as AniShelfApp
+        val repo = app.container.repository
+        val images = app.container.notebookImages
         val entries = app.container.db.entryDao()
         val id = entries.insert(EntryEntity(dedupeKey = "delete-all", title = "Delete all"))
-        val directory = app.noBackupFilesDir.resolve("notebook-camera-drafts").apply { mkdirs() }
+        val capture = "note-pending.jpg"
+        val imageId = "a".repeat(32)
+        repo.saveCameraDraft(capture, listOf(CameraDraftPage(1, 0, "![插图](anishelf-image:$imageId)", 0, 0)))
+        val directory = app.noBackupFilesDir.resolve("notebook-camera-drafts")
         directory.resolve("note-unreadable.jpg.json").writeText("invalid checkpoint")
-        val image = app.container.notebookImages.file("a".repeat(32))
-        image.parentFile!!.mkdirs()
-        image.writeText("attachment")
+        val photo = images.cameraDirectory.apply { mkdirs() }.resolve(capture)
+        photo.writeText("temporary photo")
+        val attachment = images.file(imageId).apply { parentFile!!.mkdirs() }
+        attachment.writeText("draft attachment")
+        val orphan = images.file("b".repeat(32))
+        orphan.writeText("unreferenced attachment")
 
-        app.container.repository.deleteAll()
+        assertTrue(repo.deleteAll())
 
         assertEquals(null, entries.getById(id))
-        assertTrue(image.isFile)
+        assertTrue(directory.listFiles().isNullOrEmpty())
+        assertTrue(images.cameraDirectory.listFiles().isNullOrEmpty())
+        assertTrue(images.storedIds().isEmpty())
     }
 
     @Test fun cameraDraftSurvivesStartupCleanupAndReturnsToTheEditor() = kotlinx.coroutines.runBlocking {

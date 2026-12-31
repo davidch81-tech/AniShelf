@@ -815,9 +815,9 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 val armed = repository.entriesWithAirTimes()
-                repository.deleteAll()
+                val filesCleared = repository.deleteAll()
                 armed.forEach { ReminderScheduler.cancelEntry(getApplication(), it.id) }
-                _events.emit("已删除所有已保存动画")
+                _events.emit(if (filesCleared) "已删除所有已保存动画" else "资料库已清空，但部分笔记文件无法删除")
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (_: Exception) {
