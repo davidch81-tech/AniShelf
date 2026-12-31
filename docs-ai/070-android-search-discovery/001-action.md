@@ -1,6 +1,6 @@
 # 070 — Android search and discovery: Action log
 
-**Status** — In progress. The current Android validation build is 0.3.4.13 (version code 114).
+**Status** — In progress. The current Android validation build is 0.3.4.14 (version code 115).
 
 ## Timeline
 
@@ -129,6 +129,14 @@ All six new regression tests failed before the fixes and passed afterward. The c
 Removing a local-only season now preserves other seasons' edits under independent IDs. Restore checks years and season IDs across separate imports. Splits and refreshes fill missing season metadata and episode dates from compatible caches. Refresh replaces a recognizable parent poster and avoids copying the series episode total into a season. See the [review checklist](009-season-restore-and-cache-coverage.md).
 
 Five regression tests reproduced the five reported failures on 0.3.4.12. An additional test covers a season ID available only in the cached directory. The clean Debug build passed 193 tests with no skips. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.12. Live TMDb data and physical-device alarm delivery still require verification.
+
+## Android 0.3.4.14
+
+Restore assigns each backup row a separate destination and uses episode data to distinguish otherwise ambiguous local records. A conflicting refresh preserves the saved season identity. Removing one season clears sibling edits for that season and keeps work notes when removing specials. A conflicting split rolls back. A compatible split fills missing season fields on existing entries. Artwork refresh checks the prior directory, and alarm replacement handles same-day schedule changes and the daily fallback independently.
+
+Eight tests reproduced the reported defects on 0.3.4.13. Three further tests cover reversing a backup distinguished by episode edits, removing specials and replacing a parent premiere year. The [combined-operation checklist](009-season-restore-and-cache-coverage.md#combined-operations-added-in-03414) records these scenarios.
+
+The clean Debug build passed 204 tests with no skips. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.13. Robolectric checked the scheduled trigger and daily fallback. Device delivery and live TMDb remain open.
 
 ## Open work
 

@@ -147,6 +147,9 @@ interface EpisodeNoteDao {
     @Query("SELECT COUNT(DISTINCT entryId) FROM episode_notes WHERE text != ''")
     fun observeEntryCountWithNotes(): Flow<Int>
 
+    @Query("DELETE FROM episode_notes WHERE entryId = :entryId AND seasonNumber = :season AND (:season != 0 OR episodeNumber != 0)")
+    suspend fun deleteSeason(entryId: Long, season: Int)
+
     @Query("DELETE FROM episode_notes WHERE entryId = :entryId")
     suspend fun deleteFor(entryId: Long)
 
@@ -244,6 +247,9 @@ interface EpisodeFavoriteDao {
 
     @Query("DELETE FROM episode_favorites WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber = :episode")
     suspend fun remove(entryId: Long, season: Int, episode: Int)
+
+    @Query("DELETE FROM episode_favorites WHERE entryId = :entryId AND seasonNumber = :season")
+    suspend fun deleteSeason(entryId: Long, season: Int)
 
     @Query("DELETE FROM episode_favorites WHERE entryId = :entryId")
     suspend fun deleteFor(entryId: Long)

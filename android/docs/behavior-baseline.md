@@ -43,6 +43,9 @@ The interaction baseline is the 0.2.51 build (version code 95), with the compact
 - When enabled, weekly animated trends appear in the collapsed, blank TMDb view. The expanded view shows search history and suggestions. Tapping a TMDb result, suggestion, or trend poster opens a preview.
 - Manage lists individual seasons and the whole-work option. Adding an unsaved season updates the list. Removing a saved season requires confirmation. If it belonged to a whole-series entry, split the remaining seasons into independent entries in the same transaction and retain their episode marks, notes, favorites, and categories.
 - Removing a standalone season preserves edits made for other seasons through its episode browser. A retained season opens at its own number offline and keeps confirmed reminders under its saved ID. Use the selected season's artwork and premiere date when available.
+- Removing a linked season clears its edits under sibling entries, including legacy progress. Preserve work-level notes when removing specials. Conflicting season IDs cancel the entire split.
+- Each row in one restore must have its own destination. Reject a conflicting metadata refresh before it overwrites a saved season's identity.
+- Keep the daily alarm distinct from entry reminders. For same-day rescheduling, choose a future time before replacing an alarm.
 - For a season without a TMDb link, keep other seasons' edits in independent local entries. A same-title work alone cannot establish ownership.
 - Fill incomplete season summaries and missing episode dates from compatible caches. Replace recognizable parent artwork with season artwork during refresh.
 - Automatic matching and backup restore must keep conflicting same-title editions separate. Check season IDs and years even across separate imports. A later season may legitimately have a different year from its parent series.

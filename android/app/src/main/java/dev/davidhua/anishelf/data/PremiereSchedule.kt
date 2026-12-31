@@ -78,7 +78,9 @@ internal fun EntryEntity.withSeasonAirings(
     val next = series.takeIf { it.nextAirSeason == seasonNumber }
         ?: existing?.takeIf { it.nextAirSeason == seasonNumber }
     val cached = AiringCodec.decode(existing?.upcomingAirJson).filter { it.season == seasonNumber }
-    val merged = (airings + cached).distinct().sortedBy { it.startsAtMillis }
+    // An earlier airing on the same date must not mask a rescheduled future premiere.
+    val now = System.currentTimeMillis()
+    val merged = (airings + cached).filter { it.startsAtMillis > now }.distinct().sortedBy { it.startsAtMillis }
     val projected = copy(
         nextAirSeason = next?.nextAirSeason,
         nextAirEpisode = next?.nextAirEpisode,
@@ -90,9 +92,7 @@ internal fun EntryEntity.withSeasonAirings(
             airReminderMuted != true && series.wantsAiringReminder()),
         airReminderLeadMinutes = airReminderLeadMinutes ?: series.airReminderLeadMinutes,
     )
-    val now = System.currentTimeMillis()
-    val upcoming = projected.premiereSchedule(LocalDate.now()).mapNotNull { it.atMillis }
-        .filter { it > now }.minOrNull()
+    val upcoming = projected.premiereSchedule(LocalDate.now()).mapNotNull { it.atMillis }.minOrNull()
     return projected.copy(nextAirAtMillis = upcoming)
 }
 

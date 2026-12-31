@@ -21,6 +21,7 @@ import java.time.ZoneId
  */
 object ReminderScheduler {
     const val EXTRA_ENTRY_ID = "entryId"
+    private const val DAILY_REQUEST = 1201
 
     fun scheduleDailyFallback(context: Context) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
@@ -96,15 +97,20 @@ object ReminderScheduler {
         PendingIntent.getBroadcast(
             context,
             (entryId and 0x7FFFFFFF).toInt(),
-            Intent(context, ReminderReceiver::class.java)
-                .putExtra(EXTRA_ENTRY_ID, entryId),
+            Intent(context, ReminderReceiver::class.java).apply {
+                // Preserve existing alarm identities except where request codes can collide.
+                if (entryId == DAILY_REQUEST.toLong() || entryId > Int.MAX_VALUE) {
+                    action = "dev.davidhua.anishelf.reminder.ENTRY.$entryId"
+                }
+                putExtra(EXTRA_ENTRY_ID, entryId)
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
     private fun dailyPendingIntent(context: Context): PendingIntent =
         PendingIntent.getBroadcast(
             context,
-            1201,
+            DAILY_REQUEST,
             Intent(context, ReminderReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

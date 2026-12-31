@@ -48,6 +48,9 @@ interface EpisodeWatchDao {
     @Query("SELECT * FROM episode_watch WHERE entryId = :id")
     suspend fun records(id: Long): List<EpisodeWatch>
 
+    @Query("DELETE FROM episode_watch WHERE entryId = :id AND season = :season")
+    suspend fun deleteSeason(id: Long, season: Int)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(records: List<EpisodeWatch>)
 }

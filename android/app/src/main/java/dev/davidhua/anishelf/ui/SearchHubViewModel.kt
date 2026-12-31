@@ -1,5 +1,6 @@
 package dev.davidhua.anishelf.ui
 
+import dev.davidhua.anishelf.data.SeasonIdentityConflict
 import dev.davidhua.anishelf.data.SeasonSummary
 import kotlinx.coroutines.CancellationException
 import android.app.Application
@@ -252,6 +253,8 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
                 _events.emit("已从资料库移除")
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: SeasonIdentityConflict) {
+                _events.emit("季度资料冲突，已取消移除。请检查作品的 TMDb 匹配。")
             } catch (_: Exception) {
                 _events.emit("移除失败，资料库未变更")
             } finally {
