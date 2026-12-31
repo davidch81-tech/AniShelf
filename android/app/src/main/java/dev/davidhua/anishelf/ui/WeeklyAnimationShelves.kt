@@ -58,7 +58,8 @@ internal fun WeeklyAnimationShelves(
                     "请先填写 TMDb API Key", shelf, "打开设置", onSettings,
                 )
                 WeeklyAnimation.Issue.NETWORK -> WeeklyStatus(
-                    "本周热门加载失败", shelf, "重试", onRetry,
+                    if (hits.isEmpty()) "本周热门加载失败" else "本周热门未能完整刷新",
+                    shelf, "重试", onRetry,
                 )
                 null -> when {
                     shelf.loading && hits.isEmpty() ->

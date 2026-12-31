@@ -163,11 +163,50 @@ class SearchHubTest {
         }
         val tv = tmdb.weeklyAnimation(SearchType.SERIES, "ja-JP")
         val movies = tmdb.weeklyAnimation(SearchType.MOVIE, "zh-CN")
-        assertEquals(listOf(9, 4), tv.map { it.tmdbId })
-        assertEquals(listOf("tv", "tv"), tv.map { it.mediaType })
-        assertEquals(listOf("movie", "movie"), movies.map { it.mediaType })
+        assertEquals(listOf(9, 4), tv.hits.map { it.tmdbId })
+        assertEquals(listOf("tv", "tv"), tv.hits.map { it.mediaType })
+        assertEquals(listOf("movie", "movie"), movies.hits.map { it.mediaType })
         assertEquals(listOf("/3/trending/tv/week", "/3/trending/movie/week"), requests.map { it.encodedPath })
         assertEquals(listOf("ja-JP", "zh-CN"), requests.map { it.queryParameter("language") })
+    }
+
+    @Test fun weeklyTrendFillsTheShelfAcrossPagesAndKeepsTheFirstRank() = runBlocking {
+        val requested = mutableListOf<Int>()
+        val tmdb = client { url ->
+            val page = requireNotNull(url.queryParameter("page")).toInt()
+            requested.add(page)
+            val ids = if (page == 1) listOf(8, 4) else (1..20).toList()
+            val hits = ids.joinToString(",") { """{"id":$it,"title":"Film $it","genre_ids":[16]}""" }
+            """{"page":$page,"total_pages":5,"results":[{"id":100,"title":"Live","genre_ids":[18]},$hits]}"""
+        }
+
+        val batch = tmdb.weeklyAnimation(SearchType.MOVIE, "zh-CN")
+
+        assertTrue(batch.complete)
+        assertEquals(listOf(1, 2), requested)
+        assertEquals(listOf(8, 4) + (1..12).filterNot { it == 8 || it == 4 }, batch.hits.map { it.tmdbId })
+    }
+
+    @Test fun weeklyTrendKeepsTheFirstPageWhenAnotherPageFails() = runBlocking {
+        val tmdb = client { url ->
+            if (url.queryParameter("page") == "2") throw IOException("offline")
+            """{"page":1,"total_pages":3,"results":[{"id":8,"name":"Series","genre_ids":[16]}]}"""
+        }
+        val batch = tmdb.weeklyAnimation(SearchType.SERIES, "zh-CN")
+        assertFalse(batch.complete)
+        assertEquals(listOf(8), batch.hits.map { it.tmdbId })
+        assertFalse(WeeklyAnimationSnapshot(System.currentTimeMillis(), batch.hits).isFresh(System.currentTimeMillis()))
+    }
+
+    @Test fun weeklyTrendTreatsARepeatedPageAsAnIncompleteRefresh() = runBlocking {
+        val tmdb = client {
+            """{"page":1,"total_pages":4,"results":[{"id":8,"name":"Series","genre_ids":[16]}]}"""
+        }
+
+        val batch = tmdb.weeklyAnimation(SearchType.SERIES, "zh-CN")
+
+        assertFalse(batch.complete)
+        assertEquals(listOf(8), batch.hits.map { it.tmdbId })
     }
 
     @Test fun weeklyCacheKeepsIndependentSnapshotsOnFailureAndSkipsFreshRequests() = runBlocking {
@@ -176,7 +215,7 @@ class SearchHubTest {
         val now = System.currentTimeMillis()
         val hit = SearchHit(9, "tv", "Cached animation", null, null, null, 0.0)
         val stale = WeeklyAnimationSnapshot(now - TimeUnit.HOURS.toMillis(7), listOf(hit))
-        val freshEmpty = WeeklyAnimationSnapshot(now, emptyList())
+        val freshEmpty = WeeklyAnimationSnapshot(now, emptyList(), version = 2)
         cache.edit()
             .putString("week_tv_ja-JP", Json.encodeToString(stale))
             .putString("week_movie_ja-JP", Json.encodeToString(freshEmpty))

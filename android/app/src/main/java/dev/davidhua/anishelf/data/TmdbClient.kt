@@ -327,12 +327,35 @@ class TmdbClient(
         return emptyList()
     }
 
-    internal suspend fun weeklyAnimation(type: SearchType, language: String): List<SearchHit> {
+    internal suspend fun weeklyAnimation(type: SearchType, language: String): WeeklyAnimationBatch {
         require(type != SearchType.ALL)
-        val response = get("trending/${type.endpoint}/week", mapOf("language" to language))
-        if (response.arr("results") == null) throw IOException("TMDb 趋势响应缺少结果")
-        return parseSearchResults(response, type, animationOnly = true)
-            .distinctBy { it.tmdbId }
+        val hits = linkedMapOf<Int, SearchHit>()
+        val target = 12
+        for (page in 1..4) {
+            val response = try {
+                get("trending/${type.endpoint}/week", mapOf("language" to language, "page" to page.toString()))
+                    .also {
+                        if (it.arr("results") == null) throw IOException("TMDb 趋势响应缺少结果")
+                    }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (page == 1) throw error
+                return WeeklyAnimationBatch(hits.values.toList(), complete = false)
+            }
+            // If a host repeats page one, keep its ranking and leave the refresh retryable.
+            val reportedPage = response.int("page")
+            if (page > 1 && reportedPage != null && reportedPage != page) {
+                return WeeklyAnimationBatch(hits.values.toList(), complete = false)
+            }
+
+            for (hit in parseSearchResults(response, type, animationOnly = true)) {
+                hits.putIfAbsent(hit.tmdbId, hit)
+                if (hits.size == target) return WeeklyAnimationBatch(hits.values.toList())
+            }
+            if (page >= (response.int("total_pages") ?: 1)) break
+        }
+        return WeeklyAnimationBatch(hits.values.toList())
     }
 
     private fun parseSearchResults(

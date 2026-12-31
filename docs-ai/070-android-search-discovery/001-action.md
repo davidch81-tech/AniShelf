@@ -94,6 +94,12 @@ The work preview includes the localized genre names under the title and omits th
 
 Clean signed Debug assembly and all 169 automated tests passed. The APK uses version code 109. A fixture checks that animation is filtered while comedy and action survive. Physical-device layout remains unverified.
 
+## Android 0.3.4.9
+
+Weekly TV and movie charts now use bounded pagination, preserving ranked order and deduplicating repeated titles. Each shelf can show up to twelve animated works. The previous one-page cache remains visible while refreshing. A later-page failure keeps available titles and allows retry.
+
+Clean signed Debug assembly and all 171 automated tests passed. The APK uses version code 110. Fixture coverage checked pagination, ranking across duplicates, and later-page failure. Live pagination remains unverified.
+
 ## Open work
 
 The remaining [plan](000-plan.md#implementation-order-and-acceptance) covers recently viewed works, richer watch-state badges on keyword results. Live TMDb results, physical-device keyboard and back behavior, large fonts and an in-place device upgrade still need verification.

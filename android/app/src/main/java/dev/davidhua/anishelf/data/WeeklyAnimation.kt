@@ -7,9 +7,18 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
+internal data class WeeklyAnimationBatch(val hits: List<SearchHit>, val complete: Boolean = true)
+
+private const val WeeklyCacheVersion = 2
+
 @Serializable
-internal data class WeeklyAnimationSnapshot(val fetchedAt: Long, val hits: List<SearchHit>) {
-    fun isFresh(now: Long) = now - fetchedAt in 0 until 6 * 60 * 60 * 1000L
+internal data class WeeklyAnimationSnapshot(
+    val fetchedAt: Long,
+    val hits: List<SearchHit>,
+    val version: Int = 1,
+) {
+    fun isFresh(now: Long) =
+        version == WeeklyCacheVersion && now - fetchedAt in 0 until 6 * 60 * 60 * 1000L
 }
 
 internal data class WeeklyAnimation(
@@ -34,18 +43,31 @@ internal class WeeklyAnimationRepository(context: Context, private val tmdb: Tmd
             cached?.isFresh(System.currentTimeMillis()) == true -> emit(WeeklyAnimation(type, cached))
             else -> {
                 emit(WeeklyAnimation(type, cached, loading = true))
-                val fresh = try {
-                    val hits = tmdb.weeklyAnimation(type, language)
-                    WeeklyAnimationSnapshot(System.currentTimeMillis(), hits).also {
-                        cache.edit().putString(key, Json.encodeToString(it)).apply()
-                    }
+                val result = try {
+                    tmdb.weeklyAnimation(type, language)
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (_: Exception) {
                     null
                 }
-                if (fresh == null) emit(WeeklyAnimation(type, cached, WeeklyAnimation.Issue.NETWORK))
-                else emit(WeeklyAnimation(type, fresh))
+                if (result == null) {
+                    emit(WeeklyAnimation(type, cached, WeeklyAnimation.Issue.NETWORK))
+                } else {
+                    val fresh = WeeklyAnimationSnapshot(System.currentTimeMillis(), result.hits, WeeklyCacheVersion)
+                    if (result.complete) {
+                        cache.edit().putString(key, Json.encodeToString(fresh)).apply()
+                        emit(WeeklyAnimation(type, fresh))
+                    } else {
+                        val visible = if (result.hits.isEmpty() || cached != null && cached.hits.size > fresh.hits.size) {
+                            cached
+                        } else {
+                            fresh.copy(version = 1).also {
+                                cache.edit().putString(key, Json.encodeToString(it)).apply()
+                            }
+                        }
+                        emit(WeeklyAnimation(type, visible, WeeklyAnimation.Issue.NETWORK))
+                    }
+                }
             }
         }
     }
