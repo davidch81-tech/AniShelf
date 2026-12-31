@@ -42,6 +42,8 @@ The interaction baseline is the 0.2.51 build (version code 95), with the compact
 - TMDb search accepts a nonblank title, including single-character queries. It shows only animated series and films. The Library source searches saved works and opens their details directly. The result-card Manage action opens collection management.
 - When enabled, weekly animated trends appear in the collapsed, blank TMDb view. The expanded view shows search history and suggestions. Tapping a TMDb result, suggestion, or trend poster opens a preview.
 - Manage lists individual seasons and the whole-work option. Adding an unsaved season updates the list. Removing a saved season requires confirmation. If it belonged to a whole-series entry, split the remaining seasons into independent entries in the same transaction and retain their episode marks, notes, favorites, and categories.
+- Removing a standalone season preserves edits made for other seasons through its episode browser. A retained season opens at its own number offline and keeps confirmed reminders under its saved ID. Use the selected season's artwork and premiere date when available.
+- Automatic matching and backup restore must keep conflicting same-title editions separate. A later season may legitimately have a different year from its parent series.
 - The preview handle drags the sheet from any scroll position. A swipe beginning in scrolled content stops at the top. A fresh downward swipe from the top can move the sheet.
 
 ## Change review and manual regression checks

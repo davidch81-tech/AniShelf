@@ -64,3 +64,5 @@ Sources: [TMDb popularity and trending](https://developer.themoviedb.org/docs/po
 - 2027-01-01 — [Rematched works and specials](006-rematches-and-specials.md) defines collection identity after a rematch and how a split recognizes season zero.
 
 - 2027-01-01 — [Backup editions and season catalogs](007-backup-editions-and-season-catalogs.md) covers incomplete identifiers, remote-only specials and consistent search labels.
+
+- 2027-01-01 — [Season data and conflicting identities](008-season-data-and-conflicting-identities.md) covers cross-season edits, offline navigation, alarms, artwork and ambiguous TMDb matches.

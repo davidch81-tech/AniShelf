@@ -197,10 +197,7 @@ fun SearchHubScreen(
                             val mediaType = entry.searchMediaType
                             val related = addStates[mediaType to entry.tmdbId]?.entries.orEmpty()
                             val title = entry.parentTitle ?: entry.title
-                            val hit = entry.tmdbId?.let { id ->
-                                SearchHit(id, mediaType, title, null, entry.year, entry.posterPath, 0.0)
-                            }
-                            collection = SearchCollection(title, related.ifEmpty { listOf(entry) }, hit)
+                            collection = SearchCollection(title, related.ifEmpty { listOf(entry) }, entry.collectionHit())
                         }
                     result is SearchResult.Remote && result.hits.isNotEmpty() -> TmdbResults(
                         results = result.hits,
@@ -267,8 +264,8 @@ fun SearchHubScreen(
                             }
                         }
                     },
-                    onAdd = { season, failed ->
-                        if (hit != null) vm.add(hit, season, onAdded = {}, onFailure = failed)
+                    onAdd = { series, season, failed ->
+                        (series ?: hit)?.let { vm.add(it, season, onAdded = {}, onFailure = failed) }
                     },
                 )
             }
@@ -298,7 +295,7 @@ private fun CollectionSheet(
     onDismiss: () -> Unit,
     onRemoveWhole: () -> Unit,
     onRemoveSeason: (Int?, List<SeasonSummary>) -> Unit,
-    onAdd: (SeasonSummary?, () -> Unit) -> Unit,
+    onAdd: (SearchHit?, SeasonSummary?, () -> Unit) -> Unit,
 ) {
     var attempt by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var seasons by remember { mutableStateOf<SearchSeasons?>(null) }
@@ -317,7 +314,7 @@ private fun CollectionSheet(
     }
     fun submit(season: SeasonSummary?) {
         addFailed = false
-        onAdd(season) { addFailed = true }
+        onAdd(seasons?.seriesHit, season) { addFailed = true }
     }
 
     val choices = seasons?.choices.orEmpty()

@@ -82,7 +82,7 @@ historical runtime scenario was rerun. Entry 010 remains an unimplemented propos
 | 067 | 2026-12-28 | [Android detail actions](067-android-detail-actions/000-plan.md) | Implemented in 0.2.16 | [Action](067-android-detail-actions/001-action.md) |
 | 068 | 2026-12-28 | [Android launcher shortcuts](068-android-launcher-shortcuts/000-plan.md) | Implemented in 0.2.23, refined in 0.2.24 and 0.2.25 | [Action](068-android-launcher-shortcuts/001-action.md) |
 | 069 | 2026-12-29 | [Android home-screen widgets](069-android-home-screen-widgets/000-plan.md) | Implemented | [Action](069-android-home-screen-widgets/001-action.md) |
-| 070 | 2026-12-31 | [Android search and discovery](070-android-search-discovery/000-plan.md) | In progress, validation build 0.3.4.11 | [Action](070-android-search-discovery/001-action.md), [Backup and season handling](070-android-search-discovery/007-backup-editions-and-season-catalogs.md) |
+| 070 | 2026-12-31 | [Android search and discovery](070-android-search-discovery/000-plan.md) | In progress, validation build 0.3.4.12 | [Action](070-android-search-discovery/001-action.md), [Season data and conflicting identities](070-android-search-discovery/008-season-data-and-conflicting-identities.md) |
 
 
 ## Find a contract or source

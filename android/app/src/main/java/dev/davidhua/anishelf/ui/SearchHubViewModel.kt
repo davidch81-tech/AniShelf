@@ -9,6 +9,7 @@ import dev.davidhua.anishelf.AniShelfApp
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.SearchHit
 import dev.davidhua.anishelf.data.SearchType
+import dev.davidhua.anishelf.data.TvDetails
 import dev.davidhua.anishelf.data.WeeklyAnimation
 import dev.davidhua.anishelf.data.WeeklyAnimationRepository
 import dev.davidhua.anishelf.data.MetadataCodec
@@ -294,11 +295,28 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
     // Leave request failures distinct from a successful response with no season metadata.
     internal suspend fun seasons(hit: SearchHit): SearchSeasons {
         val detail = tmdb.tvDetails(hit.tmdbId)
-        return SearchSeasons(repository.buildSeasonList(detail), detail.seasons, detail.totalEpisodes)
+        return SearchSeasons(repository.buildSeasonList(detail), detail.seasons, detail.totalEpisodes, hit.withTvDetails(detail))
     }
 }
 
-internal class SearchSeasons(summaries: List<SeasonSummary>, count: Int?, totalEpisodes: Int?) {
+internal fun EntryEntity.collectionHit(): SearchHit? = tmdbId?.let { id ->
+    // A season's artwork and first air date do not describe its parent or its siblings.
+    val series = takeUnless { animeType == "season" }
+    SearchHit(id, searchMediaType, parentTitle ?: title, null, series?.year, series?.posterPath, 0.0)
+}
+
+internal fun SearchHit.withTvDetails(detail: TvDetails) = copy(
+    year = detail.releaseDate?.take(4)?.toIntOrNull() ?: year,
+    posterPath = detail.posterPath ?: posterPath,
+    overview = detail.overview ?: overview,
+)
+
+internal class SearchSeasons(
+    summaries: List<SeasonSummary>,
+    count: Int?,
+    totalEpisodes: Int?,
+    val seriesHit: SearchHit? = null,
+) {
     val choices = seasonChoices(summaries, count, totalEpisodes)
     // The picker hides specials, but splitting a new series may have no other source for them.
     val catalog = summaries.firstOrNull { it.seasonNumber == 0 }?.let { choices + it } ?: choices

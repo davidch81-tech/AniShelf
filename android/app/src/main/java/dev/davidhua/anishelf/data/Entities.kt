@@ -114,6 +114,7 @@ data class SeasonSummary(
     val episodeCount: Int,
     val posterPath: String? = null,
     val tmdbSeasonId: Int? = null,
+    val airDate: String? = null,
 )
 
 @Serializable

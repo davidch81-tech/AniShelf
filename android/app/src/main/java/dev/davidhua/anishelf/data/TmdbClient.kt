@@ -509,7 +509,7 @@ class TmdbClient(
                     episodeCount = season.int("episode_count") ?: 0,
                     posterPath = season.str("poster_path"),
                     tmdbSeasonId = season.int("id"),
-
+                    airDate = season.str("air_date")?.takeIf { it.isNotBlank() },
                 )
             }?.filter { it.seasonNumber > 0 || (it.seasonNumber == 0 && it.episodeCount > 0) }.orEmpty(),
             genres = parseGenres(o),
