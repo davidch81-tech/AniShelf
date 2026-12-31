@@ -249,7 +249,7 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
         if (hit.mediaType != "tv" || !_adding.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                repository.removeSearchSeason(hit.tmdbId, number, catalog)
+                repository.removeSearchSeason(hit.tmdbId, number, catalog, parentYear = hit.year)
                 _events.emit("已从资料库移除")
             } catch (cancelled: CancellationException) {
                 throw cancelled

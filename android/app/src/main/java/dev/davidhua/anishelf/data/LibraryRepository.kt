@@ -1137,6 +1137,7 @@ class LibraryRepository(
         tmdbId: Int,
         number: Int,
         catalog: List<SeasonSummary>,
+        parentYear: Int? = null,
     ) = withNotebookLock {
         val (removed, retained) = db.withTransaction {
             val saved = entries.seriesEntries(tmdbId)
@@ -1146,6 +1147,8 @@ class LibraryRepository(
             val sources = whole + saved.filter { it.animeType == "season" && it.seasonNumber == number }
             check(sources.isNotEmpty())
             validateSeasonIdentities(saved, catalog)
+            val target = catalog.firstOrNull { it.seasonNumber == number }
+            if (sources.any { it.conflictsWithSeason(target, parentYear) }) throw SeasonIdentityConflict()
             // The episode browser stores edits on the open row, even after navigating to a sibling season.
             for (sibling in saved.filter { it.animeType == "season" && it.seasonNumber != number }) {
                 watch.deleteSeason(sibling.id, number)

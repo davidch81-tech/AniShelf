@@ -250,15 +250,16 @@ fun SearchHubScreen(
                             collection = null
                         }
                     },
-                    onRemoveSeason = { number, catalog ->
+                    onRemoveSeason = { number, seasons ->
                         val label = number?.let { "取消加入第 $it 季" } ?: "取消加入季度条目"
                         val selected = state.entries.filter { it.animeType == "season" && it.seasonNumber == number }
                         removal = RemovalChoice(
                             label,
                             "将移除这一季及其观看记录和笔记。其余季度将在资料库中分开显示，整部条目将不再保留。",
                         ) {
-                            if (hit != null && number != null) vm.removeSeason(hit, number, catalog)
-                            else {
+                            if (hit != null && number != null) {
+                                vm.removeSeason(seasons?.seriesHit ?: hit, number, seasons?.catalog.orEmpty())
+                            } else {
                                 vm.remove(selected)
                                 if (hit == null) collection = null
                             }
@@ -294,7 +295,7 @@ private fun CollectionSheet(
     load: (suspend () -> SearchSeasons)?,
     onDismiss: () -> Unit,
     onRemoveWhole: () -> Unit,
-    onRemoveSeason: (Int?, List<SeasonSummary>) -> Unit,
+    onRemoveSeason: (Int?, SearchSeasons?) -> Unit,
     onAdd: (SearchHit?, SeasonSummary?, () -> Unit) -> Unit,
 ) {
     var attempt by remember { androidx.compose.runtime.mutableIntStateOf(0) }
@@ -374,7 +375,7 @@ private fun CollectionSheet(
                     enabled = !adding && (season != null || joined && !state.wholeAdded),
                     trailing = if (joined) "已加入" else null,
                 ) {
-                    if (joined) onRemoveSeason(number, seasons?.catalog.orEmpty())
+                    if (joined) onRemoveSeason(number, seasons)
                     else if (season != null) submit(season)
                 }
             }

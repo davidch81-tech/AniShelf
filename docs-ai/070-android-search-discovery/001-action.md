@@ -1,6 +1,6 @@
 # 070 — Android search and discovery: Action log
 
-**Status** — In progress. The current Android validation build is 0.3.4.14 (version code 115).
+**Status** — In progress. The current Android validation build is 0.3.4.15 (version code 116).
 
 ## Timeline
 
@@ -137,6 +137,18 @@ Restore assigns each backup row a separate destination and uses episode data to 
 Eight tests reproduced the reported defects on 0.3.4.13. Three further tests cover reversing a backup distinguished by episode edits, removing specials and replacing a parent premiere year. The [combined-operation checklist](009-season-restore-and-cache-coverage.md#combined-operations-added-in-03414) records these scenarios.
 
 The clean Debug build passed 204 tests with no skips. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.13. Robolectric checked the scheduled trigger and daily fallback. Device delivery and live TMDb remain open.
+
+## Android 0.3.4.15
+
+Before removing a linked season, validate the selected season's identity against the saved rows inside the removal transaction. A saved original with a remake's TMDb link stays intact when the available season or parent year conflicts. The regression tests check that the original row, its notes and favorites, and sibling watch records survive the rejected removal. A compatible season with a parent-year fallback remains removable.
+
+The removal regression reproduced on 0.3.4.14. The 0.3.4.15 clean Debug build passed all 206 tests. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.14. Verification used fixture data and did not include a device or live TMDb.
+
+## Known issues
+
+- **P2** · Repeatedly importing a single undated season can create duplicates when the library already contains multiple same-title local seasons. This path does not use episode edits to identify the correct row among the candidates.
+- **P2** · Splitting a series can restore an older reminder time if both times for the same episode are on the same day and still in the future.
+- **P2** · Rematching a season to a different parent can leave the previous season ID and directory cached. A later metadata refresh can reject the new match despite the success message.
 
 ## Open work
 

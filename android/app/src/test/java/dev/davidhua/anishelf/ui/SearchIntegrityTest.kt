@@ -297,6 +297,35 @@ class SearchIntegrityTest {
         assertEquals(mapOf(1989 to 9, 2025 to 1), restored.associate { it.year to it.currentEpisode })
     }
 
+    @Test fun removingARemakeSeasonPreservesTheMistakenlyLinkedOriginal() = runBlocking {
+        val old = ExportEntry(title = hit.title, animeType = "season", seasonNumber = 2,
+            tmdbId = hit.tmdbId, releaseYear = 1989, notes = "Original", androidCurrentEpisode = 9)
+        repository.importLibrary(AniShelfExport(entries = listOf(old)))
+        val original = dao.seriesEntries(hit.tmdbId).single()
+        val sibling = repository.addFromSearch(hit, catalog[0])
+        db.episodeWatchDao().put(listOf(EpisodeWatch(sibling, 2, 3, true, 10)))
+        db.episodeNoteDao().upsertAll(listOf(EpisodeNoteEntity(original.id, 2, 3, "Keep", 10)))
+        db.episodeFavoriteDao().add(EpisodeFavoriteEntity(original.id, 2, 3))
+        val remake = catalog[1].copy(airDate = "2025-01-01")
+        for (target in listOf(remake, remake.copy(airDate = null))) {
+            val failure = runCatching {
+                repository.removeSearchSeason(hit.tmdbId, 2, listOf(target), parentYear = hit.year)
+            }.exceptionOrNull()
+            assertTrue(failure is SeasonIdentityConflict)
+        }
+        assertEquals(original, dao.getById(original.id))
+        assertEquals("Keep", db.episodeNoteDao().getFor(original.id).single().text)
+        assertTrue(db.episodeFavoriteDao().isFavorite(original.id, 2, 3))
+        assertTrue(db.episodeWatchDao().records(sibling).single().watched)
+    }
+
+    @Test fun removingASeasonAllowsItsSavedParentYearFallback() = runBlocking {
+        val season = catalog[1].copy(airDate = "2028-01-01")
+        val id = repository.addFromSearch(hit, season.copy(airDate = null))
+        repository.removeSearchSeason(hit.tmdbId, 2, listOf(season), parentYear = hit.year)
+        assertNull(dao.getById(id))
+    }
+
     @Test fun deletingTwoSeasonsInSequenceCannotResurrectCrossSeasonEdits() = runBlocking {
         val first = repository.addFromSearch(hit, catalog[0])
         repository.addFromSearch(hit, catalog[1])
