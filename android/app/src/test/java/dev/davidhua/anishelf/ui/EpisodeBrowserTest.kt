@@ -40,6 +40,87 @@ class EpisodeBrowserTest {
         assertEquals(1, episodeAnchor(filtered, 1203))
     }
 
+    @Test fun initialScrollLeavesWatchedContextBeforeTheFirstGap() {
+        val season = episodes.take(23)
+        assertEquals(12, viewingProgressIndex(season, SeasonWatch(14, emptyMap()), 23))
+        assertEquals(0, viewingProgressIndex(season, SeasonWatch(14, mapOf(3 to false, 18 to true)), 23))
+        assertEquals(22, viewingProgressIndex(season, SeasonWatch(23, emptyMap()), 23))
+        assertEquals(0, viewingProgressIndex(season, SeasonWatch(0, emptyMap()), 23))
+        assertEquals(0, viewingProgressIndex(season.filter { it.number in listOf(1, 5, 8) },
+            SeasonWatch(2, emptyMap()), 23))
+        assertEquals(1, viewingProgressIndex(season.filter { it.number in listOf(4, 12, 15, 16) },
+            SeasonWatch(14, emptyMap()), 23))
+    }
+
+    @Test fun initialScrollWaitsForTheGapAndEarlierWatchedEpisodes() {
+        val watch = SeasonWatch(14, emptyMap())
+        assertEquals(setOf(13, 15), viewingProgressLoadTargets(watch, 23))
+        assertEquals(setOf(13, 15), viewingProgressLoadTargets(watch, 0))
+        assertNull(viewingProgressIndex(episodes.take(5), watch, 23, waitForProgress = true))
+        assertNull(viewingProgressIndex(episodes.take(14), watch, 23, waitForProgress = true))
+        assertNull(viewingProgressIndex(episodes.filter { it.number in setOf(5, 15) },
+            watch, 23, waitForProgress = true))
+        assertEquals(12, viewingProgressIndex(episodes.take(23), watch, 23, waitForProgress = true))
+        assertEquals(1, viewingProgressIndex(episodes.filter { it.number in setOf(4, 12, 15) },
+            watch, 23, waitForProgress = true))
+    }
+
+    @Test fun completedSeasonsWaitForTheLastEpisodeWhenLoading() {
+        val watch = SeasonWatch(23, emptyMap())
+        assertEquals(setOf(23), viewingProgressLoadTargets(watch, 23))
+        assertNull(viewingProgressIndex(episodes.take(5), watch, 23, waitForProgress = true))
+        assertEquals(4, viewingProgressIndex(episodes.take(5), watch, 23))
+        assertEquals(22, viewingProgressIndex(episodes.take(23), watch, 23, waitForProgress = true))
+    }
+
+    @Test fun initialScrollWaitsUntilTheCompletedLoadReachesTheList() {
+        val watch = SeasonWatch(14, emptyMap())
+        val cached = episodes.take(5)
+        val full = episodes.take(23)
+        val completedNumbers = full.map { it.number }.toSet()
+
+        for (snapshot in listOf(null, completedNumbers)) {
+            val waiting = viewingProgressLoadPending(cached.map { it.number }.toSet(), snapshot)
+            assertTrue(waiting)
+            assertNull(viewingProgressIndex(cached, watch, 23, waitForProgress = waiting))
+        }
+        val waiting = viewingProgressLoadPending(completedNumbers, completedNumbers)
+        assertFalse(waiting)
+        assertEquals(12, viewingProgressIndex(full, watch, 23, waitForProgress = waiting))
+    }
+
+    @Test fun aSettledLoadFallsBackWhenTheNextEpisodeIsNotAvailable() {
+        val aired = episodes.take(15)
+        val watch = SeasonWatch(15, emptyMap())
+        val published = aired.map { it.number }.toSet()
+        assertFalse(viewingProgressLoadPending(published, published))
+        assertEquals(13, viewingProgressIndex(aired, watch, 0,
+            waitForProgress = viewingProgressLoadPending(published, published)))
+
+        val sparse = episodes.filter { it.number in setOf(5, 12, 21) }
+        assertEquals(1, viewingProgressIndex(sparse, watch, 23))
+        val completed = episodes.filter { it.number == 21 || it.number == 30 }
+        assertEquals(0, viewingProgressIndex(completed, SeasonWatch(23, emptyMap()), 23))
+    }
+
+    @Test fun aSecondDragFromASelectedEpisodeRemovesTheCrossedRange() {
+        val add = EpisodeDragAction.forStart(selected = false)
+        val selected = add.applyTo(setOf(2, 9), 3..7)
+        assertEquals(setOf(2, 3, 4, 5, 6, 7, 9), selected)
+
+        val remove = EpisodeDragAction.forStart(selected = 7 in selected)
+        val remaining = remove.applyTo(selected, 5..7)
+        assertEquals(setOf(2, 3, 4, 9), remaining)
+        assertEquals(remaining, remove.applyTo(remaining, 5..8))
+        assertEquals(setOf(2, 3, 4, 5, 9), EpisodeDragAction.forStart(5 in remaining).applyTo(remaining, 5..5))
+    }
+
+    @Test fun aLinkedSeasonCanOpenBeforeItsMetadataLoads() {
+        val entry = EntryEntity(dedupeKey = "series", title = "Series")
+        val seasons = episodeSeasons(entry, emptyList(), initialSeason = 3)
+        assertEquals(listOf(1, 3), seasons.map { it.seasonNumber })
+    }
+
     @Test fun detailPickerUsesThirtyEpisodePagesAndKeepsPartialSeasonIndices() {
         val season = episodes.take(72)
         assertTrue(episodeRanges(season.take(30), 30, EpisodePickerPageSize).isEmpty())

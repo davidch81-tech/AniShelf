@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewModel(app) {
@@ -89,6 +90,19 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
     val favoriteEpisodes: StateFlow<Set<Pair<Int, Int>>> = repository.observeEpisodeFavorites(id)
         .map { list -> list.map { it.seasonNumber to it.episodeNumber }.toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    internal fun setEpisodeFavorites(season: Int, episodes: Set<Int>, favorite: Boolean) {
+        viewModelScope.launch {
+            try {
+                repository.setEpisodeFavorites(id, season, episodes, favorite)
+                _events.emit(if (favorite) "已收藏所选分集" else "已取消收藏所选分集")
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                _events.emit("分集收藏更新失败，请重试")
+            }
+        }
+    }
 
     fun toggleEpisodeFavorite(season: Int, episode: Int) {
         viewModelScope.launch { repository.toggleEpisodeFavorite(id, season, episode) }
@@ -181,15 +195,15 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
     val seasonErrors = _seasonErrors.asStateFlow()
     private val seasonJobs = mutableMapOf<Int, kotlinx.coroutines.Job>()
 
-    fun loadSeason(seasonNumber: Int, force: Boolean = false) {
+    fun loadSeason(seasonNumber: Int, force: Boolean = false, requiredEpisodes: Set<Int> = emptySet()): Job {
         val previous = seasonJobs[seasonNumber]
-        if (!force && previous?.isActive == true) return
-        seasonJobs[seasonNumber] = viewModelScope.launch {
+        if (!force && requiredEpisodes.isEmpty() && previous?.isActive == true) return previous
+        return viewModelScope.launch {
             previous?.join()
             _seasonErrors.value = _seasonErrors.value - seasonNumber
             _loadingSeasons.value = _loadingSeasons.value + seasonNumber
             try {
-                repository.loadSeasonEpisodes(id, seasonNumber, reportFailure = true, force = force)
+                repository.loadSeasonEpisodes(id, seasonNumber, requiredEpisodes, reportFailure = true, force = force)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -198,7 +212,17 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
             } finally {
                 _loadingSeasons.value = _loadingSeasons.value - seasonNumber
             }
-        }
+        }.also { seasonJobs[seasonNumber] = it }
+    }
+
+    internal suspend fun loadSeasonForProgress(seasonNumber: Int, requiredEpisodes: Set<Int>): Set<Int> {
+        loadSeason(seasonNumber, requiredEpisodes = requiredEpisodes).join()
+        // The observed list may still be displaying the pre-load cache.
+        val current = repository.entry(id) ?: return emptySet()
+        return MetadataCodec.episodes(current).asSequence()
+            .filter { it.seasonNumber == seasonNumber && it.number > 0 }
+            .map { it.number }
+            .toSet()
     }
 
     private val _refreshingSeasons = MutableStateFlow(false)

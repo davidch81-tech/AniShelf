@@ -5,6 +5,7 @@ import dev.davidhua.anishelf.data.EpisodeInfo
 import dev.davidhua.anishelf.data.MetadataCodec
 import dev.davidhua.anishelf.data.SeasonSummary
 import dev.davidhua.anishelf.data.SeasonWatch
+import dev.davidhua.anishelf.data.displaySeasonEpisodeCount
 
 internal enum class EpisodeLayout(val label: String) { List("列表"), Stills("剧照"), Numbers("集数") }
 internal enum class WatchFilter(val label: String) { All("全部"), Unseen("未看"), Seen("已看") }
@@ -47,17 +48,20 @@ internal data class EpisodeFilter(
     }
 }
 
-internal fun episodeSeasons(item: EntryEntity, episodes: List<EpisodeInfo>): List<SeasonSummary> {
+internal fun episodeSeasons(
+    item: EntryEntity,
+    episodes: List<EpisodeInfo>,
+    initialSeason: Int? = null,
+): List<SeasonSummary> {
     val stored = MetadataCodec.seasons(item)
     val cached = episodes.map { it.seasonNumber }.distinct()
     val base = item.seasonNumber ?: 1
-    val numbers = (stored.map { it.seasonNumber } + cached + listOfNotNull(item.seasonNumber))
-        .distinct().ifEmpty { listOf(base) }
+    val known = stored.map { it.seasonNumber } + cached + listOfNotNull(item.seasonNumber)
+    val numbers = (known.ifEmpty { listOf(base) } + listOfNotNull(initialSeason)).distinct()
     return numbers.sorted().map { season ->
         val summary = stored.find { it.seasonNumber == season }
         val fallback = if (season == 0) "特别篇" else "第 ${season} 季"
-        val total = summary?.episodeCount?.takeIf { it > 0 }
-            ?: item.totalEpisodes?.takeIf { season == base && (item.animeType == "season" || numbers.size == 1) }
+        val total = item.displaySeasonEpisodeCount(season)
         SeasonSummary(season, summary?.name?.takeIf { it.isNotBlank() } ?: fallback, total ?: 0)
     }
 }
@@ -97,4 +101,41 @@ internal fun episodeAnchor(episodes: List<EpisodeInfo>, number: Int): Int {
     val index = episodes.binarySearchBy(number) { it.number }
     if (index >= 0) return index
     return (-index - 1).coerceAtMost(episodes.lastIndex)
+}
+
+internal fun viewingProgressLoadTargets(watch: SeasonWatch, episodeCount: Int): Set<Int> {
+    val total = episodeCount.takeIf { it > 0 }
+    val next = watch.nextUnwatched(total)
+    if (next == null) return setOfNotNull(total)
+    return if (next == 1) setOf(next) else setOf(next, (next - 2).coerceAtLeast(1))
+}
+
+internal fun viewingProgressLoadPending(visibleNumbers: Set<Int>, completedNumbers: Set<Int>?): Boolean =
+    completedNumbers == null || !visibleNumbers.containsAll(completedNumbers)
+
+internal fun viewingProgressIndex(
+    episodes: List<EpisodeInfo>,
+    watch: SeasonWatch,
+    episodeCount: Int,
+    waitForProgress: Boolean = false,
+): Int? {
+    if (episodes.isEmpty()) return null
+    val total = episodeCount.takeIf { it > 0 }
+    val next = watch.nextUnwatched(total)
+    if (waitForProgress) {
+        val target = next ?: total
+        if (target != null && episodes.none { it.number == target }) return null
+        if (next != null && next > 1 && episodes.none { it.number in (next - 3).coerceAtLeast(1) until next }) {
+            return null
+        }
+    }
+    if (next == null) {
+        return if (total == null) episodes.lastIndex else episodes.indexOfLast { it.number <= total }.coerceAtLeast(0)
+    }
+    val context = episodeAnchor(episodes, (next - 2).coerceAtLeast(1))
+    if (episodes[context].number < next) return context
+    if (episodes.getOrNull(context - 1)?.number == next - 3) return context - 1
+    val after = episodeAnchor(episodes, next)
+    val before = episodes.getOrNull(after - 1)
+    return if (before != null && next - before.number <= episodes[after].number - next) after - 1 else after
 }

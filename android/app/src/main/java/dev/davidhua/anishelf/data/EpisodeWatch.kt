@@ -61,6 +61,8 @@ internal class SeasonWatch(private val prefix: Int, private val marks: Map<Int, 
 
     val count: Int get() = countThrough(Int.MAX_VALUE)
 
+    fun countInSeason(total: Int?): Int = countThrough(total?.takeIf { it > 0 } ?: Int.MAX_VALUE)
+
     fun countThrough(limit: Int): Int {
         val end = prefix.coerceIn(0, limit)
         return end + marks.count { (number, value) -> value && number > end && number <= limit } -
@@ -75,6 +77,11 @@ internal class SeasonWatch(private val prefix: Int, private val marks: Map<Int, 
         return (recentMarks + (end downTo 1).asSequence().filter(::watched)).take(limit).toList().asReversed()
     }
 
+    fun nextUnwatched(total: Int? = null): Int? {
+        val prefix = continuous()
+        return if (prefix < (total ?: Int.MAX_VALUE)) prefix + 1 else null
+    }
+
     fun continuous(): Int {
         val gap = marks.keys.filter { it in 1..prefix && !watched(it) }.minOrNull()
         if (gap != null) return gap - 1
@@ -83,6 +90,12 @@ internal class SeasonWatch(private val prefix: Int, private val marks: Map<Int, 
         return end
     }
 }
+
+internal fun watchedTotalLabel(count: Int, total: Int?): String =
+    if (total == null) "累计已看${count}集" else "累计已看${count}/${total}集"
+
+internal fun nextEpisodeLabel(number: Int, fillsGap: Boolean): String =
+    if (fillsGap) "待补第${number}集" else "下一集 第${number}集"
 
 internal fun EntryEntity.watchFor(season: Int, rows: List<EpisodeWatch>) = SeasonWatch(
     progressForSeason(season),

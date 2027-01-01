@@ -265,8 +265,8 @@ internal fun DetailQuickActions(
                                 colors = ToggleButtonDefaults.toggleButtonColors(
                                     containerColor = colors.surfaceContainerHighest,
                                     contentColor = colors.onSurface,
-                                    checkedContainerColor = colors.primary,
-                                    checkedContentColor = colors.onPrimary,
+                                    checkedContainerColor = FavoriteContainerColor,
+                                    checkedContentColor = FavoriteContentColor,
                                 ),
                                 contentPadding = padding,
                                 content = content,

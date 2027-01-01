@@ -209,17 +209,25 @@ internal fun AniShelfApp.observeWidgets() {
 }
 
 internal const val EXTRA_SCHEDULE_EPISODE = "widgetScheduleEpisode"
+internal const val EXTRA_WATCH_SEASON = "widgetWatchSeason"
 
-internal fun Context.openEntry(card: Card?, widgetId: Int, row: Int): PendingIntent {
+internal fun Context.openEntry(card: Card?, widgetId: Int, row: Int, watchSeason: Int? = null): PendingIntent {
     val id = card?.entry?.id
     val target = card?.scheduleTarget
-    val path = if (target != null) "schedule/$widgetId/$row/$target" else "open/$widgetId/$row/${id ?: 0}"
+    val path = when {
+        target != null -> "schedule/$widgetId/$row/$target"
+        watchSeason != null -> "episodes/$widgetId/$row/$id/$watchSeason"
+        else -> "open/$widgetId/$row/${id ?: 0}"
+    }
     val intent = Intent(this, MainActivity::class.java)
         .setAction(if (card == null) LauncherShortcut.Library.action else "dev.davidhua.anishelf.widget.OPEN")
         .setData(Uri.parse("anishelf-widget://$path"))
         .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     if (target != null) intent.putExtra(EXTRA_SCHEDULE_EPISODE, target)
-    else if (id != null) intent.putExtra("widgetEntry", id)
+    else if (id != null) {
+        intent.putExtra("widgetEntry", id)
+        if (watchSeason != null) intent.putExtra(EXTRA_WATCH_SEASON, watchSeason)
+    }
     return PendingIntent.getActivity(this, widgetId * 8 + row, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 }
 

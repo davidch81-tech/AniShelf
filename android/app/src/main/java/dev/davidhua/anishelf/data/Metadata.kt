@@ -52,6 +52,21 @@ internal fun EntryEntity.expectedEpisodeCount(season: Int): Int? =
         ?.takeIf { it > 0 }
         ?: totalEpisodes?.takeIf { it > 0 && animeType == "season" && seasonNumber == season }
 
+// Legacy totals are season totals only for a standalone season or a series
+// with no evidence of another regular season. A series-wide total is not a season bound.
+internal fun EntryEntity.displaySeasonEpisodeCount(season: Int): Int? {
+    expectedEpisodeCount(season)?.let { return it }
+    if (season != (seasonNumber ?: 1)) return null
+    val legacyTotal = totalEpisodes?.takeIf { it > 0 } ?: return null
+    if (animeType == "season") return legacyTotal
+    if (animeType != "series" || season <= 0) return null
+
+    val otherSeason = MetadataCodec.seasons(this).any { it.seasonNumber > 0 && it.seasonNumber != season } ||
+        MetadataCodec.seasonProgress(this).keys.any { it > 0 && it != season } ||
+        MetadataCodec.episodes(this).any { it.seasonNumber > 0 && it.seasonNumber != season }
+    return legacyTotal.takeUnless { otherSeason }
+}
+
 fun EntryEntity.progressForSeason(season: Int): Int = MetadataCodec.seasonProgress(this)[season]
     ?: if ((seasonNumber ?: 1) == season) currentEpisode ?: 0 else 0
 

@@ -230,6 +230,12 @@ interface EpisodeFavoriteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun add(favorite: EpisodeFavoriteEntity)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun addAll(episodes: List<EpisodeFavoriteEntity>)
+
+    @Query("DELETE FROM episode_favorites WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber IN (:episodes)")
+    suspend fun removeAll(entryId: Long, season: Int, episodes: List<Int>)
+
     @Query("DELETE FROM episode_favorites WHERE entryId = :entryId AND seasonNumber = :season AND episodeNumber = :episode")
     suspend fun remove(entryId: Long, season: Int, episode: Int)
 

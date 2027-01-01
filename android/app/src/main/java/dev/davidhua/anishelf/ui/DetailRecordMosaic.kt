@@ -36,9 +36,11 @@ import dev.davidhua.anishelf.data.MetadataCodec
 import dev.davidhua.anishelf.data.SeasonSummary
 import dev.davidhua.anishelf.data.WatchStatus
 import dev.davidhua.anishelf.data.watchFor
+import dev.davidhua.anishelf.data.displaySeasonEpisodeCount
 import dev.davidhua.anishelf.data.activeWatchSeason
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import kotlin.math.roundToInt
+import dev.davidhua.anishelf.data.nextEpisodeLabel
+import dev.davidhua.anishelf.data.watchedTotalLabel
 
 private enum class RecordPanel { Score, Progress, Credits }
 
@@ -85,10 +87,11 @@ internal fun DetailRecordMosaic(
     }
     var selectedSeason by rememberSaveable(item.id, active) { mutableStateOf<Int?>(null) }
     val season = seasons.firstOrNull { it.seasonNumber == (selectedSeason ?: active) } ?: seasons.first()
-    val current = remember(item, season, records) {
-        item.watchFor(season.seasonNumber, records.orEmpty()).count
-    }
-    val total = season.episodeCount.takeIf { it > 0 }
+    val watch = remember(item, season, records) { item.watchFor(season.seasonNumber, records.orEmpty()) }
+    val total = remember(item, season.seasonNumber) { item.displaySeasonEpisodeCount(season.seasonNumber) }
+    val current = watch.countInSeason(total)
+    val counts = watchedTotalLabel(current, total)
+    val next = if (records == null) null else watch.nextUnwatched(total)?.let { nextEpisodeLabel(it, fillsGap = current >= it) }
     val fraction = total?.let { (current.toFloat() / it).coerceIn(0f, 1f) }
     val reminderEnabled = item.wantsAiringReminder()
     val canRemind = !movie && (reminderEnabled || item.seriesStatus in listOf("Returning Series", "In Production"))
@@ -132,19 +135,14 @@ internal fun DetailRecordMosaic(
             }
             Text(status.label, style = MaterialTheme.typography.headlineSmall)
             if (!movie && status == WatchStatus.WATCHING) {
-                val counts = if (total == null) "已看 $current 集" else "$current / $total 集"
-                Text(if (seasons.size > 1) "第 ${season.seasonNumber} 季 · $counts" else counts,
-                    style = MaterialTheme.typography.bodyMedium)
+                if (seasons.size > 1) Text(season.name, style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(counts, style = MaterialTheme.typography.bodyMedium)
                 if (fraction != null) {
-                    // The adjacent text already announces the watched percentage.
                     LinearProgressIndicator(progress = { fraction }, modifier = Modifier.fillMaxWidth().clearAndSetSemantics { },
                         color = colors.primary, trackColor = colors.onPrimaryContainer.copy(alpha = 0.15f))
-                    Text("已看 ${(fraction * 100).roundToInt()}%", style = MaterialTheme.typography.labelSmall)
                 }
-                item.nextAirDate?.let {
-                    Text("下集 ${dateLabel(it)}", style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+                next?.let { Text(it, style = MaterialTheme.typography.labelSmall) }
             } else {
                 val date = item.dateFinished ?: item.dateStarted
                 Text(date?.let(::dateLabel) ?: "编辑观看日期", style = MaterialTheme.typography.bodySmall)
@@ -233,14 +231,14 @@ internal fun DetailRecordMosaic(
                         if (!movie) {
                             if (seasons.size > 1) SeasonSelector(seasons, season) { selectedSeason = it }
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(if (total == null) "已看 $current 集" else "已看 $current / $total 集",
-                                    Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                                Text(counts, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                                 TextButton(onClick = { onEpisodes(season.seasonNumber) }) { Text("标记分集") }
                             }
                             if (fraction != null) LinearProgressIndicator(
                                 progress = { fraction },
                                 modifier = Modifier.fillMaxWidth(),
                             )
+                            next?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                             if (current > 0 && records != null) {
                                 LaunchedEffect(item.id, season.seasonNumber) { vm.loadSeason(season.seasonNumber) }
                                 ResumeSection(item, season.seasonNumber, total, records.orEmpty(), notes,
@@ -310,6 +308,7 @@ internal fun SeasonSelector(
     current: SeasonSummary,
     compact: Boolean = false,
     textStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.labelLarge,
+    enabled: Boolean = true,
     onSelect: (Int) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -331,14 +330,14 @@ internal fun SeasonSelector(
         if (compact) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) {
                 Row(
-                    Modifier.clickable(role = Role.Button, onClickLabel = "切换季") { open = true },
+                    Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = "切换季") { open = true },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     content = label,
                 )
             }
         } else {
-            TextButton(onClick = { open = true }, content = label)
+            TextButton(onClick = { open = true }, enabled = enabled, content = label)
         }
         AppMenu(expanded = open, onDismissRequest = { open = false }) {
             seasons.forEach { season ->
