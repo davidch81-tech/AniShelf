@@ -97,6 +97,7 @@ import dev.davidhua.anishelf.ui.ScheduleScreen
 import dev.davidhua.anishelf.widget.EXTRA_NOTE
 import dev.davidhua.anishelf.widget.noteRoute
 import dev.davidhua.anishelf.widget.EXTRA_SCHEDULE_EPISODE
+import dev.davidhua.anishelf.widget.EXTRA_WATCH_SEASON
 import dev.davidhua.anishelf.ui.SearchHubScreen
 import dev.davidhua.anishelf.ui.SearchHubViewModel
 import dev.davidhua.anishelf.ui.SettingsScreen
@@ -110,6 +111,7 @@ class MainActivity : ComponentActivity() {
     private var widgetNote by mutableStateOf<String?>(null)
     private var widgetEpisode by mutableStateOf<String?>(null)
     private var widgetEntry by mutableStateOf(0L)
+    private var widgetWatchSeason by mutableStateOf<Int?>(null)
     private var pendingShortcut by mutableStateOf<LauncherShortcut?>(null)
     private var shortcutDrawPending = false
 
@@ -118,6 +120,7 @@ class MainActivity : ComponentActivity() {
         widgetNote = (savedInstanceState ?: intent.extras)?.getString(EXTRA_NOTE)
         widgetEpisode = (savedInstanceState ?: intent.extras)?.getString(EXTRA_SCHEDULE_EPISODE)
         widgetEntry = (savedInstanceState ?: intent.extras)?.getLong("widgetEntry", 0L) ?: 0L
+        widgetWatchSeason = (savedInstanceState ?: intent.extras)?.getInt(EXTRA_WATCH_SEASON, -1)?.takeIf { it >= 0 }
         val shortcutAction = if (savedInstanceState == null) {
             intent.action
         } else {
@@ -192,10 +195,12 @@ class MainActivity : ComponentActivity() {
                             widgetEntry = widgetEntry,
                             widgetNote = widgetNote,
                             widgetEpisode = widgetEpisode,
+                            widgetWatchSeason = widgetWatchSeason,
                             onWidgetHandled = {
                                 widgetEntry = 0L
                                 widgetNote = null
                                 widgetEpisode = null
+                                widgetWatchSeason = null
                             },
                             onShortcutHandled = { pendingShortcut = null },
                             onShortcutContentReady = { shortcutDrawPending = false },
@@ -211,6 +216,7 @@ class MainActivity : ComponentActivity() {
         widgetNote = intent.getStringExtra(EXTRA_NOTE)
         widgetEpisode = intent.getStringExtra(EXTRA_SCHEDULE_EPISODE)
         widgetEntry = intent.getLongExtra("widgetEntry", 0L)
+        widgetWatchSeason = intent.getIntExtra(EXTRA_WATCH_SEASON, -1).takeIf { it >= 0 }
         val shortcut = LauncherShortcut.fromAction(intent.action) ?: return
         if (!(application as AniShelfApp).container.prefs.needsFirstRunSetup) {
             deferShortcutDraw()
@@ -236,6 +242,7 @@ class MainActivity : ComponentActivity() {
         outState.putLong("widgetEntry", widgetEntry)
         outState.putString(EXTRA_NOTE, widgetNote)
         outState.putString(EXTRA_SCHEDULE_EPISODE, widgetEpisode)
+        widgetWatchSeason?.let { outState.putInt(EXTRA_WATCH_SEASON, it) }
         outState.putString("pendingLauncherShortcut", pendingShortcut?.action)
     }
 }
@@ -286,6 +293,7 @@ private fun AppRoot(
     widgetEntry: Long,
     widgetNote: String?,
     widgetEpisode: String?,
+    widgetWatchSeason: Int?,
     onWidgetHandled: () -> Unit,
     shortcut: LauncherShortcut?,
     onShortcutHandled: () -> Unit,
@@ -578,7 +586,7 @@ private fun AppRoot(
 
     if (!showNavHost) return
 
-    LaunchedEffect(widgetEntry, widgetEpisode, widgetNote) {
+    LaunchedEffect(widgetEntry, widgetEpisode, widgetNote, widgetWatchSeason) {
         if (widgetNote != null) {
             val dao = (context.applicationContext as AniShelfApp).container.db.episodeNoteDao()
             val route = noteRoute(widgetNote, dao::hasNote)
@@ -600,6 +608,9 @@ private fun AppRoot(
                     nav.currentBackStackEntry?.arguments?.getLong("id") != widgetEntry
                 ) {
                     nav.navigate("entry/$widgetEntry") { popUpTo("library") }
+                }
+                if (widgetWatchSeason != null) {
+                    nav.navigate("episodes/$widgetEntry?season=$widgetWatchSeason") { launchSingleTop = true }
                 }
             }
             onWidgetHandled()

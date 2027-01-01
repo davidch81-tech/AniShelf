@@ -36,6 +36,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +51,9 @@ import dev.davidhua.anishelf.data.watchFor
 
 // Only the notices item precedes the episodes in either viewport.
 private const val FirstEpisodeIndex = 1
+private enum class EpisodeBatch(val label: String) {
+    Watched("标记已看"), Unwatched("标记未看"), Favorite("收藏"), Unfavorite("取消收藏")
+}
 
 @Composable
 internal fun EpisodesScreen(
@@ -99,7 +103,7 @@ private fun EpisodesContent(
     val refreshing by vm.refreshingSeasons.collectAsStateWithLifecycle()
     val refreshFailed by vm.seasonRefreshFailed.collectAsStateWithLifecycle()
     val reduced by vm.reduceMotion.collectAsStateWithLifecycle()
-    val seasons = remember(item, episodes) { episodeSeasons(item, episodes) }
+    val seasons = remember(item, episodes, initialSeason) { episodeSeasons(item, episodes, initialSeason) }
     var requested by rememberSaveable { mutableIntStateOf(initialSeason ?: item.seasonNumber ?: 1) }
     val season = seasons.find { it.seasonNumber == requested } ?: seasons.first()
     val key = season.seasonNumber
@@ -138,7 +142,10 @@ private fun EpisodesContent(
     val ranges = remember(results, season) { episodeRanges(results, season.episodeCount) }
     var selected by remember(key, filter) { mutableStateOf(emptySet<Int>()) }
     var selecting by remember(key, filter) { mutableStateOf(false) }
-    var batch by remember(key, filter) { mutableStateOf<Boolean?>(null) }
+    var batch by remember(key, filter) { mutableStateOf<EpisodeBatch?>(null) }
+    var batchMenu by remember(key, filter) { mutableStateOf(false) }
+    var revealed by remember(key, filter, mode) { mutableStateOf<Int?>(null) }
+    var pendingProgress by rememberSaveable { mutableStateOf(true) }
     var manualWatch by rememberSaveable(key) { mutableStateOf(false) }
     var layoutPicker by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
@@ -167,6 +174,8 @@ private fun EpisodesContent(
     var anchor by rememberSaveable { mutableStateOf<Int?>(null) }
     var offset by rememberSaveable { mutableIntStateOf(0) }
     fun scroll(index: Int, pixels: Int = 0) {
+        pendingProgress = false
+        revealed = null
         if (isList) list.requestScrollToItem(index, pixels) else grid.requestScrollToItem(index, pixels)
     }
     fun rememberPosition(keepOffset: Boolean) {
@@ -186,6 +195,12 @@ private fun EpisodesContent(
         scroll(index, offset)
         anchor = null
     }
+    LaunchedEffect(key, records, results, pendingProgress) {
+        if (pendingProgress && records != null && results.isNotEmpty()) {
+            val index = viewingProgressIndex(results, watch, season.episodeCount)
+            if (index > 0) scroll(index + FirstEpisodeIndex) else pendingProgress = false
+        }
+    }
     fun switchMode(next: EpisodeLayout) {
         layoutPicker = false
         if (next == mode) return
@@ -200,6 +215,8 @@ private fun EpisodesContent(
     fun finishSelection() {
         selected = emptySet()
         selecting = false
+        batchMenu = false
+        batch = null
     }
     fun submit(numbers: Set<Int>, watched: Boolean) {
         vm.markEpisodes(key, numbers, watched, batch = true)
@@ -209,6 +226,7 @@ private fun EpisodesContent(
     fun applySeason(number: Int) {
         if (number == key) return
         requested = number
+        pendingProgress = false
         anchor = null
         finishSelection()
     }
@@ -230,7 +248,9 @@ private fun EpisodesContent(
         applySeason(number)
     }
 
-    BackHandler(enabled = selecting, onBack = ::finishSelection)
+    BackHandler(enabled = selecting || revealed != null) {
+        if (selecting) finishSelection() else revealed = null
+    }
     Scaffold(
         modifier = Modifier.imePadding(),
         snackbarHost = { AppSnackbarHost(snackbar) },
@@ -244,14 +264,37 @@ private fun EpisodesContent(
                     if (selecting) {
                         IconButton(onClick = ::finishSelection) { Icon(Icons.Outlined.Close, "结束多选") }
                         Text("已选 ${selected.size}", Modifier.weight(1f))
-                        IconButton(onClick = { selected = results.map { it.number }.toSet() }) {
-                            Icon(Icons.Outlined.SelectAll, "全选当前结果")
+                        IconButton(enabled = selected.isNotEmpty(), onClick = { batch = EpisodeBatch.Unwatched }) {
+                            Icon(Icons.Outlined.RemoveCircleOutline, EpisodeBatch.Unwatched.label)
                         }
-                        IconButton(enabled = selected.isNotEmpty(), onClick = { batch = false }) {
-                            Icon(Icons.Outlined.RemoveCircleOutline, "标记未看")
+                        IconButton(enabled = selected.isNotEmpty(), onClick = { batch = EpisodeBatch.Watched }) {
+                            Icon(Icons.Outlined.DoneAll, EpisodeBatch.Watched.label)
                         }
-                        IconButton(enabled = selected.isNotEmpty(), onClick = { batch = true }) {
-                            Icon(Icons.Outlined.DoneAll, "标记已看")
+                        Box {
+                            IconButton(onClick = { batchMenu = true }) {
+                                Icon(Icons.Outlined.MoreVert, "更多批量操作")
+                            }
+                            AppMenu(batchMenu, { batchMenu = false }) {
+                                DropdownMenuItem(
+                                    text = { Text("全选当前结果") },
+                                    leadingIcon = { Icon(Icons.Outlined.SelectAll, null) },
+                                    onClick = {
+                                        batchMenu = false
+                                        selected = results.map { it.number }.toSet()
+                                    },
+                                )
+                                for (action in listOf(EpisodeBatch.Favorite, EpisodeBatch.Unfavorite)) {
+                                    DropdownMenuItem(
+                                        text = { Text(action.label) },
+                                        leadingIcon = {
+                                            Icon(if (action == EpisodeBatch.Favorite) Icons.Outlined.BookmarkAdd
+                                            else Icons.Outlined.BookmarkRemove, null)
+                                        },
+                                        enabled = selected.isNotEmpty(),
+                                        onClick = { batchMenu = false; batch = action },
+                                    )
+                                }
+                            }
                         }
                     } else {
                         PageBackButton(onClick = onBack)
@@ -299,6 +342,7 @@ private fun EpisodesContent(
                                     enabled = records != null && results.isNotEmpty(),
                                     onClick = {
                                         menu = false
+                                        revealed = null
                                         selecting = true
                                     },
                                 )
@@ -379,30 +423,63 @@ private fun EpisodesContent(
                     val watched = watch.watched(number)
                     EpisodeCell(episode, mode, index, results.size, watched, number in saved, number in noted,
                         selecting, number in selected, reduced,
+                        revealed = revealed == number,
+                        onReveal = { open ->
+                            if (open) revealed = number else if (revealed == number) revealed = null
+                        },
                         onClick = {
                             if (selecting) {
                                 selected = if (number in selected) selected - number else selected + number
                             } else {
+                                revealed = null
                                 rememberPosition(true)
                                 onOpenEpisode(key, number)
                             }
                         },
                         onStartSelection = {
+                            revealed = null
                             selecting = true
                             selected = selected + number
                         },
                         onFavorite = {
+                            revealed = null
                             haptics.tick()
                             vm.toggleEpisodeFavorite(key, number)
                         },
                         onWatch = {
+                            revealed = null
                             haptics.tick()
                             vm.markEpisodes(key, setOf(number), !watched, batch = false)
                         },
                     )
                 }
+                val selectDrag = Modifier.episodeDragSelection(
+                    scrollState = if (isList) list else grid,
+                    gestureKey = key to filter,
+                    visibleItems = {
+                        if (isList) list.layoutInfo.visibleItemsInfo.mapNotNull { row ->
+                            if (row.index < FirstEpisodeIndex) null else EpisodeHit(
+                                row.index - FirstEpisodeIndex,
+                                Rect(0f, row.offset.toFloat(), list.layoutInfo.viewportSize.width.toFloat(),
+                                    (row.offset + row.size).toFloat()),
+                            )
+                        } else grid.layoutInfo.visibleItemsInfo.mapNotNull { tile ->
+                            if (tile.index < FirstEpisodeIndex) null else EpisodeHit(
+                                tile.index - FirstEpisodeIndex,
+                                Rect(tile.offset.x.toFloat(), tile.offset.y.toFloat(),
+                                    (tile.offset.x + tile.size.width).toFloat(), (tile.offset.y + tile.size.height).toFloat()),
+                            )
+                        }
+                    },
+                    onSelect = { indices ->
+                        if (!selecting) haptics.tick()
+                        revealed = null
+                        selecting = true
+                        selected = selected + indices.mapNotNull { visible.getOrNull(it)?.number }
+                    },
+                )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    val content = Modifier.fillMaxSize()
+                    val content = Modifier.fillMaxSize().then(selectDrag)
                     // Keep the viewport stable as the floating button appears or disappears.
                     val padding = PaddingValues(bottom = 72.dp)
                     if (isList) {
@@ -413,7 +490,7 @@ private fun EpisodesContent(
                             }
                         }
                     } else {
-                        val width = (60 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+                        val width = (116 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
                         val columns = if (mode == EpisodeLayout.Stills) GridCells.Fixed(2) else GridCells.Adaptive(width)
                         LazyVerticalGrid(columns, content, state = grid, contentPadding = padding,
                             verticalArrangement = Arrangement.spacedBy(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -427,7 +504,7 @@ private fun EpisodesContent(
                         LinearProgressIndicator(Modifier.align(Alignment.TopCenter).fillMaxWidth())
                     }
                     EpisodeBackToTop(
-                        visible = showBackToTop,
+                        visible = showBackToTop && !selecting,
                         reduced = reduced,
                         modifier = Modifier.align(Alignment.BottomEnd).padding(bottom = 16.dp),
                         onClick = { scroll(0) },
@@ -482,10 +559,18 @@ private fun EpisodesContent(
                 dismissButton = { TextButton(onClick = { jumping = false }) { Text("关闭") } },
             )
         }
-        batch?.let { target ->
-            val action = if (target) "标记已看" else "标记未看"
-            ConfirmAction(action, "${season.name}，已选 ${selected.size} 集。确认更改这些分集？",
-                action, onDismiss = { batch = null }) { submit(selected, target) }
+        batch?.let { action ->
+            ConfirmAction(action.label, "${season.name}，已选 ${selected.size} 集。确认更改这些分集？",
+                action.label, onDismiss = { batch = null }) {
+                when (action) {
+                    EpisodeBatch.Watched -> submit(selected, true)
+                    EpisodeBatch.Unwatched -> submit(selected, false)
+                    EpisodeBatch.Favorite, EpisodeBatch.Unfavorite -> {
+                        vm.setEpisodeFavorites(key, selected, action == EpisodeBatch.Favorite)
+                        finishSelection()
+                    }
+                }
+            }
         }
         if (manualWatch) ManualWatchDialog(season, { manualWatch = false }, ::submit)
     }

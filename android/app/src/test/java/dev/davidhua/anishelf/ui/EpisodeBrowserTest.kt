@@ -40,6 +40,22 @@ class EpisodeBrowserTest {
         assertEquals(1, episodeAnchor(filtered, 1203))
     }
 
+    @Test fun initialScrollFindsTheFirstGapInsteadOfTheWatchedCount() {
+        val season = episodes.take(23)
+        assertEquals(14, viewingProgressIndex(season, SeasonWatch(14, emptyMap()), 23))
+        assertEquals(2, viewingProgressIndex(season, SeasonWatch(14, mapOf(3 to false, 18 to true)), 23))
+        assertEquals(22, viewingProgressIndex(season, SeasonWatch(23, emptyMap()), 23))
+        assertEquals(0, viewingProgressIndex(season, SeasonWatch(0, emptyMap()), 23))
+        assertEquals(1, viewingProgressIndex(season.filter { it.number in listOf(1, 5, 8) },
+            SeasonWatch(2, emptyMap()), 23))
+    }
+
+    @Test fun aLinkedSeasonCanOpenBeforeItsMetadataLoads() {
+        val entry = EntryEntity(dedupeKey = "series", title = "Series")
+        val seasons = episodeSeasons(entry, emptyList(), initialSeason = 3)
+        assertEquals(listOf(1, 3), seasons.map { it.seasonNumber })
+    }
+
     @Test fun detailPickerUsesThirtyEpisodePagesAndKeepsPartialSeasonIndices() {
         val season = episodes.take(72)
         assertTrue(episodeRanges(season.take(30), 30, EpisodePickerPageSize).isEmpty())

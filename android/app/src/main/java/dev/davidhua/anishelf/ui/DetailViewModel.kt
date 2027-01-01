@@ -90,6 +90,19 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
         .map { list -> list.map { it.seasonNumber to it.episodeNumber }.toSet() }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
 
+    internal fun setEpisodeFavorites(season: Int, episodes: Set<Int>, favorite: Boolean) {
+        viewModelScope.launch {
+            try {
+                repository.setEpisodeFavorites(id, season, episodes, favorite)
+                _events.emit(if (favorite) "已收藏所选分集" else "已取消收藏所选分集")
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                _events.emit("分集收藏更新失败，请重试")
+            }
+        }
+    }
+
     fun toggleEpisodeFavorite(season: Int, episode: Int) {
         viewModelScope.launch { repository.toggleEpisodeFavorite(id, season, episode) }
     }

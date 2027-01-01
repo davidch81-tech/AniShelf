@@ -144,6 +144,10 @@ internal data class AiringPage(val index: Int, val count: Int, val nextCursor: S
 
 internal val Card.airingKey get() = scheduleEpisodeKey(entry.id, season, requireNotNull(episode))
 internal val Card.scheduleTarget get() = if (episode != null && season > 0) airingKey else null
+internal val Card.watchSeasonTarget get() = season.takeIf {
+    it >= 0 && entry.mediaType != "movie" && entry.animeType != "movie"
+}
+internal val Card.watchStepLabel get() = next?.let { nextEpisodeLabel(it, fillsGap) }
 private const val PAGE_LIMIT = 4
 
 internal fun Card.displayDay(): String {
@@ -179,16 +183,19 @@ private val dateLabel = DateTimeFormatter.ofPattern("M/d")
 
 internal fun watchCard(entry: EntryEntity, marks: List<EpisodeWatch>, zone: ZoneId, clock: DateTimeFormatter): Card {
     val seasons = MetadataCodec.seasons(entry).filter { it.seasonNumber > 0 }
-    val season = entry.activeWatchSeason(seasons.map { it.seasonNumber }, marks)
+    val numbers = seasons.map { it.seasonNumber } + MetadataCodec.seasonProgress(entry).keys + marks.map { it.season }
+    val season = entry.activeWatchSeason(numbers.distinct(), marks)
     val watch = entry.watchFor(season, marks)
     val total = seasons.firstOrNull { it.seasonNumber == season }?.episodeCount
-        ?: entry.totalEpisodes?.takeIf { seasons.isEmpty() }
+        ?: entry.totalEpisodes?.takeIf { season == (entry.seasonNumber ?: 1) && seasons.isEmpty() }
     val known = total?.takeIf { it > 0 && season > 0 && entry.animeType != "movie" && entry.mediaType != "movie" }
     val count = known?.let(watch::countThrough) ?: watch.count
-    val next = known?.let { totalCount -> watch.continuous().takeIf { it < totalCount }?.plus(1) }
+    val next = known?.let(watch::nextUnwatched)
     val last = marks.filter { it.season == season && it.watched }.maxOfOrNull { it.updatedAt } ?: 0L
     val time = if (last > 0) Instant.ofEpochMilli(last).atZone(zone).format(clock) else "—"
-    val label = if (entry.mediaType == "movie" || entry.animeType == "movie") "电影" else "第${season}季 · $count/${known ?: "?"}集"
+    val seasonName = if (season == 0) "特别篇" else "第${season}季"
+    val label = if (entry.mediaType == "movie" || entry.animeType == "movie") "电影"
+        else "$seasonName · ${watchedTotalLabel(count, known)}"
     // Exactly next - 1 episodes precede the first missing episode. Any excess is later in this season.
     val fillsGap = next != null && count >= next
     return Card(entry, label, time, season, next, known?.let { count.toFloat() / it },

@@ -235,6 +235,17 @@ class WidgetRegressionTest {
         }
     }
 
+    @Test fun watchingSeasonIntentDoesNotReplaceTheWorkDetailIntent() {
+        val entry = EntryEntity(id = 42, dedupeKey = "show", title = "Show")
+        val card = Card(entry, "", season = 3)
+        val season = shadowOf(app.openEntry(card, 7, 0, card.watchSeasonTarget)).savedIntent
+        val detail = shadowOf(app.openEntry(card, 7, 0)).savedIntent
+        assertEquals(42L, season.getLongExtra("widgetEntry", 0L))
+        assertEquals(3, season.getIntExtra(EXTRA_WATCH_SEASON, -1))
+        assertFalse(detail.hasExtra(EXTRA_WATCH_SEASON))
+        assertNotEquals(season.data, detail.data)
+    }
+
     @Test fun emptyWidgetTapReturnsAnOpenAppToTheExistingLibrary() {
         val nav = NavHostController(app)
         nav.navigatorProvider.addNavigator(ComposeNavigator())

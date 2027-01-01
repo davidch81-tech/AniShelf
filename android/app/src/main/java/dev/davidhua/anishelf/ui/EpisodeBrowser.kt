@@ -47,12 +47,16 @@ internal data class EpisodeFilter(
     }
 }
 
-internal fun episodeSeasons(item: EntryEntity, episodes: List<EpisodeInfo>): List<SeasonSummary> {
+internal fun episodeSeasons(
+    item: EntryEntity,
+    episodes: List<EpisodeInfo>,
+    initialSeason: Int? = null,
+): List<SeasonSummary> {
     val stored = MetadataCodec.seasons(item)
     val cached = episodes.map { it.seasonNumber }.distinct()
     val base = item.seasonNumber ?: 1
-    val numbers = (stored.map { it.seasonNumber } + cached + listOfNotNull(item.seasonNumber))
-        .distinct().ifEmpty { listOf(base) }
+    val known = stored.map { it.seasonNumber } + cached + listOfNotNull(item.seasonNumber)
+    val numbers = (known.ifEmpty { listOf(base) } + listOfNotNull(initialSeason)).distinct()
     return numbers.sorted().map { season ->
         val summary = stored.find { it.seasonNumber == season }
         val fallback = if (season == 0) "特别篇" else "第 ${season} 季"
@@ -97,4 +101,10 @@ internal fun episodeAnchor(episodes: List<EpisodeInfo>, number: Int): Int {
     val index = episodes.binarySearchBy(number) { it.number }
     if (index >= 0) return index
     return (-index - 1).coerceAtMost(episodes.lastIndex)
+}
+
+internal fun viewingProgressIndex(episodes: List<EpisodeInfo>, watch: SeasonWatch, episodeCount: Int): Int {
+    if (episodes.isEmpty()) return 0
+    val next = watch.nextUnwatched(episodeCount.takeIf { it > 0 }) ?: return episodes.lastIndex
+    return episodeAnchor(episodes, next)
 }

@@ -110,12 +110,23 @@ class WidgetDataTest {
         val marks = listOf(EpisodeWatch(1, 1, 2, false, 12), EpisodeWatch(1, 1, 5, true, 10))
         val card = watchCard(entry, marks, zone, clock)
         assertEquals(2, card.next)
+        assertEquals("第1季 · 累计已看3/5集", card.detail)
+        assertEquals("待补第2集", card.watchStepLabel)
+        assertEquals(1, card.watchSeasonTarget)
         assertEquals(10L, card.last)
         assertEquals(0.6f, card.progress)
         assertEquals(4, watchCard(entry, marks.drop(1), zone, clock).next)
         assertNull(watchCard(entry.copy(currentEpisode = 5), emptyList(), zone, clock).next)
         assertNull(watchCard(entry.copy(totalEpisodes = null), emptyList(), zone, clock).next)
         assertNull(watchCard(entry.copy(animeType = "movie"), emptyList(), zone, clock).next)
+    }
+
+    @Test fun watchingLinksToAnUncachedActiveSeasonButMoviesKeepWorkDetail() {
+        val show = entry.copy(animeType = "series", seasonNumber = null)
+        val card = watchCard(show, listOf(EpisodeWatch(show.id, 3, 4, true, 12)), zone, clock)
+        assertEquals(3, card.watchSeasonTarget)
+        assertEquals("第3季 · 累计已看1集", card.detail)
+        assertNull(watchCard(entry.copy(animeType = "movie"), emptyList(), zone, clock).watchSeasonTarget)
     }
 
     @Test fun sortsByLocalTimeAndKeepsUnknownTime() {

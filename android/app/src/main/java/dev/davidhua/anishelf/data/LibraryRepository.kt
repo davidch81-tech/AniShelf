@@ -127,6 +127,18 @@ class LibraryRepository(
             }
         }
 
+    internal suspend fun setEpisodeFavorites(entryId: Long, season: Int, episodes: Set<Int>, favorite: Boolean) {
+        require(season >= 0 && episodes.all { it > 0 })
+        db.withTransaction {
+            if (entries.getById(entryId) == null) return@withTransaction
+            if (favorite) {
+                favorites.addAll(episodes.map { EpisodeFavoriteEntity(entryId, season, it) })
+            } else {
+                episodes.chunked(900).forEach { favorites.removeAll(entryId, season, it) }
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- 分类
 
     fun observeCategories(): Flow<List<CategoryEntity>> = categories.observeAll()

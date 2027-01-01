@@ -1,11 +1,15 @@
 package dev.davidhua.anishelf.ui
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -14,24 +18,28 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
-import kotlinx.coroutines.launch
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
@@ -39,9 +47,7 @@ import coil.request.ImageRequest
 import coil.request.ImageResult
 import coil.request.SuccessResult
 import dev.davidhua.anishelf.data.EpisodeInfo
-
-private val WatchedSwipeColor = Color(0xFF176641)
-private val RedSwipeColor = Color(0xFFA42639)
+import kotlin.math.roundToInt
 
 @Composable
 internal fun EpisodeCell(
@@ -55,6 +61,8 @@ internal fun EpisodeCell(
     selecting: Boolean,
     chosen: Boolean,
     reduced: Boolean,
+    revealed: Boolean,
+    onReveal: (Boolean) -> Unit,
     onClick: () -> Unit,
     onStartSelection: () -> Unit,
     onWatch: () -> Unit,
@@ -80,16 +88,11 @@ internal fun EpisodeCell(
     val action = if (watched) "标记未看" else "标记已看"
     val title = "${episode.number}. ${episode.title}"
     val favoriteAction = if (favorite) "取消收藏" else "收藏本集"
-    val click = Modifier.combinedClickable(
+    val click = Modifier.clickable(
         onClickLabel = if (selecting) "切换选择" else "查看分集详情",
         onClick = onClick,
-        onLongClickLabel = if (compact) action else "批量选择",
-        onLongClick = when {
-            selecting -> null
-            compact -> onWatch
-            else -> onStartSelection
-        },
     ).semantics {
+        if (!selecting) onLongClick(label = "批量选择") { onStartSelection(); true }
         stateDescription = state
         if (selecting) selected = chosen
         if (compact) {
@@ -178,56 +181,109 @@ internal fun EpisodeCell(
     if (selecting) {
         card()
     } else {
-        val density = LocalDensity.current
-        val swipe = remember(density) {
-            SwipeToDismissBoxState(
-                initialValue = SwipeToDismissBoxValue.Settled,
-                positionalThreshold = { distance ->
-                    with(density) { 56.dp.toPx() }.coerceAtMost(distance * 0.45f)
-                },
-            )
-        }
-        val scope = rememberCoroutineScope()
-        // Actions follow the physical gesture direction in both layout directions.
-        val watchedDirection = if (LocalLayoutDirection.current == LayoutDirection.Ltr) {
-            SwipeToDismissBoxValue.EndToStart
-        } else {
-            SwipeToDismissBoxValue.StartToEnd
-        }
-        SwipeToDismissBox(
-            state = swipe,
-            modifier = Modifier.clip(shape),
-            onDismiss = { direction ->
-                if (direction == watchedDirection) onWatch() else onFavorite()
-                scope.launch { swipe.snapTo(SwipeToDismissBoxValue.Settled) }
+        EpisodeReveal(
+            shape = shape,
+            compact = compact,
+            revealed = revealed,
+            reduced = reduced,
+            onReveal = onReveal,
+            actions = { enabled ->
+                RevealButton(
+                    if (favorite) Icons.Outlined.BookmarkRemove else Icons.Outlined.BookmarkAdd,
+                    favoriteAction, compact, enabled, colors.tertiaryContainer, colors.onTertiaryContainer,
+                    onClick = onFavorite,
+                )
+                RevealButton(
+                    if (watched) Icons.Outlined.RemoveDone else Icons.Outlined.Check,
+                    action, compact, enabled, colors.secondaryContainer, colors.onSecondaryContainer,
+                    onClick = onWatch,
+                )
             },
-            backgroundContent = {
-                val direction = swipe.dismissDirection
-                val changesWatchStatus = direction == watchedDirection
-                val label = if (changesWatchStatus) action else favoriteAction
-                Box(
-                    Modifier.fillMaxSize().background(
-                        if (changesWatchStatus && !watched) WatchedSwipeColor else RedSwipeColor,
-                    ).padding(horizontal = 12.dp).clearAndSetSemantics {},
-                    contentAlignment = if (direction == SwipeToDismissBoxValue.StartToEnd) {
-                        Alignment.CenterStart
-                    } else {
-                        Alignment.CenterEnd
-                    },
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        val icon = when {
-                            changesWatchStatus && watched -> Icons.Outlined.RemoveDone
-                            changesWatchStatus -> Icons.Outlined.Check
-                            favorite -> Icons.Outlined.BookmarkRemove
-                            else -> Icons.Outlined.BookmarkAdd
-                        }
-                        Icon(icon, null, tint = Color.White)
-                        if (!compact) Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White)
+            content = card,
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun EpisodeReveal(
+    shape: Shape,
+    compact: Boolean,
+    revealed: Boolean,
+    reduced: Boolean,
+    onReveal: (Boolean) -> Unit,
+    actions: @Composable RowScope.(Boolean) -> Unit,
+    content: @Composable () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth().clip(shape)) {
+        val width = (if (compact) 96.dp else 152.dp).coerceAtMost((maxWidth - 20.dp).coerceAtLeast(0.dp))
+        val distance = with(LocalDensity.current) { width.toPx() }
+        val motion = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+        var offset by remember { mutableFloatStateOf(if (revealed) -distance else 0f) }
+        var dragging by remember { mutableStateOf(false) }
+        val drag = rememberDraggableState { delta ->
+            offset = (offset + delta).coerceIn(-distance, 0f)
+        }
+        LaunchedEffect(revealed, dragging, reduced, distance, motion) {
+            if (!dragging) {
+                val target = if (revealed) -distance else 0f
+                if (reduced) offset = target
+                else animate(offset, target, animationSpec = motion) { value, _ ->
+                    offset = value.coerceIn(-distance, 0f)
+                }
+            }
+        }
+        Box(
+            Modifier.fillMaxWidth().draggable(
+                state = drag,
+                orientation = Orientation.Horizontal,
+                enabled = distance > 0f,
+                onDragStarted = { dragging = true },
+                onDragStopped = {
+                    onReveal(offset <= -distance * 0.5f)
+                    dragging = false
+                },
+            ),
+        ) {
+            if (offset < 0f) {
+                Box(Modifier.matchParentSize(), contentAlignment = AbsoluteAlignment.CenterRight) {
+                    Row(Modifier.width(width).fillMaxHeight()) {
+                        actions(revealed && !dragging && offset <= -distance + 1f)
                     }
                 }
-            },
-        ) { card() }
+            }
+            Box(Modifier.absoluteOffset { IntOffset(offset.roundToInt(), 0) }) { content() }
+        }
+    }
+}
+
+@Composable
+private fun RowScope.RevealButton(
+    icon: ImageVector,
+    label: String,
+    compact: Boolean,
+    enabled: Boolean,
+    color: Color,
+    contentColor: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        modifier = Modifier.weight(1f).fillMaxHeight().clip(MaterialTheme.shapes.medium)
+            .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick)
+            else Modifier.clearAndSetSemantics {}),
+        color = color,
+        contentColor = contentColor,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        ) {
+            Icon(icon, if (compact) label else null, Modifier.size(22.dp))
+            if (!compact) {
+                Text(label, style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
     }
 }
 

@@ -182,9 +182,11 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
                 setTextViewTextSize(R.id.widget_time, TypedValue.COMPLEX_UNIT_DIP,
                     fitTime(face.time, width - 30f, 18f * textScale))
             }
-            setContentDescription(R.id.widget_body, listOf(card.entry.title,
-                if (kind == Kind.Next) card.time else "", card.detail).filter { it.isNotBlank() }.joinToString("，"))
-            setOnClickPendingIntent(R.id.widget_body, app.openEntry(card, id, index))
+            val season = card.watchSeasonTarget.takeIf { kind == Kind.Watch }
+            setContentDescription(R.id.widget_body, listOfNotNull(card.entry.title,
+                card.time.takeIf { kind == Kind.Next }, card.detail, card.watchStepLabel,
+                "打开分集列表".takeIf { season != null }).filter { it.isNotBlank() }.joinToString("，"))
+            setOnClickPendingIntent(R.id.widget_body, app.openEntry(card, id, index, season))
             if (card.swapGroup) showSwap(id, card, palette.primary.toArgb(), palette.onPrimary.toArgb())
             if (kind == Kind.Watch && card.next != null) {
                 setViewVisibility(R.id.widget_poster_step, View.VISIBLE)
@@ -391,12 +393,27 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
         for (viewId in listOf(R.id.widget_title, R.id.widget_sub, R.id.widget_time, R.id.widget_action)) {
             views.setTextColor(viewId, ink)
         }
-        views.setOnClickPendingIntent(R.id.widget_body, app.openEntry(card, id, index))
+        val season = card.watchSeasonTarget.takeIf { kind == Kind.Watch }
+        views.setOnClickPendingIntent(R.id.widget_body, app.openEntry(card, id, index, season))
+        if (kind == Kind.Watch) {
+            val count = card.detail.substringAfter(" · ")
+            val available = (width - padding - inset - coverWidth - right - trailing).toFloat()
+            val preferredSize = 13f * bounds.scale
+            val full = card.watchStepLabel?.let { "${card.detail} · $it" }
+            val line = listOfNotNull(full, card.detail).firstOrNull {
+                fitTime(it, available, preferredSize) > 10f
+            } ?: count
+            views.setTextViewText(R.id.widget_sub, line)
+            views.setTextViewTextSize(R.id.widget_sub, TypedValue.COMPLEX_UNIT_DIP,
+                fitTime(line, available, preferredSize))
+            views.setContentDescription(R.id.widget_body, listOfNotNull(card.entry.title, card.detail,
+                card.watchStepLabel, if (season != null) "打开分集列表" else null).joinToString("，"))
+        }
         if (split && !action) {
             views.setTextColor(R.id.widget_action, scheme.onPrimaryContainer.toArgb())
-            views.setTextViewText(R.id.widget_action, if (card.progress == 1f) "本季已看完" else "查看详情")
+            views.setTextViewText(R.id.widget_action, if (season != null) "分集列表" else "查看详情")
             views.setViewVisibility(R.id.widget_action, View.VISIBLE)
-            views.setOnClickPendingIntent(R.id.widget_action, app.openEntry(card, id, index))
+            views.setOnClickPendingIntent(R.id.widget_action, app.openEntry(card, id, index, season))
         }
         if (card.canSwapWork || card.swapGroup) {
             views.showSwap(id, card, scheme.primary.toArgb(), scheme.onPrimary.toArgb())
