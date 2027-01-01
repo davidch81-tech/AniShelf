@@ -61,6 +61,8 @@ internal class SeasonWatch(private val prefix: Int, private val marks: Map<Int, 
 
     val count: Int get() = countThrough(Int.MAX_VALUE)
 
+    fun countInSeason(total: Int?): Int = countThrough(total?.takeIf { it > 0 } ?: Int.MAX_VALUE)
+
     fun countThrough(limit: Int): Int {
         val end = prefix.coerceIn(0, limit)
         return end + marks.count { (number, value) -> value && number > end && number <= limit } -

@@ -21,6 +21,15 @@ class EpisodeWatchTest {
         assertEquals(0, entry.watchFor(0, marks).count)
     }
 
+    @Test fun watchedCountUsesTheKnownSeasonBoundWithoutChangingStoredMarks() {
+        val watch = SeasonWatch(14, mapOf(3 to false, 18 to true, 30 to true))
+        assertEquals(14, watch.countInSeason(23))
+        assertEquals("累计已看14/23集", watchedTotalLabel(watch.countInSeason(23), 23))
+        assertEquals(15, watch.countInSeason(null))
+        assertEquals(15, watch.countInSeason(0))
+        assertTrue(watch.watched(30))
+    }
+
     @Test fun legacyGapsAndLaterSingleEditsSurviveBatchUndo() {
         val old = entry.copy(currentEpisode = 35, seasonProgressJson = """{"0":2,"2":8}""")
         val gap = watchEdits(old, 1, setOf(9), false, emptyList(), 20).single().after

@@ -194,15 +194,15 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
     val seasonErrors = _seasonErrors.asStateFlow()
     private val seasonJobs = mutableMapOf<Int, kotlinx.coroutines.Job>()
 
-    fun loadSeason(seasonNumber: Int, force: Boolean = false) {
+    fun loadSeason(seasonNumber: Int, force: Boolean = false, requiredEpisodes: Set<Int> = emptySet()) {
         val previous = seasonJobs[seasonNumber]
-        if (!force && previous?.isActive == true) return
+        if (!force && requiredEpisodes.isEmpty() && previous?.isActive == true) return
         seasonJobs[seasonNumber] = viewModelScope.launch {
             previous?.join()
             _seasonErrors.value = _seasonErrors.value - seasonNumber
             _loadingSeasons.value = _loadingSeasons.value + seasonNumber
             try {
-                repository.loadSeasonEpisodes(id, seasonNumber, reportFailure = true, force = force)
+                repository.loadSeasonEpisodes(id, seasonNumber, requiredEpisodes, reportFailure = true, force = force)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (_: Exception) {

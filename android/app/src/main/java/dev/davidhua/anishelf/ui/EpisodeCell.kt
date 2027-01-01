@@ -154,7 +154,8 @@ internal fun EpisodeCell(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         EpisodeStill(url, Modifier.fillMaxWidth(0.30f).aspectRatio(16f / 9).clip(MaterialTheme.shapes.small))
-                        val badgeSpace = if (showWatchedBadge) 36.dp else 0.dp
+                        // Reserve the same title width when selection hides the watched badge.
+                        val badgeSpace = if (watched) 36.dp else 0.dp
                         Column(Modifier.weight(1f).padding(end = badgeSpace)) { label() }
                     }
                     if (showWatchedBadge) {
@@ -178,10 +179,11 @@ internal fun EpisodeCell(
                     verticalArrangement = Arrangement.Center,
                 ) {
                     Text(episode.number.toString(), style = MaterialTheme.typography.titleMedium)
-                    if (favorite || showWatchedBadge) {
+                    if (favorite || watched) {
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (favorite) EpisodeBookmark(description = null)
                             if (showWatchedBadge) Icon(Icons.Outlined.Check, null, Modifier.size(16.dp))
+                            else if (watched) Spacer(Modifier.size(16.dp))
                         }
                     }
                 }

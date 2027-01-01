@@ -88,7 +88,7 @@ internal fun DetailRecordMosaic(
     val season = seasons.firstOrNull { it.seasonNumber == (selectedSeason ?: active) } ?: seasons.first()
     val watch = remember(item, season, records) { item.watchFor(season.seasonNumber, records.orEmpty()) }
     val total = season.episodeCount.takeIf { it > 0 }
-    val current = total?.let(watch::countThrough) ?: watch.count
+    val current = watch.countInSeason(total)
     val counts = watchedTotalLabel(current, total)
     val next = if (records == null) null else watch.nextUnwatched(total)?.let { nextEpisodeLabel(it, fillsGap = current >= it) }
     val fraction = total?.let { (current.toFloat() / it).coerceIn(0f, 1f) }
@@ -307,6 +307,7 @@ internal fun SeasonSelector(
     current: SeasonSummary,
     compact: Boolean = false,
     textStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.labelLarge,
+    enabled: Boolean = true,
     onSelect: (Int) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
@@ -328,14 +329,14 @@ internal fun SeasonSelector(
         if (compact) {
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.primary) {
                 Row(
-                    Modifier.clickable(role = Role.Button, onClickLabel = "切换季") { open = true },
+                    Modifier.clickable(enabled = enabled, role = Role.Button, onClickLabel = "切换季") { open = true },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     content = label,
                 )
             }
         } else {
-            TextButton(onClick = { open = true }, content = label)
+            TextButton(onClick = { open = true }, enabled = enabled, content = label)
         }
         AppMenu(expanded = open, onDismissRequest = { open = false }) {
             seasons.forEach { season ->

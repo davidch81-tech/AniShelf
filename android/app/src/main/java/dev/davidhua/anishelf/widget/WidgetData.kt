@@ -189,7 +189,7 @@ internal fun watchCard(entry: EntryEntity, marks: List<EpisodeWatch>, zone: Zone
     val total = seasons.firstOrNull { it.seasonNumber == season }?.episodeCount
         ?: entry.totalEpisodes?.takeIf { season == (entry.seasonNumber ?: 1) && seasons.isEmpty() }
     val known = total?.takeIf { it > 0 && season > 0 && entry.animeType != "movie" && entry.mediaType != "movie" }
-    val count = known?.let(watch::countThrough) ?: watch.count
+    val count = watch.countInSeason(known)
     val next = known?.let(watch::nextUnwatched)
     val last = marks.filter { it.season == season && it.watched }.maxOfOrNull { it.updatedAt } ?: 0L
     val time = if (last > 0) Instant.ofEpochMilli(last).atZone(zone).format(clock) else "—"

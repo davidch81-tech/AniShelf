@@ -52,6 +52,27 @@ class EpisodeBrowserTest {
             SeasonWatch(14, emptyMap()), 23))
     }
 
+    @Test fun initialScrollWaitsForTheGapAndEarlierWatchedEpisodes() {
+        val watch = SeasonWatch(14, emptyMap())
+        assertEquals(setOf(13, 15), viewingProgressLoadTargets(watch, 23))
+        assertEquals(setOf(13, 15), viewingProgressLoadTargets(watch, 0))
+        assertNull(viewingProgressIndex(episodes.take(5), watch, 23, waitForProgress = true))
+        assertNull(viewingProgressIndex(episodes.take(14), watch, 23, waitForProgress = true))
+        assertNull(viewingProgressIndex(episodes.filter { it.number in setOf(5, 15) },
+            watch, 23, waitForProgress = true))
+        assertEquals(12, viewingProgressIndex(episodes.take(23), watch, 23, waitForProgress = true))
+        assertEquals(1, viewingProgressIndex(episodes.filter { it.number in setOf(4, 12, 15) },
+            watch, 23, waitForProgress = true))
+    }
+
+    @Test fun completedSeasonsWaitForTheLastEpisodeWhenLoading() {
+        val watch = SeasonWatch(23, emptyMap())
+        assertEquals(setOf(23), viewingProgressLoadTargets(watch, 23))
+        assertNull(viewingProgressIndex(episodes.take(5), watch, 23, waitForProgress = true))
+        assertEquals(4, viewingProgressIndex(episodes.take(5), watch, 23))
+        assertEquals(22, viewingProgressIndex(episodes.take(23), watch, 23, waitForProgress = true))
+    }
+
     @Test fun aSecondDragFromASelectedEpisodeRemovesTheCrossedRange() {
         val add = EpisodeDragAction.forStart(selected = false)
         val selected = add.applyTo(setOf(2, 9), 3..7)

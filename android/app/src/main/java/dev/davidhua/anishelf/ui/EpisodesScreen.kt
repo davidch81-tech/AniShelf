@@ -36,7 +36,11 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -48,6 +52,7 @@ import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.EpisodeNoteEntity
 import dev.davidhua.anishelf.data.SeasonSummary
 import dev.davidhua.anishelf.data.watchFor
+import dev.davidhua.anishelf.data.watchedTotalLabel
 
 // Only the notices item precedes the episodes in either viewport.
 private const val FirstEpisodeIndex = 1
@@ -113,9 +118,6 @@ private fun EpisodesContent(
     val seasonPager = androidx.compose.runtime.key(seasonNumbers) {
         rememberPagerState(initialPage = seasonIndex) { seasonNumbers.size }
     }
-    LaunchedEffect(key, season.episodeCount, item.tmdbId) {
-        if (hasTmdb) vm.loadSeason(key)
-    }
     // Season metadata can arrive after the current season has already loaded.
     val neighbors = adjacentSeasons(seasonNumbers, seasonIndex)
     LaunchedEffect(neighbors, item.tmdbId) {
@@ -152,6 +154,13 @@ private fun EpisodesContent(
     var jumping by remember { mutableStateOf(false) }
     var jumpQuery by remember { mutableStateOf("") }
 
+    val recordsReady = records != null
+    LaunchedEffect(key, season.episodeCount, item.tmdbId, recordsReady) {
+        if (!hasTmdb || pendingProgress && !recordsReady) return@LaunchedEffect
+        val targets = if (pendingProgress) viewingProgressLoadTargets(watch, season.episodeCount) else emptySet()
+        vm.loadSeason(key, requiredEpisodes = targets)
+    }
+
     val haptics = rememberHaptics()
     // Apply the new season and its initial scroll position in the same layout pass.
     val list = androidx.compose.runtime.key(key) { rememberLazyListState() }
@@ -179,6 +188,7 @@ private fun EpisodesContent(
         if (isList) list.requestScrollToItem(index, pixels) else grid.requestScrollToItem(index, pixels)
     }
     fun rememberPosition(keepOffset: Boolean) {
+        pendingProgress = false
         val index = if (isList) list.firstVisibleItemIndex else grid.firstVisibleItemIndex
         anchor = results.getOrNull(index - FirstEpisodeIndex)?.number ?: 0
         offset = when {
@@ -195,10 +205,18 @@ private fun EpisodesContent(
         scroll(index, offset)
         anchor = null
     }
-    LaunchedEffect(key, records, results, pendingProgress) {
-        if (pendingProgress && records != null && results.isNotEmpty()) {
-            val index = viewingProgressIndex(results, watch, season.episodeCount)
-            if (index > 0) scroll(index + FirstEpisodeIndex) else pendingProgress = false
+    LaunchedEffect(key, records, results, pendingProgress, season.episodeCount, hasTmdb) {
+        if (!pendingProgress || records == null) return@LaunchedEffect
+        val index = viewingProgressIndex(results, watch, season.episodeCount, waitForProgress = hasTmdb)
+            ?: return@LaunchedEffect
+        if (index > 0) scroll(index + FirstEpisodeIndex) else pendingProgress = false
+    }
+    val browsingScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source == NestedScrollSource.UserInput && available.y != 0f) pendingProgress = false
+                return Offset.Zero
+            }
         }
     }
     fun switchMode(next: EpisodeLayout) {
@@ -257,13 +275,13 @@ private fun EpisodesContent(
     ) { padding ->
         BoxWithConstraints(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)) {
             // Reserve space for rows in landscape or when the IME is visible.
-            val room = maxHeight - if (searching && !selecting) 72.dp else 0.dp
+            val room = maxHeight - if (searching) 72.dp else 0.dp
             val compact = room < 336.dp
             Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (selecting) {
                         IconButton(onClick = ::finishSelection) { Icon(Icons.Outlined.Close, "结束多选") }
-                        Text("已选 ${selected.size}", Modifier.weight(1f))
+                        Text("已选 ${selected.size}", Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         IconButton(enabled = selected.isNotEmpty(), onClick = { batch = EpisodeBatch.Unwatched }) {
                             Icon(Icons.Outlined.RemoveCircleOutline, EpisodeBatch.Unwatched.label)
                         }
@@ -343,6 +361,7 @@ private fun EpisodesContent(
                                     onClick = {
                                         menu = false
                                         revealed = null
+                                        pendingProgress = false
                                         selecting = true
                                     },
                                 )
@@ -357,7 +376,8 @@ private fun EpisodesContent(
                         }
                     }
                 }
-                if (searching && !selecting) {
+                // Keep the search field and season card in place while a selection drag is active.
+                if (searching) {
                     LibrarySearchField(query, {
                         query = it
                         anchor = null
@@ -366,7 +386,9 @@ private fun EpisodesContent(
                 }
                 if (!compact) SeasonCard(
                     seasons, seasonPager, reduced, enabled = !selecting,
-                    watchedCount = { item.watchFor(it, records.orEmpty()).count },
+                    watchedCount = { summary ->
+                        item.watchFor(summary.seasonNumber, records.orEmpty()).countInSeason(summary.episodeCount)
+                    },
                     onSelect = { selectSeason(it, animate = true) },
                 )
                 Column(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
@@ -448,6 +470,7 @@ private fun EpisodesContent(
                         },
                         onStartSelection = {
                             revealed = null
+                            pendingProgress = false
                             selecting = true
                             selected = EpisodeDragAction.forStart(number in selected).applyTo(selected, listOf(number))
                         },
@@ -485,12 +508,13 @@ private fun EpisodesContent(
                     onSelect = { indices, action ->
                         if (!selecting) haptics.tick()
                         revealed = null
+                        pendingProgress = false
                         selecting = true
                         selected = action.applyTo(selected, indices.mapNotNull { visible.getOrNull(it)?.number })
                     },
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    val content = Modifier.fillMaxSize().then(selectDrag)
+                    val content = Modifier.fillMaxSize().nestedScroll(browsingScroll).then(selectDrag)
                     // Keep the viewport stable as the floating button appears or disappears.
                     val padding = PaddingValues(bottom = 72.dp)
                     if (isList) {
@@ -622,7 +646,7 @@ private fun SeasonCard(
     pager: PagerState,
     reduced: Boolean,
     enabled: Boolean,
-    watchedCount: (Int) -> Int,
+    watchedCount: (SeasonSummary) -> Int,
     onSelect: (Int) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -637,24 +661,23 @@ private fun SeasonCard(
                 modifier = Modifier.fillMaxWidth(),
             ) { index ->
                 val season = seasons[index]
-                val total = season.episodeCount
-                val count = watchedCount(season.seasonNumber)
-                val progress = if (total > 0) (count.toFloat() / total).coerceIn(0f, 1f) else 0f
-                val summary = if (total > 0) {
-                    "已看 $count / $total 集 · ${"%.1f".format(progress * 100)}%"
-                } else {
-                    "已看 $count 集 · 总数未知"
-                }
+                val total = season.episodeCount.takeIf { it > 0 }
+                val count = watchedCount(season)
+                val progress = if (total != null) (count.toFloat() / total).coerceIn(0f, 1f) else 0f
+                val label = watchedTotalLabel(count, total)
+                val summary = if (total != null) "$label · ${"%.1f".format(progress * 100)}%"
+                    else "$label · 总数未知"
                 Column(
                     Modifier.fillMaxWidth()
                         .padding(horizontal = if (seasons.size > 1) 48.dp else 16.dp, vertical = 14.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    if (seasons.size > 1 && enabled) {
+                    if (seasons.size > 1) {
                         SeasonSelector(
                             seasons, season,
                             compact = true,
                             textStyle = MaterialTheme.typography.titleMedium,
+                            enabled = enabled,
                             onSelect = onSelect,
                         )
                     } else {
@@ -666,7 +689,7 @@ private fun SeasonCard(
                         )
                     }
                     Text(summary, style = MaterialTheme.typography.titleLarge)
-                    if (total > 0) {
+                    if (total != null) {
                         val value = if (reduced) progress else animateFloatAsState(progress, label = "季度进度").value
                         LinearProgressIndicator(
                             progress = { value },

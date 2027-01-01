@@ -103,9 +103,30 @@ internal fun episodeAnchor(episodes: List<EpisodeInfo>, number: Int): Int {
     return (-index - 1).coerceAtMost(episodes.lastIndex)
 }
 
-internal fun viewingProgressIndex(episodes: List<EpisodeInfo>, watch: SeasonWatch, episodeCount: Int): Int {
-    if (episodes.isEmpty()) return 0
-    val next = watch.nextUnwatched(episodeCount.takeIf { it > 0 }) ?: return episodes.lastIndex
+internal fun viewingProgressLoadTargets(watch: SeasonWatch, episodeCount: Int): Set<Int> {
+    val total = episodeCount.takeIf { it > 0 }
+    val next = watch.nextUnwatched(total)
+    if (next == null) return setOfNotNull(total)
+    return if (next == 1) setOf(next) else setOf(next, (next - 2).coerceAtLeast(1))
+}
+
+internal fun viewingProgressIndex(
+    episodes: List<EpisodeInfo>,
+    watch: SeasonWatch,
+    episodeCount: Int,
+    waitForProgress: Boolean = false,
+): Int? {
+    if (episodes.isEmpty()) return null
+    val total = episodeCount.takeIf { it > 0 }
+    val next = watch.nextUnwatched(total)
+    if (waitForProgress) {
+        val target = next ?: total
+        if (target != null && episodes.none { it.number == target }) return null
+        if (next != null && next > 1 && episodes.none { it.number in (next - 3).coerceAtLeast(1) until next }) {
+            return null
+        }
+    }
+    if (next == null) return episodes.lastIndex
     val context = episodeAnchor(episodes, (next - 2).coerceAtLeast(1))
     if (episodes[context].number < next) return context
     if (episodes.getOrNull(context - 1)?.number == next - 3) return context - 1
