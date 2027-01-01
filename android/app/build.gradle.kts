@@ -14,8 +14,8 @@ android {
         applicationId = "dev.davidhua.anishelf"
         minSdk = 26
         targetSdk = 35
-        versionCode = 96
-        versionName = "0.2.52"
+        versionCode = 119
+        versionName = "0.3.4.18"
     }
 
     signingConfigs {

@@ -51,7 +51,8 @@ internal fun episodeSeasons(item: EntryEntity, episodes: List<EpisodeInfo>): Lis
     val stored = MetadataCodec.seasons(item)
     val cached = episodes.map { it.seasonNumber }.distinct()
     val base = item.seasonNumber ?: 1
-    val numbers = (stored.map { it.seasonNumber } + cached).distinct().ifEmpty { listOf(base) }
+    val numbers = (stored.map { it.seasonNumber } + cached + listOfNotNull(item.seasonNumber))
+        .distinct().ifEmpty { listOf(base) }
     return numbers.sorted().map { season ->
         val summary = stored.find { it.seasonNumber == season }
         val fallback = if (season == 0) "特别篇" else "第 ${season} 季"

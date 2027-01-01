@@ -2,6 +2,10 @@ package dev.davidhua.anishelf.data
 
 import kotlinx.serialization.json.Json
 
+private val animationGenreNames = setOf("动画", "動畫", "アニメーション", "アニメ", "animation")
+
+internal fun isAnimationGenre(name: String) = name.trim().lowercase() in animationGenreNames
+
 /** 从数据库里存的 JSON 还原角色 / 分集数据。解析失败就当没有。 */
 object MetadataCodec {
     fun seasonProgress(entry: EntryEntity): Map<Int, Int> =

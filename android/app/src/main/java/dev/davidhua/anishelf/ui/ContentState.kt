@@ -37,6 +37,7 @@ internal fun ContentState(
     loading: Boolean = false,
     action: String = "重试",
     onAction: (() -> Unit)? = null,
+    secondaryAction: (@Composable () -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier, contentAlignment = Alignment.Center) {
         // Lazy list items have unbounded height. Their parent already owns scrolling.
@@ -59,6 +60,7 @@ internal fun ContentState(
                 textAlign = TextAlign.Center,
             )
             if (onAction != null) Button(onClick = onAction) { Text(action) }
+            secondaryAction?.invoke()
         }
     }
 }

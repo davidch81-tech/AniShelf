@@ -24,7 +24,7 @@ enum class WatchStatus(val raw: String, val label: String) {
 @Entity(tableName = "entries", indices = [Index(value = ["dedupeKey"], unique = true)])
 data class EntryEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    /** 用于重复导入时识别同一条目：标题 + 类型 + 季号 */
+    /** Unique storage key. Only WorkIdentity can authorize merging two records. */
     val dedupeKey: String,
     val title: String,
     val parentTitle: String? = null,
@@ -114,6 +114,7 @@ data class SeasonSummary(
     val episodeCount: Int,
     val posterPath: String? = null,
     val tmdbSeasonId: Int? = null,
+    val airDate: String? = null,
 )
 
 @Serializable

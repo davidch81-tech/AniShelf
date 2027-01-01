@@ -6,6 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import dev.davidhua.anishelf.AniShelfApp
+import dev.davidhua.anishelf.data.EntryEntity
+import dev.davidhua.anishelf.data.Prefs
+import dev.davidhua.anishelf.data.confirmedAlarmPremiere
 import dev.davidhua.anishelf.data.wantsAiringReminder
 import java.time.LocalDate
 import java.time.LocalTime
@@ -18,6 +21,7 @@ import java.time.ZoneId
  */
 object ReminderScheduler {
     const val EXTRA_ENTRY_ID = "entryId"
+    private const val DAILY_REQUEST = 1201
 
     fun scheduleDailyFallback(context: Context) {
         val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return
@@ -43,18 +47,29 @@ object ReminderScheduler {
         if (!prefs.remindersEnabled) return
         ReminderNotifier.ensureChannel(context)
 
-        val now = System.currentTimeMillis()
         val entries = runCatching { repository.ensureAirTimes() }.getOrDefault(emptyList())
-        entries.forEach { entry ->
-            val at = entry.nextAirAtMillis ?: return@forEach
-            if (!entry.wantsAiringReminder()) return@forEach
-            val lead = entry.airReminderLeadMinutes ?: prefs.reminderLeadMinutes
-            val triggerAt = at - lead * 60_000L
-            if (triggerAt > now) {
-                setAlarm(context, entry.id, triggerAt)
+        entries.forEach { scheduleEntry(context, prefs, it) }
+        scheduleDailyFallback(context)
+    }
+
+    // Rebind only affected alarms after commit, without a network refresh or cancelling unrelated alarms.
+    internal fun replaceEntries(context: Context, removed: List<Long>, retained: List<EntryEntity>) {
+        val prefs = Prefs(context)
+        removed.forEach { cancelEntry(context, it) }
+        retained.forEach { entry ->
+            cancelEntry(context, entry.id)
+            if (prefs.remindersEnabled && entry.confirmedAlarmPremiere(LocalDate.now()) != null) {
+                scheduleEntry(context, prefs, entry)
             }
         }
-        scheduleDailyFallback(context)
+    }
+
+    private fun scheduleEntry(context: Context, prefs: Prefs, entry: EntryEntity) {
+        val at = entry.nextAirAtMillis ?: return
+        if (!entry.wantsAiringReminder()) return
+        val lead = entry.airReminderLeadMinutes ?: prefs.reminderLeadMinutes
+        val trigger = at - lead * 60_000L
+        if (trigger > System.currentTimeMillis()) setAlarm(context, entry.id, trigger)
     }
 
     private fun setAlarm(context: Context, entryId: Long, triggerAtMillis: Long) {
@@ -82,15 +97,20 @@ object ReminderScheduler {
         PendingIntent.getBroadcast(
             context,
             (entryId and 0x7FFFFFFF).toInt(),
-            Intent(context, ReminderReceiver::class.java)
-                .putExtra(EXTRA_ENTRY_ID, entryId),
+            Intent(context, ReminderReceiver::class.java).apply {
+                // Preserve existing alarm identities except where request codes can collide.
+                if (entryId == DAILY_REQUEST.toLong() || entryId > Int.MAX_VALUE) {
+                    action = "dev.davidhua.anishelf.reminder.ENTRY.$entryId"
+                }
+                putExtra(EXTRA_ENTRY_ID, entryId)
+            },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
     private fun dailyPendingIntent(context: Context): PendingIntent =
         PendingIntent.getBroadcast(
             context,
-            1201,
+            DAILY_REQUEST,
             Intent(context, ReminderReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )

@@ -36,6 +36,10 @@ class AppContainer(context: Context) {
         db, tmdb, TvmazeClient(), notebookImages,
         metadataTtlDaysProvider = { prefs.metadataRefreshDays },
         airingTimeLookup = { prefs.airingTimeLookup },
+        replaceSearchAlarms = { removed, retained ->
+            runCatching { ReminderScheduler.replaceEntries(context, removed, retained) }
+                .onFailure { android.util.Log.w("AniShelf", "Could not update search reminders", it) }
+        },
     )
     val ai = AiClient(prefs)
     val hideLandscapeStatusBar = kotlinx.coroutines.flow.MutableStateFlow(prefs.hideLandscapeStatusBar)

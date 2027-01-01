@@ -7,7 +7,6 @@ import java.time.LocalDate
 import java.time.ZoneId
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
-import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +36,8 @@ data class ImportSummary(
 )
 data class MatchSummary(val matched: Int, val total: Int)
 
+internal class SeasonIdentityConflict : IllegalStateException("Conflicting season identities")
+
 internal data class MergedReview(val text: String, val editedAt: Long?, val conflict: Boolean = false)
 
 internal fun ExportEntry.mergeReview(local: EntryEntity?): MergedReview {
@@ -63,7 +64,7 @@ class LibraryRepository(
     private val notebookImages: NotebookImages? = null,
     private val metadataTtlDaysProvider: () -> Int = { 7 },
     private val airingTimeLookup: () -> Boolean = { true },
-
+    private val replaceSearchAlarms: (List<Long>, List<EntryEntity>) -> Unit = { _, _ -> },
 ) {
     private val entries = db.entryDao()
     private val notes = db.episodeNoteDao()
@@ -272,7 +273,8 @@ class LibraryRepository(
         season: SeasonSummary? = null,
         status: WatchStatus = WatchStatus.PLANNED,
     ): Long =
-        withContext(Dispatchers.IO) {
+        db.withTransaction {
+            require(season == null || hit.mediaType == "tv")
             val animeType = when {
                 hit.mediaType == "movie" -> "movie"
                 season != null -> "season"
@@ -283,19 +285,32 @@ class LibraryRepository(
             } else {
                 hit.title
             }
-            val key = dedupeKey(title, animeType, season?.seasonNumber)
-            entries.findByDedupeKey(key)?.let { return@withContext it.id }
+            val seasonNumber = season?.seasonNumber
+            val requested = hit.workIdentity(season)
+            val parent = hit.workIdentity()
+            val group = entries.tmdbEntries(hit.tmdbId, hit.mediaType)
+            if (!parent.sameParent(requested) || group.any { !parent.sameParent(it.workIdentity()) }) {
+                throw SeasonIdentityConflict()
+            }
+            when (val owner = requested.resolveOwner(group)) {
+                WorkOwner.Conflict -> throw SeasonIdentityConflict()
+                is WorkOwner.Existing -> return@withTransaction owner.entry.id
+                WorkOwner.Vacant -> Unit
+            }
+            val key = availableDedupeKey(dedupeKey(title, animeType, seasonNumber), hit.tmdbId)
             val now = System.currentTimeMillis()
             entries.insert(
                 EntryEntity(
                     dedupeKey = key,
                     title = title,
                     parentTitle = hit.title.takeIf { season != null },
-                    year = hit.year,
+                    year = requested.editionYear,
+                    releaseDate = requested.releaseDate,
                     animeType = animeType,
                     mediaType = hit.mediaType,
                     tmdbId = hit.tmdbId,
-                    posterPath = hit.posterPath,
+                    posterPath = season?.posterPath ?: hit.posterPath,
+                    overview = hit.overview.takeIf { season == null },
                     seasonNumber = season?.seasonNumber,
                     tmdbSeasonId = season?.tmdbSeasonId,
                     totalEpisodes = season?.episodeCount?.takeIf { it > 0 },
@@ -341,7 +356,7 @@ class LibraryRepository(
     }
 
     /** 组合 TMDb 季列表；缺失的季用总季数补齐，保证每一季都能看到。 */
-    private fun buildSeasonList(detail: TvDetails): List<SeasonSummary> {
+    internal fun buildSeasonList(detail: TvDetails): List<SeasonSummary> {
         val parsed = detail.seasonsList
         val declared = detail.seasons ?: 0
         if (declared <= parsed.count { it.seasonNumber > 0 }) return parsed
@@ -358,44 +373,86 @@ class LibraryRepository(
         return (parsed + missing).sortedBy { it.seasonNumber }
     }
 
-    /** 确保拿到完整季列表（老条目可能只存了一季）。 */
+    // TMDb may declare a season but omit its summary. Fill missing fields without mixing different season IDs.
+    private fun mergeSeasons(vararg catalogs: List<SeasonSummary>): List<SeasonSummary> =
+        catalogs.flatMap { it }.groupingBy { it.seasonNumber }.reduce { number, first, fallback ->
+            if (first.tmdbSeasonId != null && fallback.tmdbSeasonId != null &&
+                first.tmdbSeasonId != fallback.tmdbSeasonId
+            ) return@reduce first
+            first.copy(
+                name = if (first.name.isBlank() || first.name == "第 $number 季") fallback.name.ifBlank { first.name } else first.name,
+                episodeCount = first.episodeCount.takeIf { it > 0 } ?: fallback.episodeCount,
+                posterPath = first.posterPath?.takeIf { it.isNotBlank() } ?: fallback.posterPath,
+                tmdbSeasonId = first.tmdbSeasonId ?: fallback.tmdbSeasonId,
+                airDate = first.airDate?.takeIf { it.isNotBlank() } ?: fallback.airDate,
+            )
+        }.values.sortedBy { it.seasonNumber }
+
+    private fun mergeEpisodes(preferred: List<EpisodeInfo>, fallback: List<EpisodeInfo>): List<EpisodeInfo> =
+        (preferred + fallback).groupingBy { it.seasonNumber to it.number }.reduce { _, first, other ->
+            if (first.airDate.isNullOrBlank() && !other.airDate.isNullOrBlank()) first.copy(airDate = other.airDate)
+            else first
+        }.values.sortedWith(compareBy({ it.seasonNumber }, { it.number }))
+
+
+    private fun TvDetails.parentIdentity(id: Int) =
+        WorkIdentity(id, "tv", "series", releaseDate = releaseDate, seasons = seasonsList)
+
+    private fun EntryEntity.seasonPoster(
+        own: SeasonSummary?,
+        parentPoster: String?,
+        directory: List<SeasonSummary>,
+        previous: List<SeasonSummary>,
+    ): String? {
+        val replacement = own?.posterPath ?: return posterPath ?: parentPoster
+        val fallback = posterPath == null || posterPath == parentPoster ||
+            (previous + directory).any { it.seasonNumber != seasonNumber && it.posterPath == posterPath }
+        return if (fallback) replacement else posterPath
+    }
+
     suspend fun rematchTmdb(entryId: Long): Boolean = withContext(Dispatchers.IO) {
         val original = entries.getById(entryId) ?: return@withContext false
         val hit = matchEntry(original) ?: return@withContext false
-        db.withTransaction {
-            val current = entries.getById(entryId) ?: return@withTransaction false
-            if (current.title != original.title || current.tmdbId != original.tmdbId ||
-                current.mediaType != original.mediaType
-            ) return@withTransaction false
-            entries.clearTmdbMatch(entryId, System.currentTimeMillis())
-            check(applyTmdbMatch(current, hit))
-            true
-        }
+        applyTmdbMatch(original, hit)
     }
 
     suspend fun ensureSeasons(entryId: Long, force: Boolean = false): Result<Int> = withContext(Dispatchers.IO) {
         val entry = entries.getById(entryId) ?: return@withContext Result.failure(IllegalStateException("条目不存在"))
-        if (entry.animeType == "movie") return@withContext Result.failure(IllegalStateException("电影没有分季"))
+        if (entry.isTmdbMovie) return@withContext Result.failure(IllegalStateException("电影没有分季"))
         val tmdbId = entry.tmdbId
             ?: return@withContext Result.failure(IllegalStateException("这条还没有匹配到 TMDb"))
-        val existing = MetadataCodec.seasons(entry)
+        val expected = entry.workIdentity()
+        if (!expected.valid) return@withContext Result.failure(SeasonIdentityConflict())
+        val existing = expected.seasons
         if (!force && existing.count { it.seasonNumber > 0 } >= 2) return@withContext Result.success(existing.size)
         val detail = runCatching { tmdb.tvDetails(tmdbId) }
             .getOrElse { return@withContext Result.failure(it) }
+        if (!expected.sameParent(detail.parentIdentity(tmdbId))) return@withContext Result.failure(SeasonIdentityConflict())
         val fullSeasons = buildSeasonList(detail)
         if (fullSeasons.isNotEmpty()) {
-            db.withTransaction {
-                val current = entries.getById(entryId) ?: return@withTransaction
-                if (current.tmdbId != tmdbId) return@withTransaction
+            return@withContext db.withTransaction {
+                val current = entries.getById(entryId)
+                if (current == null || current.workIdentity() != expected) {
+                    return@withTransaction Result.failure(SeasonIdentityConflict())
+                }
+                val previous = MetadataCodec.seasons(current)
+                val directory = mergeSeasons(fullSeasons, previous)
+                val own = directory.firstOrNull { it.seasonNumber == current.seasonNumber }
                 entries.update(current.copy(
-                    seasonsJson = json.encodeToString(fullSeasons),
+                    posterPath = if (own == null) current.posterPath else
+                        current.seasonPoster(own, detail.posterPath, directory, previous),
+                    seasonsJson = json.encodeToString(directory),
+                    tmdbSeasonId = current.tmdbSeasonId ?: own?.tmdbSeasonId,
+                    year = own?.airDate?.take(4)?.toIntOrNull() ?: current.year,
+                    releaseDate = own?.airDate?.takeIf(String::isNotBlank) ?: current.releaseDate,
                     totalEpisodes = if (current.animeType == "season") current.totalEpisodes
                         else detail.totalEpisodes ?: current.totalEpisodes,
                     updatedAt = System.currentTimeMillis(),
                 ))
+                Result.success(directory.size)
             }
         }
-        Result.success(if (fullSeasons.isNotEmpty()) fullSeasons.size else existing.size)
+        Result.success(existing.size)
     }
 
     /** 按需加载某一季的分集，合并进缓存。 */
@@ -408,6 +465,8 @@ class LibraryRepository(
     ) = withContext(Dispatchers.IO) {
         val entry = entries.getById(entryId) ?: return@withContext
         val tmdbId = entry.tmdbId ?: return@withContext
+        val identity = entry.workIdentity()
+        if (!identity.valid || entry.isTmdbMovie) return@withContext
         val cached = MetadataCodec.episodes(entry).filter { it.seasonNumber == seasonNumber }
         val expected = entry.expectedEpisodeCount(seasonNumber)
         if (canUseSeasonCache(cached, expected, requiredEpisodes, force)) return@withContext
@@ -422,10 +481,8 @@ class LibraryRepository(
         if (fresh.isEmpty()) return@withContext
         db.withTransaction {
             val current = entries.getById(entryId) ?: return@withTransaction
-            if (current.tmdbId != tmdbId) return@withTransaction
-            val merged = (fresh + MetadataCodec.episodes(current))
-                .distinctBy { it.seasonNumber to it.number }
-                .sortedWith(compareBy({ it.seasonNumber }, { it.number }))
+            if (current.workIdentity() != identity) return@withTransaction
+            val merged = mergeEpisodes(fresh, MetadataCodec.episodes(current))
             entries.update(current.copy(episodesJson = json.encodeToString(merged)))
         }
     }
@@ -543,6 +600,13 @@ class LibraryRepository(
         }
     }
 
+    // A replay key only suppresses an identical import. It never authorizes updating a local row.
+    private fun ExportEntry.replayKey(payload: AniShelfExport): String {
+        val snapshot = "${payload.scoreScale ?: 5}:${payload.appleWatchProjection}:${json.encodeToString(this)}"
+        val digest = java.security.MessageDigest.getInstance("SHA-256").digest(snapshot.toByteArray())
+        return "restore:" + android.util.Base64.encodeToString(digest, android.util.Base64.NO_WRAP)
+    }
+
     private suspend fun mergeBackup(
         payload: AniShelfExport,
         onProgress: suspend (String) -> Unit,
@@ -552,6 +616,10 @@ class LibraryRepository(
             "备份中存在无法识别的条目"
         }
         var reviewConflicts = 0
+        val identities = list.map { it.workIdentity() }
+        // A batch with competing claims has no authoritative owner, regardless of its order.
+        val ambiguous = identities.filter { it.valid }.groupBy { it.mediaType to it.tmdbId }
+            .filterValues { !it.isConsistentGroup() }.keys
         val skippedImages = notebookImages?.restore(payload) ?: 0
         db.withTransaction {
             val categoryIds = categories.getAll().associate { it.name to it.id }.toMutableMap()
@@ -562,21 +630,50 @@ class LibraryRepository(
                     categoryIds[name] = categories.insert(CategoryEntity(name = name, rule = spec?.rule.orEmpty(), colorIndex = spec?.colorIndex ?: 0))
                 }
             }
-            list.forEachIndexed { index, item ->
-                val mediaType = if (item.animeType == "movie") "movie" else "tv"
-                val key = dedupeKey(item.title, item.animeType, item.seasonNumber)
-                val tmdbId = item.tmdbId ?: item.detailsURL?.let {
-                    Regex("""^https?://(?:www\.)?themoviedb\.org/(?:tv|movie)/(\d+)""").find(it)?.groupValues?.get(1)?.toIntOrNull()
+            val replays = mutableSetOf<Long>()
+            val unlinked = list.indices.filter { !identities[it].valid }.mapTo(mutableSetOf()) { list[it].title }
+            // An Android re-export adds projections and timestamps to older backups. Recognize the
+            // complete current snapshot too, without using a title, note or watch count as identity.
+            val snapshots = if (unlinked.isEmpty() || payload.scoreScale == 10 || payload.appleWatchProjection) {
+                emptyMap()
+            } else {
+                val names = categoryIds.entries.associate { it.value to it.key }
+                val refs = categories.getAllRefs().groupBy { it.entryId }
+                entries.getAllOnce().filter { it.tmdbId == null && it.title in unlinked }.groupBy { entry ->
+                    exportEntry(entry, refs[entry.id].orEmpty().mapNotNull { names[it.categoryId] })
                 }
-                val existing = entries.findByDedupeKey(key) ?: tmdbId?.let {
-                    entries.findByTmdbIdentity(it, item.animeType, item.seasonNumber)
+            }
+            list.forEachIndexed { index, item ->
+                val identity = identities[index]
+                val mediaType = identity.mediaType
+                val group = identity.scopeKey?.let { entries.tmdbEntries(it.tmdbId, it.mediaType) }.orEmpty()
+                val owner = if ((mediaType to identity.tmdbId) in ambiguous) WorkOwner.Conflict
+                    else identity.resolveOwner(group)
+                val saved = (owner as? WorkOwner.Existing)?.entry
+                // A historical cross-type rematch may have a different local progress layout.
+                val linked = owner != WorkOwner.Conflict && (saved == null ||
+                    saved.animeType == item.animeType && saved.seasonNumber == item.seasonNumber)
+                val existing = saved.takeIf { linked }
+                val tmdbId = identity.tmdbId.takeIf { linked }
+                val key = if (linked) dedupeKey(item.title, item.animeType, item.seasonNumber) else {
+                    val replay = item.replayKey(payload)
+                    var candidate = replay
+                    var suffix = 1
+                    while (true) {
+                        val previous = entries.findByDedupeKey(candidate) ?: break
+                        if (previous.tmdbId == null && replays.add(previous.id)) return@forEachIndexed
+                        candidate = "$replay:${++suffix}"
+                    }
+                    if (snapshots[item]?.any { replays.add(it.id) } == true) return@forEachIndexed
+                    candidate
                 }
                 val localWatch = if (existing != null && item.androidEpisodeWatch.isNotEmpty()) {
                     watch.records(existing.id)
                 } else emptyList()
                 val review = item.mergeReview(existing)
                 if (review.conflict) reviewConflicts++
-                val entity = (existing ?: EntryEntity(dedupeKey = key, title = item.title)).copy(
+                val base = existing ?: EntryEntity(dedupeKey = availableDedupeKey(key, tmdbId), title = item.title)
+                val entity = base.copy(
                     title = item.title,
                     parentTitle = item.parentSeriesTitle ?: existing?.parentTitle,
                     year = item.releaseYear ?: existing?.year,
@@ -586,12 +683,12 @@ class LibraryRepository(
                     mediaType = mediaType,
                     score = item.score?.takeIf(Double::isFinite)?.let {
                         (it * if (payload.scoreScale == 10) 1.0 else 2.0).coerceIn(0.0, 10.0)
-                    },
-                    favorite = item.favorite,
+                    } ?: existing?.score,
+                    favorite = item.favorite || existing?.favorite == true,
                     notes = review.text,
                     notesEditedAt = review.editedAt,
                     dateSaved = item.dateSaved ?: existing?.dateSaved,
-                    tmdbId = tmdbId ?: existing?.tmdbId,
+                    tmdbId = tmdbId,
                     tmdbSeasonId = item.tmdbSeasonId ?: existing?.tmdbSeasonId,
                     posterPath = item.posterPath ?: existing?.posterPath,
                     backdropPath = item.backdropPath ?: existing?.backdropPath,
@@ -603,6 +700,7 @@ class LibraryRepository(
                     updatedAt = System.currentTimeMillis(),
                 ).let { item.mergeWatchTracking(it, localWatch, payload.appleWatchProjection) }
                 val entryId = if (existing == null) entries.insert(entity) else existing.id.also { entries.update(entity) }
+                if (!linked) replays.add(entryId)
 
                 if (item.androidEpisodeWatch.isNotEmpty()) {
                     watch.put(item.watchChanges(entryId, localWatch))
@@ -710,11 +808,13 @@ class LibraryRepository(
 
         if (current.tmdbId == null) {
             val hit = runCatching { matchEntry(current) }.getOrNull() ?: return@withContext
-            applyTmdbMatch(current, hit)
+            if (!applyTmdbMatch(current, hit)) return@withContext
             current = entries.getById(id) ?: return@withContext
         }
 
         val tmdbId = current.tmdbId ?: return@withContext
+        val expected = current.workIdentity()
+        if (!expected.valid) return@withContext
         val fetchedAt = current.metadataFetchedAt
         val ttlDays = metadataTtlDaysProvider()
         val desiredLang = tmdb.currentLanguage()
@@ -726,11 +826,12 @@ class LibraryRepository(
         runCatching {
             if (current.mediaType == "movie") {
                 val detail = tmdb.movieDetails(tmdbId)
+                if (!expected.sameWork(WorkIdentity(tmdbId, "movie", "movie", releaseDate = detail.releaseDate))) return@withContext
                 val tagline = detail.tagline?.takeIf(String::isNotBlank)
                     ?: runCatching { tmdb.englishTagline(tmdbId, true) }.getOrNull()
                 db.withTransaction {
                     val current = entries.getById(id) ?: return@withTransaction
-                    if (current.tmdbId != tmdbId) return@withTransaction
+                    if (current.workIdentity() != expected) return@withTransaction
                     entries.update(
                         current.copy(
                             posterPath = current.posterPath ?: detail.posterPath,
@@ -758,6 +859,7 @@ class LibraryRepository(
                 }
             } else {
                 val detail = tmdb.tvDetails(tmdbId)
+                if (!expected.sameParent(detail.parentIdentity(tmdbId))) return@withContext
                 val season = current.seasonNumber ?: 1
                 val episodes = runCatching { tmdb.seasonEpisodes(tmdbId, season) }.getOrDefault(emptyList())
                 // 季数不多时把所有季的分集一起拉下来，避免“只有第一季”
@@ -769,17 +871,22 @@ class LibraryRepository(
                 } else {
                     emptyList()
                 }
-                val allEpisodes = (episodes + extraEpisodes)
-                    .distinctBy { it.seasonNumber to it.number }
-                    .sortedWith(compareBy({ it.seasonNumber }, { it.number }))
+                val allEpisodes = mergeEpisodes(episodes, extraEpisodes)
                 val tagline = detail.tagline?.takeIf(String::isNotBlank)
                     ?: runCatching { tmdb.englishTagline(tmdbId, false) }.getOrNull()
                 db.withTransaction {
                     val current = entries.getById(id) ?: return@withTransaction
-                    if (current.tmdbId != tmdbId) return@withTransaction
+                    if (current.workIdentity() != expected) return@withTransaction
+                    val previous = MetadataCodec.seasons(current)
+                    val directory = mergeSeasons(buildSeasonList(detail), previous)
+                    val ownSeason = directory.firstOrNull { it.seasonNumber == current.seasonNumber }
+                    val poster = current.seasonPoster(ownSeason, detail.posterPath, directory, previous)
+                    val premiere = if (current.seasonNumber == null) detail.releaseDate else ownSeason?.airDate
                     entries.update(
                         current.copy(
-                            posterPath = current.posterPath ?: detail.posterPath,
+                            posterPath = poster,
+                            year = premiere?.take(4)?.toIntOrNull() ?: current.year,
+                            tmdbSeasonId = current.tmdbSeasonId ?: ownSeason?.tmdbSeasonId,
                             backdropPath = detail.backdropPath ?: current.backdropPath,
                             logoPath = detail.logoPath ?: current.logoPath,
                             overview = detail.overview ?: current.overview,
@@ -791,20 +898,24 @@ class LibraryRepository(
                             nextAirEpisode = detail.nextAirEpisode,
                             nextAirTitle = detail.nextAirTitle,
                             creditsJson = json.encodeToString(detail.credits),
-                            seasonsJson = buildSeasonList(detail).takeIf { it.isNotEmpty() }
+                            seasonsJson = directory.takeIf { it.isNotEmpty() }
                                 ?.let { json.encodeToString(it) } ?: current.seasonsJson,
                             genresJson = json.encodeToString(detail.genres),
                             productionCompaniesJson = json.encodeToString(detail.productionCompanies),
-                            releaseDate = current.releaseDate?.takeIf(String::isNotBlank) ?: detail.releaseDate?.takeIf(String::isNotBlank),
+                            releaseDate = premiere?.takeIf(String::isNotBlank) ?: current.releaseDate,
                             tagline = tagline ?: current.tagline,
                             episodesJson = if (allEpisodes.isEmpty()) current.episodesJson else {
-                                // A partial refresh can omit specials or seasons fetched while it was in flight.
+                                // Replace refreshed seasons, retaining cached dates for the same episode only.
                                 val refreshed = allEpisodes.map { it.seasonNumber }.toSet()
-                                val retained = MetadataCodec.episodes(current).filter { it.seasonNumber !in refreshed }
-                                json.encodeToString(allEpisodes + retained)
+                                val keys = allEpisodes.map { it.seasonNumber to it.number }.toSet()
+                                val cached = MetadataCodec.episodes(current).filter {
+                                    it.seasonNumber !in refreshed || (it.seasonNumber to it.number) in keys
+                                }
+                                json.encodeToString(mergeEpisodes(allEpisodes, cached))
                             },
                             totalEpisodes = when {
-                                current.animeType == "season" && episodes.isNotEmpty() -> episodes.size
+                                current.animeType == "season" -> ownSeason?.episodeCount?.takeIf { it > 0 }
+                                    ?: episodes.size.takeIf { it > 0 } ?: current.totalEpisodes
                                 detail.totalEpisodes != null && detail.totalEpisodes > 0 -> detail.totalEpisodes
                                 episodes.isNotEmpty() -> episodes.size
                                 else -> current.totalEpisodes
@@ -819,46 +930,47 @@ class LibraryRepository(
         }
     }
 
+    private suspend fun exportEntry(entry: EntryEntity, categoryNames: List<String>): ExportEntry =
+        ExportEntry(
+            title = entry.title,
+            parentSeriesTitle = entry.parentTitle,
+            releaseYear = entry.year,
+            releaseDate = entry.releaseDate,
+            animeType = entry.animeType,
+            seasonNumber = entry.seasonNumber,
+            dateSaved = entry.dateSaved ?: Instant.ofEpochMilli(entry.updatedAt).toString(),
+            watchStatus = entry.watchStatus,
+            dateStarted = entry.dateStarted,
+            dateFinished = entry.dateFinished,
+            score = entry.score?.div(2.0),
+            favorite = entry.favorite,
+            notes = entry.notes,
+            androidNotesEditedAt = entry.notesEditedAt,
+            tmdbId = entry.tmdbId,
+            tmdbSeasonId = entry.workIdentity().savedSeasonId,
+            detailsURL = entry.tmdbId?.let {
+                "https://www.themoviedb.org/${entry.mediaType}/$it" +
+                    (entry.seasonNumber?.takeUnless { entry.isTmdbMovie }?.let { season -> "/season/$season" } ?: "")
+            },
+            posterPath = entry.posterPath,
+            backdropPath = entry.backdropPath,
+            totalEpisodes = entry.totalEpisodes,
+            bookmarkedEpisodes = favorites.getFor(entry.id).map { ExportAnchor(it.seasonNumber, it.episodeNumber) },
+            categoryNames = categoryNames,
+            isRewatching = entry.isRewatching == true,
+            rewatchCount = entry.rewatchCount ?: 0,
+            androidAirReminder = entry.airReminder,
+            androidAirReminderMuted = entry.airReminderMuted,
+            androidAirReminderLeadMinutes = entry.airReminderLeadMinutes,
+        ).withEpisodeNotes(notes.getFor(entry.id)).withEpisodeWatch(entry, watch.records(entry.id))
+
     internal suspend fun exportLibrary(includeImages: Boolean = true): AniShelfExport = withNotebookLock {
         val payload = db.withTransaction {
             val categoryRows = categories.getAll()
             val categoryNames = categoryRows.associate { it.id to it.name }
             val refs = categories.getAllRefs().groupBy { it.entryId }
             val records = entries.getAllOnce().map { entry ->
-                ExportEntry(
-                    title = entry.title,
-                    parentSeriesTitle = entry.parentTitle,
-                    releaseYear = entry.year,
-                    releaseDate = entry.releaseDate,
-                    animeType = entry.animeType,
-                    seasonNumber = entry.seasonNumber,
-                    dateSaved = entry.dateSaved ?: Instant.ofEpochMilli(entry.updatedAt).toString(),
-                    watchStatus = entry.watchStatus,
-                    dateStarted = entry.dateStarted,
-                    dateFinished = entry.dateFinished,
-                    score = entry.score?.div(2.0),
-                    favorite = entry.favorite,
-                    notes = entry.notes,
-                    androidNotesEditedAt = entry.notesEditedAt,
-                    tmdbId = entry.tmdbId,
-                    tmdbSeasonId = entry.tmdbSeasonId ?: MetadataCodec.seasons(entry)
-                        .firstOrNull { it.seasonNumber == entry.seasonNumber }?.tmdbSeasonId,
-                    detailsURL = entry.tmdbId?.let {
-                        val type = if (entry.animeType == "movie") "movie" else "tv"
-                        "https://www.themoviedb.org/$type/$it" +
-                            (entry.seasonNumber?.let { season -> "/season/$season" } ?: "")
-                    },
-                    posterPath = entry.posterPath,
-                    backdropPath = entry.backdropPath,
-                    totalEpisodes = entry.totalEpisodes,
-                    bookmarkedEpisodes = favorites.getFor(entry.id).map { ExportAnchor(it.seasonNumber, it.episodeNumber) },
-                    categoryNames = refs[entry.id].orEmpty().mapNotNull { categoryNames[it.categoryId] },
-                    isRewatching = entry.isRewatching == true,
-                    rewatchCount = entry.rewatchCount ?: 0,
-                    androidAirReminder = entry.airReminder,
-                    androidAirReminderMuted = entry.airReminderMuted,
-                    androidAirReminderLeadMinutes = entry.airReminderLeadMinutes,
-                ).withEpisodeNotes(notes.getFor(entry.id)).withEpisodeWatch(entry, watch.records(entry.id))
+                exportEntry(entry, refs[entry.id].orEmpty().mapNotNull { categoryNames[it.categoryId] })
             }
             AniShelfExport(
                 exportedAt = Instant.now().toString(),
@@ -986,61 +1098,282 @@ class LibraryRepository(
         valid.size
     }
 
-    suspend fun deleteEntry(id: Long) = withNotebookLock {
-        db.withTransaction {
-            notes.deleteFor(id)
-            favorites.deleteFor(id)
-            entries.delete(id)
-        }
+    suspend fun deleteEntry(id: Long) = deleteEntries(listOf(id))
+
+    suspend fun deleteEntries(ids: List<Long>) = withNotebookLock {
+        db.withTransaction { ids.forEach { deleteEntryRows(it) } }
         scheduleImageCleanup()
+    }
+
+    internal suspend fun removeSearchEntries(
+        confirmed: List<EntryEntity>,
+        parent: WorkIdentity? = null,
+    ) = withNotebookLock {
+        val retained = db.withTransaction {
+            val currentEntries = confirmedRemovalGroup(confirmed, parent)
+            val changed = mutableSetOf<Long>()
+            for (current in currentEntries) {
+                // A local-only season has no TMDb group. Keep cross-season edits under new local IDs.
+                if (confirmed.size == 1 && current.animeType == "season" && current.tmdbId == null) {
+                    changed += retainOtherSeasons(current, emptyList(), current.seasonNumber)
+                }
+                deleteEntryRows(current.id)
+            }
+            changed.mapNotNull { entries.getById(it) }
+        }
+        replaceSearchAlarms(confirmed.map { it.id }, retained)
+        scheduleImageCleanup()
+    }
+
+    private suspend fun deleteEntryRows(id: Long) {
+        notes.deleteFor(id)
+        favorites.deleteFor(id)
+        categories.deleteRefsForEntry(id)
+        entries.delete(id)
+    }
+
+    internal suspend fun removeSearchSeason(
+        parent: WorkIdentity,
+        number: Int,
+        confirmed: List<EntryEntity>,
+    ) = withNotebookLock {
+        val (removed, retained) = db.withTransaction {
+            val saved = confirmedRemovalGroup(confirmed, parent, number)
+            val whole = saved.filter { it.animeType == "series" }
+            val sources = whole + saved.filter { it.animeType == "season" && it.seasonNumber == number }
+            // The episode browser stores edits on the open row, even after navigating to a sibling season.
+            for (sibling in saved.filter { it.animeType == "season" && it.seasonNumber != number }) {
+                watch.deleteSeason(sibling.id, number)
+                favorites.deleteSeason(sibling.id, number)
+                notes.deleteSeason(sibling.id, number)
+                val progress = MetadataCodec.seasonProgress(sibling)
+                if (number in progress) {
+                    entries.update(sibling.copy(
+                        seasonProgressJson = json.encodeToString(progress - number),
+                        updatedAt = System.currentTimeMillis(),
+                    ))
+                }
+            }
+            val changed = mutableSetOf<Long>()
+            for (source in sources) {
+                changed += retainOtherSeasons(source, parent.seasons, number)
+                deleteEntryRows(source.id)
+            }
+            sources.map { it.id } to changed.mapNotNull { entries.getById(it) }
+        }
+        replaceSearchAlarms(removed, retained)
+        scheduleImageCleanup()
+    }
+
+    // Both actions can affect every sibling. Re-read the entire namespace inside the write transaction.
+    private suspend fun confirmedRemovalGroup(
+        confirmed: List<EntryEntity>,
+        parent: WorkIdentity?,
+        removingSeason: Int? = null,
+    ): List<EntryEntity> {
+        val saved = if (parent == null) {
+            val local = confirmed.singleOrNull() ?: throw SeasonIdentityConflict()
+            if (local.tmdbId != null || removingSeason != null) throw SeasonIdentityConflict()
+            listOfNotNull(entries.getById(local.id))
+        } else {
+            entries.tmdbEntries(parent.tmdbId ?: throw SeasonIdentityConflict(), parent.mediaType)
+        }
+        if (saved.isEmpty() || saved.size != confirmed.size ||
+            saved.associate { it.id to it.workIdentity() } != confirmed.associate { it.id to it.workIdentity() } ||
+            parent != null && !parent.acceptsCollection(saved, removingSeason)
+        ) throw SeasonIdentityConflict()
+        return saved
+    }
+
+    private suspend fun retainOtherSeasons(
+        series: EntryEntity,
+        catalog: List<SeasonSummary>,
+        excluded: Int?,
+    ): List<Long> {
+        val tmdbId = series.tmdbId
+        val whole = series.animeType == "series"
+        val parent = if (whole) series.title else series.parentTitle ?: searchQuery(series)
+        val watched = watch.records(series.id).groupBy { it.season }
+        val episodeNotes = notes.getFor(series.id)
+            .filter { whole || it.seasonNumber != 0 || it.episodeNumber > 0 }
+            .groupBy { it.seasonNumber }
+        val episodeFavorites = favorites.getFor(series.id).groupBy { it.seasonNumber }
+        val episodes = MetadataCodec.episodes(series).groupBy { it.seasonNumber }
+        val categoryIds = if (whole) categories.idsForEntry(series.id) else emptyList()
+        val progressBySeason = MetadataCodec.seasonProgress(series)
+        val airings = AiringCodec.decode(series.upcomingAirJson).groupBy { it.season }
+        val known = mergeSeasons(catalog, MetadataCodec.seasons(series))
+            .associateBy { it.seasonNumber }
+        // A work-level note uses (0, 0). Only numbered notes establish a specials season.
+        val notedSeasons = episodeNotes.filter { (season, notes) ->
+            season != 0 || notes.any { it.episodeNumber > 0 }
+        }.keys
+        // Browsing another season writes under the open entry ID. Preloading alone is not a collection action.
+        val included = if (whole) known.keys + episodes.keys else emptySet()
+        val seasonNumbers = (included + watched.keys + notedSeasons + episodeFavorites.keys + progressBySeason.keys +
+            if (whole && series.currentEpisode != null) setOf(series.seasonNumber ?: 1) else emptySet())
+            .filter { it >= 0 && it != excluded }
+            .sorted()
+        val directory = (known.values + seasonNumbers.filterNot { it in known }.map { number ->
+            SeasonSummary(number, if (number == 0) "特别篇" else "第 $number 季", episodes[number]?.size ?: 0)
+        }).sortedBy { it.seasonNumber }
+        val directoryJson = json.encodeToString(directory)
+        return seasonNumbers.mapIndexed { index, number ->
+            val title = "$parent 第${number}季"
+            // The transaction checked that every saved season has exactly one owner.
+            val existing = tmdbId?.let { entries.findSeason(it, number) }
+            val previous = existing?.let { MetadataCodec.seasons(it) }.orEmpty()
+            val merged = if (existing == null) directory else mergeSeasons(catalog, previous, directory)
+            val season = merged.first { it.seasonNumber == number }
+            if (existing != null) {
+                val parent = WorkIdentity(tmdbId, "tv", "series",
+                    year = series.workIdentity().editionYear.takeIf { whole }, seasons = directory)
+                if (!parent.sameParent(existing.workIdentity())) throw SeasonIdentityConflict()
+            }
+            // Undated prefixes only grow. Explicit watched and unwatched edits still override them by date.
+            val existingProgress = existing?.let(MetadataCodec::seasonProgress).orEmpty()
+            val progress = listOfNotNull(
+                progressBySeason[number], series.currentEpisode?.takeIf { whole && number == 1 },
+                existingProgress[number], existing?.currentEpisode,
+            ).maxOrNull()
+            val episodeCount = season.episodeCount.takeIf { it > 0 } ?: episodes[number]?.size
+            val template = if (whole) series else EntryEntity(
+                dedupeKey = "", title = title, tmdbId = tmdbId,
+                watchStatus = if (watched[number].orEmpty().any { it.watched } || (progress ?: 0) > 0)
+                    WatchStatus.WATCHING.raw else WatchStatus.PLANNED.raw,
+                dateSaved = series.dateSaved,
+            )
+            val base = existing ?: template.copy(
+                id = 0,
+                dedupeKey = availableDedupeKey(dedupeKey(title, "season", number), tmdbId),
+                title = title,
+                parentTitle = parent,
+                animeType = "season",
+                seasonNumber = number,
+                releaseDate = null,
+                currentEpisode = progress,
+                seasonProgressJson = null,
+                totalEpisodes = null,
+                episodesJson = episodes[number]?.let { json.encodeToString(it) },
+                metadataFetchedAt = null,
+                notes = "",
+                notesEditedAt = null,
+            )
+            // Existing standalone entries can lack the TMDb episode dates needed to validate an alarm.
+            val incoming = episodes[number].orEmpty()
+            val parentPoster = series.posterPath.takeIf { whole }
+            val premiere = season.airDate?.takeIf { it.isNotBlank() }
+            val preserved = base.copy(
+                tmdbSeasonId = season.tmdbSeasonId ?: base.tmdbSeasonId,
+                posterPath = base.seasonPoster(season, parentPoster, merged, previous),
+                year = premiere?.take(4)?.toIntOrNull() ?: existing?.year,
+                favorite = base.favorite || (whole && series.favorite),
+                releaseDate = premiere ?: base.releaseDate,
+                totalEpisodes = base.totalEpisodes?.takeIf { it > 0 } ?: episodeCount,
+                episodesJson = if (existing == null || incoming.isEmpty()) base.episodesJson else {
+                    json.encodeToString(mergeEpisodes(MetadataCodec.episodes(existing), incoming))
+                },
+                seasonsJson = if (existing == null) directoryJson else json.encodeToString(merged),
+                currentEpisode = progress,
+                seasonProgressJson = if (progress != null && number in existingProgress) {
+                    json.encodeToString(existingProgress + (number to progress))
+                } else base.seasonProgressJson,
+                notes = if (whole && index == 0) listOf(base.notes, series.notes).filter { it.isNotBlank() }
+                    .distinct().joinToString("\n\n") else base.notes,
+                notesEditedAt = if (whole && index == 0) maxOf(base.notesEditedAt ?: 0, series.notesEditedAt ?: 0)
+                    .takeIf { it > 0 } else base.notesEditedAt,
+                updatedAt = System.currentTimeMillis(),
+            ).let { if (whole) it.withSeasonAirings(series, airings[number].orEmpty(), existing) else it }
+            val id = if (existing == null) entries.insert(preserved) else {
+                entries.update(preserved)
+                existing.id
+            }
+            val currentNotes = notes.getFor(id).associateBy { it.seasonNumber to it.episodeNumber }
+            val retainedNotes = episodeNotes[number].orEmpty() +
+                if (index == 0 && number != 0) episodeNotes[0].orEmpty().filter { it.episodeNumber == 0 } else emptyList()
+            notes.upsertAll(retainedNotes.filter {
+                val current = currentNotes[it.seasonNumber to it.episodeNumber]
+                current == null || it.updatedAt > current.updatedAt
+            }.map { it.copy(entryId = id) })
+            val currentWatch = watch.records(id).associateBy { it.season to it.number }
+            watch.put(watched[number].orEmpty().filter {
+                val current = currentWatch[it.season to it.number]
+                current == null || it.updatedAt > current.updatedAt
+            }.map { it.copy(entryId = id) })
+            episodeFavorites[number].orEmpty().forEach { favorites.add(it.copy(entryId = id)) }
+            categoryIds.forEach { categories.addRef(EntryCategoryCrossRef(id, it)) }
+            id
+        }
     }
 
     // ---------------------------------------------------------------- 工具
 
-    private fun confidence(entry: EntryEntity, hit: SearchHit): Float =
-        (scoreOf(entry, hit) / 135f).coerceIn(0f, 1f)
+    private data class VerifiedMatch(val hit: SearchHit, val parent: WorkIdentity)
 
-    private suspend fun applyTmdbMatch(entry: EntryEntity, hit: SearchHit): Boolean =
-        entries.applyTmdbMatch(
-            entry.id, hit.tmdbId, hit.mediaType, hit.posterPath, confidence(entry, hit), System.currentTimeMillis(),
-        ) > 0
-
-    private suspend fun matchEntry(entry: EntryEntity): SearchHit? {
-        bestHit(entry, runCatching { tmdb.searchMulti(searchQuery(entry)) }.getOrDefault(emptyList()))?.let {
-            return it
+    private suspend fun applyTmdbMatch(entry: EntryEntity, match: VerifiedMatch): Boolean = db.withTransaction {
+        val current = entries.getById(entry.id) ?: return@withTransaction false
+        val original = entry.workIdentity()
+        if (current.title != entry.title || current.parentTitle != entry.parentTitle || current.workIdentity() != original) {
+            return@withTransaction false
         }
-        // 季条目经常搜不到（标题带“第二季”），退而搜父系列名
-        val parent = entry.parentTitle?.takeIf { it.isNotBlank() } ?: return null
-        return bestHit(entry, runCatching { tmdb.searchMulti(parent) }.getOrDefault(emptyList()))
+        val hit = match.hit
+        val target = original.copy(tmdbId = hit.tmdbId)
+        // Recheck ownership in the write transaction. Concurrent syncs can discover the same ID.
+        val siblings = entries.tmdbEntries(hit.tmdbId, hit.mediaType).filter { it.id != current.id }
+        if (target.resolveOwner(siblings) != WorkOwner.Vacant ||
+            siblings.any { !match.parent.sameParent(it.workIdentity()) }
+        ) return@withTransaction false
+        val own = match.parent.seasons.firstOrNull { it.seasonNumber == current.seasonNumber }
+        entries.update(current.copy(
+            tmdbId = hit.tmdbId,
+            tmdbSeasonId = current.tmdbSeasonId ?: own?.tmdbSeasonId,
+            posterPath = current.posterPath ?: own?.posterPath ?: hit.posterPath,
+            matchConfidence = 1f,
+            metadataFetchedAt = null,
+            updatedAt = System.currentTimeMillis(),
+        ))
+        true
     }
 
-    private fun bestHit(entry: EntryEntity, hits: List<SearchHit>): SearchHit? {
-        if (hits.isEmpty()) return null
-        val sameType = hits.filter { it.mediaType == entry.mediaType }
-        val candidates = sameType.ifEmpty { hits }
-        val best = candidates.maxByOrNull { scoreOf(entry, it) } ?: return null
-        return best.takeIf { scoreOf(entry, it) >= 40 }
-    }
 
-    private fun scoreOf(entry: EntryEntity, hit: SearchHit): Int {
-        val wanted = normalize(entry.title)
-        val title = normalize(hit.title)
-        val original = hit.originalTitle?.let(::normalize)
-        var score = 0
-        if (title == wanted || (original != null && original == wanted)) {
-            score += 100
-        } else if (title.isNotEmpty() && wanted.isNotEmpty() &&
-            (title.contains(wanted) || wanted.contains(title))
-        ) {
-            score += 40
+    private suspend fun matchEntry(entry: EntryEntity): VerifiedMatch? {
+        val local = entry.workIdentity()
+        val season = entry.animeType == "season" && entry.mediaType == "tv"
+        if (entry.tmdbId != null && !local.valid) return null
+        if (entry.tmdbId == null && local.editionYear == null && (!season || local.savedSeasonId == null)) return null
+
+        val query = if (season) entry.parentTitle?.takeIf(String::isNotBlank) ?: searchQuery(entry) else entry.title
+        val wanted = normalize(query)
+        if (wanted.isEmpty()) return null
+        val hits = runCatching { tmdb.searchMulti(query) }.getOrNull() ?: return null
+        val candidates = hits.filter { hit ->
+            hit.tmdbId > 0 && hit.mediaType == entry.mediaType && when {
+                entry.tmdbId != null -> entry.tmdbId == hit.tmdbId
+                normalize(hit.title) != wanted && hit.originalTitle?.let(::normalize) != wanted -> false
+                season -> true
+                else -> hit.year == local.editionYear
+            }
         }
-        val hitYear = hit.year
-        val entryYear = entry.year
-        if (hitYear != null && entryYear != null) {
-            score += if (hitYear == entryYear) 30 else if (abs(hitYear - entryYear) <= 1) 15 else 0
+        // Search rank, a poster or a partial title cannot break a tie between editions.
+        val hit = candidates.distinctBy { it.tmdbId }.singleOrNull() ?: return null
+        val target = local.copy(tmdbId = hit.tmdbId)
+        if (!target.sameParent(hit.workIdentity())) return null
+        val parent = runCatching {
+            if (entry.isTmdbMovie) {
+                hit.workIdentity().copy(releaseDate = tmdb.movieDetails(hit.tmdbId).releaseDate)
+            } else {
+                tmdb.tvDetails(hit.tmdbId).parentIdentity(hit.tmdbId).copy(year = hit.year)
+            }
+        }.getOrNull() ?: return null
+        if (!target.sameParent(parent)) return null
+        if (season) {
+            val own = parent.seasons.singleOrNull { it.seasonNumber == entry.seasonNumber } ?: return null
+            if (local.savedSeasonId != null && local.savedSeasonId != own.tmdbSeasonId) return null
+            if (entry.tmdbId == null && local.savedSeasonId == null &&
+                own.airDate?.take(4)?.toIntOrNull() != local.editionYear
+            ) return null
         }
-        if (hit.posterPath != null) score += 5
-        return score
+        return VerifiedMatch(hit, parent)
     }
 
     /** “XX 第二季”“Season 2”这种标题在 TMDb 上搜不到，去掉季号再搜。 */
@@ -1058,7 +1391,20 @@ class LibraryRepository(
     private fun dedupeKey(title: String, animeType: String, seasonNumber: Int?): String =
         "$animeType:${seasonNumber ?: 0}:${normalize(title)}"
 
+
+    private suspend fun availableDedupeKey(base: String, tmdbId: Int?): String {
+        if (entries.findByDedupeKey(base) == null) return base
+        val qualified = if (tmdbId == null) "$base:local" else "$base:tmdb:$tmdbId"
+        var candidate = qualified
+        var suffix = 2
+        while (entries.findByDedupeKey(candidate) != null) {
+            candidate = "$qualified:${suffix++}"
+        }
+        return candidate
+    }
+
     private companion object {
+
         /** 元数据缓存 7 天，过期后进详情页会静默刷新 */
         const val METADATA_TTL_MILLIS = 7L * 24 * 60 * 60 * 1000
     }
@@ -1097,7 +1443,7 @@ internal fun ExportEntry.episodeNoteChanges(
     val saved = local.associateBy { ExportAnchor(it.seasonNumber, it.episodeNumber) }
     val changes = mutableMapOf<ExportAnchor, EpisodeNoteEntity>()
     fun consider(anchor: ExportAnchor, text: String, time: Long) {
-        if (anchor.seasonNumber < 0 || anchor.episodeNumber <= 0) return
+        if (anchor.seasonNumber < 0 || (anchor.episodeNumber <= 0 && anchor != ExportAnchor(0, 0))) return
         val current = changes[anchor] ?: saved[anchor]
         if (current != null) {
             if (time < current.updatedAt) return

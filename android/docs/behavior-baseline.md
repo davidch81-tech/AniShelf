@@ -37,6 +37,24 @@ The interaction baseline is the 0.2.51 build (version code 95), with the compact
 - A viewing mark changes only the addressed work, season, and episode. Preserve nonsequential marks, specials, separate favorites, and existing note associations. Keep Android backup compatibility, legacy progress restoration, completion confirmation, and undo semantics.
 - Preserve portrait and compact layouts, light and dark themes, larger text, and accessibility actions for gesture-only interactions.
 
+## Search and collection management
+
+- Keep same-title editions separate. Match by media type, positive TMDb ID and whole-work or season scope. A conflicting match, release date or season identity must leave existing user data intact. A missing ID cannot authorize a title-based restore.
+- Before removing a linked work in Search, verify the full remote premiere or release date and the relevant TMDb season records. Picker placeholders cannot authorize removal. Whole-work removal requires a complete TMDb season directory for every whole-TV identity, including a legacy movie-typed row linked to a TV series. In the transaction, match the entire current group by media type, TMDb ID, row IDs and identities against the confirmation.
+- Keep the largest saved progress prefix for each retained season when splitting. Dated per-episode edits still take precedence. Replaying an older backup must preserve progress, notes and favorites.
+
+- TMDb search accepts a nonblank title, including single-character queries. It shows only animated series and films. The Library source searches saved works and opens their details directly. The result-card Manage action opens collection management.
+- When enabled, weekly animated trends appear in the collapsed, blank TMDb view. The expanded view shows search history and suggestions. Tapping a TMDb result, suggestion, or trend poster opens a preview.
+- Manage lists individual seasons and the whole-work option. Adding an unsaved season updates the list. Removing a saved season requires confirmation. If it belonged to a whole-series entry, split the remaining seasons into independent entries in the same transaction and retain their episode marks, notes, favorites, and categories.
+- Removing a standalone season preserves edits made for other seasons through its episode browser. A retained season opens at its own number offline and keeps confirmed reminders under its saved ID. Use the selected season's artwork and premiere date when available.
+- Removing a linked season clears its edits under sibling entries, including legacy progress. Preserve work-level notes when removing specials. Conflicting season IDs cancel the entire split.
+- Each row in one restore must have its own destination. Reject a conflicting metadata refresh before it overwrites a saved season's identity.
+- Keep the daily alarm distinct from entry reminders. For same-day rescheduling, choose a future time before replacing an alarm.
+- For a season without a TMDb link, keep other seasons' edits in independent local entries. A same-title work alone cannot establish ownership.
+- Fill incomplete season summaries and missing episode dates from compatible caches. Replace recognizable parent artwork with season artwork during refresh.
+- Automatic matching and backup restore must keep conflicting same-title editions separate. Check season IDs and years even across separate imports. A later season may legitimately have a different year from its parent series.
+- The preview handle drags the sheet from any scroll position. A swipe beginning in scrolled content stops at the top. A fresh downward swipe from the top can move the sheet.
+
 ## Change review and manual regression checks
 
 Describe intentional behavior changes in the PR, explain the reason, and update this baseline alongside the implementation. If a change affects shared navigation, gestures, watching state, or note storage, verify the neighboring screens that use the same behavior. Add focused automated coverage when an existing test does not protect a specific regression. Record what was actually exercised and what remains unverified.

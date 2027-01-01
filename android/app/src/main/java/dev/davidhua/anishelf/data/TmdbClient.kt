@@ -2,8 +2,12 @@ package dev.davidhua.anishelf.data
 
 import java.io.IOException
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resumeWithException
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Response
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonNull
@@ -19,6 +23,13 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
+internal enum class SearchType(val endpoint: String, val label: String) {
+    ALL("multi", "全部动画"),
+    SERIES("tv", "TV 动画"),
+    MOVIE("movie", "动画电影"),
+}
+
+@Serializable
 data class SearchHit(
     val tmdbId: Int,
     val mediaType: String,
@@ -27,6 +38,26 @@ data class SearchHit(
     val year: Int?,
     val posterPath: String?,
     val popularity: Double,
+    val overview: String? = null,
+    val releaseDate: String? = null,
+)
+
+internal enum class PreviewStaffRole(val label: String, private vararg val jobs: String) {
+    ORIGINAL("原作", "Original Story", "Original Concept", "Original Series Creator", "Novel", "Comic Book", "Manga", "Book", "Graphic Novel", "Original Film Writer"),
+    WRITER("编剧", "Writer", "Screenplay", "Series Composition", "Script", "Script Writer", "Teleplay", "Head Writer"),
+    DIRECTOR("导演", "Director", "Series Director", "Chief Director", "Co-Director", "Supervising Director");
+
+    fun matches(job: String) = jobs.any { it.equals(job.trim(), ignoreCase = true) }
+}
+
+internal data class SearchWorkDetails(
+    val posterPath: String? = null,
+    val backdropPath: String? = null,
+    val overview: String? = null,
+    val companies: List<String> = emptyList(),
+    val genres: List<String> = emptyList(),
+    val regions: List<String> = emptyList(),
+    val credits: Credits = Credits(),
 )
 
 data class TvDetails(
@@ -136,6 +167,10 @@ class TmdbClient(
     private val proxyProvider: () -> Boolean = { false },
     private val posterLanguageProvider: () -> String = { "zh" },
     private val searchLanguageProvider: () -> String = { "zh" },
+    private val http: OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
+        .build(),
 ) {
     private val baseUrl: String
         get() = if (proxyProvider()) "https://api.tmdb.org/3" else "https://api.themoviedb.org/3"
@@ -168,11 +203,6 @@ class TmdbClient(
 
     private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(25, TimeUnit.SECONDS)
-        .build()
-
     private fun key(): String {
         val key = apiKeyProvider().trim()
         if (key.isEmpty()) throw IllegalStateException("还没有填写 TMDb API Key")
@@ -183,27 +213,26 @@ class TmdbClient(
         path: String,
         params: Map<String, String> = emptyMap(),
         apiKey: String = key(),
-    ): JsonObject =
-        withContext(Dispatchers.IO) {
-            // 首选按设置，失败时自动换另一个官方域名重试
-            val primary = baseUrl
-            val fallback = if (primary.contains("api.tmdb.org")) {
-                "https://api.themoviedb.org/3"
-            } else {
-                "https://api.tmdb.org/3"
-            }
-            var lastError: Throwable? = null
-            for (host in listOf(primary, fallback)) {
-                try {
-                    return@withContext execute(host, path, params, apiKey)
-                } catch (e: IOException) {
-                    lastError = e
-                }
-            }
-            throw lastError ?: IOException("TMDb 请求失败")
+    ): JsonObject {
+        val primary = baseUrl
+        val fallback = if (primary.contains("api.tmdb.org")) {
+            "https://api.themoviedb.org/3"
+        } else {
+            "https://api.tmdb.org/3"
         }
+        return try {
+            execute(primary, path, params, apiKey)
+        } catch (_: IOException) {
+            execute(fallback, path, params, apiKey)
+        }
+    }
 
-    private fun execute(host: String, path: String, params: Map<String, String>, apiKey: String): JsonObject {
+    private suspend fun execute(
+        host: String,
+        path: String,
+        params: Map<String, String>,
+        apiKey: String,
+    ): JsonObject {
         val url = host.toHttpUrl().newBuilder()
             .addPathSegments(path.trimStart('/'))
             .addQueryParameter("api_key", apiKey)
@@ -215,12 +244,26 @@ class TmdbClient(
             .header("Accept", "application/json")
             .build()
 
-        http.newCall(request).execute().use { response ->
-            val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IOException("TMDb 请求失败（HTTP ${response.code}）")
-            }
-            return json.parseToJsonElement(body).jsonObject
+        // Let the next edit start immediately, even when a previous host is slow.
+        return suspendCancellableCoroutine { continuation ->
+            val call = http.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWithException(e)
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use {
+                            if (!it.isSuccessful) {
+                                throw IOException("TMDb 请求失败（HTTP ${it.code}）")
+                            }
+                            json.parseToJsonElement(it.body?.string().orEmpty()).jsonObject
+                        }
+                    })
+                }
+            })
         }
     }
 
@@ -252,23 +295,83 @@ class TmdbClient(
 
     fun currentLanguage(): String = languageProvider()
 
-    suspend fun searchMulti(query: String): List<SearchHit> {
+    // Existing library reconciliation can also target imported non-animation titles.
+    suspend fun searchMulti(query: String): List<SearchHit> =
+        searchTitles(query, SearchType.ALL, searchLanguageTag(), animationOnly = false)
+
+    internal suspend fun searchTitles(
+        query: String,
+        type: SearchType,
+        language: String,
+        animationOnly: Boolean = true,
+    ): List<SearchHit> {
         if (query.isBlank()) return emptyList()
-        val first = search(query, searchLanguageTag())
-        if (first.isNotEmpty()) return first
-        return search(query, "en-US")
+        val languages = listOf(language, "en-US").distinct()
+        for (locale in languages) {
+            // A mixed first page can contain only people and live-action matches for short titles.
+            val limit = if (animationOnly) 3 else 1
+            for (page in 1..limit) {
+                val obj = get(
+                    "search/${type.endpoint}",
+                    mapOf(
+                        "query" to query,
+                        "language" to locale,
+                        "include_adult" to "false",
+                        "page" to page.toString(),
+                    ),
+                )
+                val hits = parseSearchResults(obj, type, animationOnly)
+                if (hits.isNotEmpty()) return hits
+                if (page >= (obj.int("total_pages") ?: 1)) break
+            }
+        }
+        return emptyList()
     }
 
-    private suspend fun search(query: String, language: String): List<SearchHit> {
-        val obj = get(
-            "search/multi",
-            mapOf("query" to query, "language" to language, "include_adult" to "false"),
-        )
-        val results = obj["results"]?.jsonArray ?: return emptyList()
-        return results.mapNotNull { element ->
-            val o = element.jsonObject
-            val type = o.str("media_type")
+    internal suspend fun weeklyAnimation(type: SearchType, language: String): WeeklyAnimationBatch {
+        require(type != SearchType.ALL)
+        val hits = linkedMapOf<Int, SearchHit>()
+        val target = 12
+        for (page in 1..4) {
+            val response = try {
+                get("trending/${type.endpoint}/week", mapOf("language" to language, "page" to page.toString()))
+                    .also {
+                        if (it.arr("results") == null) throw IOException("TMDb 趋势响应缺少结果")
+                    }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (page == 1) throw error
+                return WeeklyAnimationBatch(hits.values.toList(), complete = false)
+            }
+            // If a host repeats page one, keep its ranking and leave the refresh retryable.
+            val reportedPage = response.int("page")
+            if (page > 1 && reportedPage != null && reportedPage != page) {
+                return WeeklyAnimationBatch(hits.values.toList(), complete = false)
+            }
+
+            for (hit in parseSearchResults(response, type, animationOnly = true)) {
+                hits.putIfAbsent(hit.tmdbId, hit)
+                if (hits.size == target) return WeeklyAnimationBatch(hits.values.toList())
+            }
+            if (page >= (response.int("total_pages") ?: 1)) break
+        }
+        return WeeklyAnimationBatch(hits.values.toList())
+    }
+
+    private fun parseSearchResults(
+        obj: JsonObject,
+        filter: SearchType,
+        animationOnly: Boolean,
+    ): List<SearchHit> {
+        return obj.arr("results").orEmpty().mapNotNull { element ->
+            val o = element as? JsonObject ?: return@mapNotNull null
+            val type = o.str("media_type") ?: filter.endpoint
             if (type != "tv" && type != "movie") return@mapNotNull null
+            if (filter != SearchType.ALL && type != filter.endpoint) return@mapNotNull null
+            if (animationOnly && o.arr("genre_ids").orEmpty().none { (it as? JsonPrimitive)?.intOrNull == 16 }) {
+                return@mapNotNull null
+            }
             val id = o.int("id") ?: return@mapNotNull null
             val title = o.str("name")
                 ?: o.str("title")
@@ -282,8 +385,10 @@ class TmdbClient(
                 originalTitle = o.str("original_name")
                     ?: o.str("original_title"),
                 year = date?.take(4)?.toIntOrNull(),
+                releaseDate = date?.takeIf { it.isNotBlank() },
                 posterPath = o.str("poster_path"),
                 popularity = o.dbl("popularity") ?: 0.0,
+                overview = o.str("overview")?.trim()?.takeIf { it.isNotEmpty() },
             )
         }
     }
@@ -324,6 +429,26 @@ class TmdbClient(
         return listOf("poster_path", "backdrop_path", "overview", "name", "still_path").mapNotNull { key ->
             result.str(key)?.takeIf { it.isNotBlank() }?.let { key to it }
         }.toMap()
+    }
+
+    internal suspend fun searchWorkDetails(hit: SearchHit, language: String): SearchWorkDetails {
+        val type = if (hit.mediaType == "movie") "movie" else "tv"
+        val result = get("$type/${hit.tmdbId}", mapOf("language" to language, "append_to_response" to "credits"))
+        val regions = result.arr("origin_country").orEmpty()
+            .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.ifEmpty {
+                result.arr("production_countries").orEmpty().mapNotNull {
+                    (it as? JsonObject)?.str("iso_3166_1")
+                }
+            }
+        return SearchWorkDetails(
+            posterPath = result.str("poster_path"),
+            backdropPath = result.str("backdrop_path"),
+            overview = result.str("overview")?.takeIf { it.isNotBlank() },
+            companies = productionCompanies(result),
+            genres = parseGenres(result, excludeAnimation = true),
+            regions = regions.distinct(),
+            credits = parseCredits(result.obj("credits"), preview = true),
+        )
     }
 
     suspend fun tvDetails(id: Int): TvDetails {
@@ -386,7 +511,7 @@ class TmdbClient(
                     episodeCount = season.int("episode_count") ?: 0,
                     posterPath = season.str("poster_path"),
                     tmdbSeasonId = season.int("id"),
-
+                    airDate = season.str("air_date")?.takeIf { it.isNotBlank() },
                 )
             }?.filter { it.seasonNumber > 0 || (it.seasonNumber == 0 && it.episodeCount > 0) }.orEmpty(),
             genres = parseGenres(o),
@@ -597,12 +722,14 @@ class TmdbClient(
             (it as? JsonObject)?.str("name")?.takeIf(String::isNotBlank)
         }.distinct()
 
-    private fun parseGenres(o: JsonObject): List<String> =
-        o.arr("genres")?.mapNotNull { it.jsonObject["name"]?.let { (it as? JsonPrimitive)?.contentOrNull } }
-            ?.filter { it.isNotBlank() }
-            .orEmpty()
+    private fun parseGenres(o: JsonObject, excludeAnimation: Boolean = false): List<String> =
+        o.arr("genres").orEmpty().mapNotNull { value ->
+            val genre = value as? JsonObject ?: return@mapNotNull null
+            val name = genre.str("name")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            name.takeUnless { excludeAnimation && (genre.int("id") == 16 || isAnimationGenre(name)) }
+        }
 
-    private fun parseCredits(obj: JsonObject?): Credits {
+    private fun parseCredits(obj: JsonObject?, preview: Boolean = false): Credits {
         if (obj == null) return Credits()
         val characters = obj["cast"]?.jsonArray?.mapNotNull { element ->
             val c = element.jsonObject
@@ -625,9 +752,14 @@ class TmdbClient(
                 job = job,
                 profilePath = c["profile_path"]?.let { (it as? JsonPrimitive)?.contentOrNull },
             )
-        }?.sortedBy { staffRank(it.job, preferredJobs) }?.take(12).orEmpty()
+        }.orEmpty()
+        val visibleStaff = if (preview) {
+            PreviewStaffRole.entries.flatMap { role ->
+                staff.filter { role.matches(it.job) }.distinctBy { it.name }.take(3)
+            }
+        } else staff.sortedBy { staffRank(it.job, preferredJobs) }.take(12)
 
-        return Credits(characters = characters, staff = staff)
+        return Credits(characters = characters, staff = visibleStaff)
     }
 
     private fun staffRank(job: String, preferred: List<String>): Int {

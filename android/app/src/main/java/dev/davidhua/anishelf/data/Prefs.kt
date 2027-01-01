@@ -1,6 +1,8 @@
 package dev.davidhua.anishelf.data
 
 import android.content.Context
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 /** 极简本地设置：TMDb Key、元数据语言、资料库默认行为。 */
 class Prefs(context: Context) {
@@ -160,6 +162,19 @@ class Prefs(context: Context) {
     var searchDefaultTab: String
         get() = sp.getString("search_default_tab", "tmdb").orEmpty()
         set(value) = sp.edit().putString("search_default_tab", value).apply()
+
+    internal fun recentSearches(source: String): List<String> {
+        val stored = local.getString("recent_searches_$source", null) ?: return emptyList()
+        return runCatching { Json.decodeFromString<List<String>>(stored) }.getOrDefault(emptyList())
+    }
+
+    internal fun saveRecentSearches(source: String, queries: List<String>) {
+        local.edit().putString("recent_searches_$source", Json.encodeToString(queries)).apply()
+    }
+
+    var showWeeklyAnimation: Boolean
+        get() = sp.getBoolean("show_weekly_animation", true)
+        set(value) = sp.edit().putBoolean("show_weekly_animation", value).apply()
 
     /** 搜索语言：zh / ja / en。 */
     var searchLanguage: String

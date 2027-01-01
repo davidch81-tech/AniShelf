@@ -48,6 +48,9 @@ interface EpisodeWatchDao {
     @Query("SELECT * FROM episode_watch WHERE entryId = :id")
     suspend fun records(id: Long): List<EpisodeWatch>
 
+    @Query("DELETE FROM episode_watch WHERE entryId = :id AND season = :season")
+    suspend fun deleteSeason(id: Long, season: Int)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun put(records: List<EpisodeWatch>)
 }
@@ -116,28 +119,19 @@ internal fun ExportEntry.applyWatchBaseline(
     entry: EntryEntity,
     appleWatchProjection: Boolean = false,
 ): EntryEntity {
-    if (appleWatchProjection) {
-        val incoming = androidSeasonProgress.orEmpty().toMutableMap()
-        androidCurrentEpisode?.let { incoming.putIfAbsent(seasonNumber ?: 1, it) }
-        val extended = incoming.filterKeys { it >= 0 }.mapValues { (season, count) ->
-            maxOf(entry.progressForSeason(season), count, 0)
-        }
-        if (extended.isEmpty()) return entry
-        val baseline = MetadataCodec.seasonProgress(entry) + extended
-        return entry.copy(
-            currentEpisode = extended[entry.seasonNumber ?: 1] ?: entry.currentEpisode,
-            seasonProgressJson = Json.encodeToString(baseline),
-        )
-    }
-    val versioned = androidEpisodeWatchBaselineV1
+    // Prefixes have no edit timestamp. Only a dated episode override can undo a watched episode.
     val main = seasonNumber ?: 1
-    val current = if (versioned != null) versioned[main] else androidCurrentEpisode
-    val progress = if (versioned != null) MetadataCodec.seasonProgress(entry) + versioned else androidSeasonProgress
+    val versioned = androidEpisodeWatchBaselineV1.takeUnless { appleWatchProjection }
+    val incoming = versioned ?: androidSeasonProgress.orEmpty().toMutableMap().apply {
+        androidCurrentEpisode?.let { putIfAbsent(main, it) }
+    }
+    val extended = incoming.filterKeys { it >= 0 }.mapValues { (season, count) ->
+        maxOf(entry.progressForSeason(season), count, 0)
+    }
+    if (extended.isEmpty()) return entry
     return entry.copy(
-        currentEpisode = current?.coerceAtLeast(0) ?: entry.currentEpisode,
-        seasonProgressJson = progress?.let {
-            Json.encodeToString(it.filterKeys { season -> season >= 0 }.mapValues { (_, count) -> count.coerceAtLeast(0) })
-        } ?: entry.seasonProgressJson,
+        currentEpisode = extended[main] ?: entry.currentEpisode,
+        seasonProgressJson = Json.encodeToString(MetadataCodec.seasonProgress(entry) + extended),
     )
 }
 
@@ -163,7 +157,11 @@ internal fun ExportEntry.mergeWatchTracking(
         (local[it.season to it.number]?.updatedAt ?: -1L) > it.updatedAt
     }
     if (hasSupersededEdit) return entry
-    return applyWatchBaseline(entry, appleWatchProjection).copy(
+    val merged = applyWatchBaseline(entry, appleWatchProjection)
+    if (entry.id != 0L && entry.watchStatus != WatchStatus.PLANNED.raw &&
+        watchStatus == WatchStatus.PLANNED.raw && watchChanges(entry.id, records).isEmpty()
+    ) return merged
+    return merged.copy(
         watchStatus = WatchStatus.from(watchStatus).raw,
         dateStarted = dateStarted,
         dateFinished = dateFinished,

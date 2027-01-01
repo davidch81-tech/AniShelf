@@ -69,6 +69,33 @@ internal fun EntryEntity.confirmedAlarmPremiere(today: LocalDate): EpisodePremie
     return premiereSchedule(today).firstOrNull { it.atMillis == time }
 }
 
+// A split changes the entry ID. Only carry over TVmaze times supported by this season's TMDb dates.
+internal fun EntryEntity.withSeasonAirings(
+    series: EntryEntity,
+    airings: List<AiringEpisode>,
+    existing: EntryEntity?,
+): EntryEntity {
+    val next = series.takeIf { it.nextAirSeason == seasonNumber }
+        ?: existing?.takeIf { it.nextAirSeason == seasonNumber }
+    val cached = AiringCodec.decode(existing?.upcomingAirJson).filter { it.season == seasonNumber }
+    // An earlier airing on the same date must not mask a rescheduled future premiere.
+    val now = System.currentTimeMillis()
+    val merged = (airings + cached).filter { it.startsAtMillis > now }.distinct().sortedBy { it.startsAtMillis }
+    val projected = copy(
+        nextAirSeason = next?.nextAirSeason,
+        nextAirEpisode = next?.nextAirEpisode,
+        nextAirDate = next?.nextAirDate,
+        nextAirTitle = next?.nextAirTitle,
+        notifiedAirDate = next?.notifiedAirDate,
+        upcomingAirJson = merged.takeIf { it.isNotEmpty() }?.let(AiringCodec::encode),
+        airReminder = airReminder || (existing != null && !wantsAiringReminder() &&
+            airReminderMuted != true && series.wantsAiringReminder()),
+        airReminderLeadMinutes = airReminderLeadMinutes ?: series.airReminderLeadMinutes,
+    )
+    val upcoming = projected.premiereSchedule(LocalDate.now()).mapNotNull { it.atMillis }.minOrNull()
+    return projected.copy(nextAirAtMillis = upcoming)
+}
+
 private fun String?.asAirDate(): LocalDate? = this?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
 internal fun EntryEntity.wantsAiringReminder(): Boolean =
