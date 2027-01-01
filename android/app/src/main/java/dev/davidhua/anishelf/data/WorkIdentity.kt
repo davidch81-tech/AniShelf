@@ -105,7 +105,8 @@ internal fun WorkIdentity.acceptsCollection(entries: List<EntryEntity>, removing
             date != null && date == remoteDate
     }
     if (!saved.keys.filterNotNull().all(::verified)) return false
-    val whole = group.any { it.animeType == "series" }
+    // Catalog completeness follows whole-TV identity scope. A rematch can keep animeType "movie".
+    val whole = group.any { it.scopeKey?.seasonNumber == null }
     if (whole) {
         // Both deleting and splitting a whole entry affect every season, including cached ones.
         val regular = remote.keys.filter { it > 0 }
