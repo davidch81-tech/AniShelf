@@ -1,6 +1,6 @@
 # 070 — Android search and discovery: Action log
 
-**Status** — In progress. The current Android validation build is 0.3.4.16 (version code 117).
+**Status** — In progress. The current Android validation build is 0.3.4.17 (version code 118).
 
 ## Timeline
 
@@ -150,11 +150,17 @@ Use the same version validation before direct removal and before splitting a who
 
 The clean Debug build passed 208 tests. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.15. Verification used fixtures without live TMDb or a physical device.
 
+## Android 0.3.4.17
+
+[Work identity and data ownership](010-work-identity.md) replaces title-based restore and independent year checks with a shared typed identity. Match, add, refresh, restore and split validate the scope and available dates and season IDs. TV management waits for a verified parent year before changing saved entries. A new undated title can still be added. Removal rechecks the confirmed rows before changing user data.
+
+Five targeted scenarios failed against the previous logic. The updated tests include a release-date-only original, an occupied rematch target, stale confirmation, repeated legacy restores, and splitting and restoring a remake alongside the original. A clean Debug build passed all 219 tests with no skips. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.16. Live TMDb and device testing remain open.
+
+Resolved in [010](010-work-identity.md) — repeating the same undated import no longer selects a namesake or creates another copy, and rematching cannot reuse the previous season ID with a different parent. Changed unlinked snapshots can intentionally remain separate.
+
 ## Known issues
 
-- **P2** · Repeatedly importing a single undated season can create duplicates when the library already contains multiple same-title local seasons. This path does not use episode edits to identify the correct row among the candidates.
 - **P2** · Splitting a series can restore an older reminder time if both times for the same episode are on the same day and still in the future.
-- **P2** · Rematching a season to a different parent can leave the previous season ID and directory cached. A later metadata refresh can reject the new match despite the success message.
 
 ## Open work
 

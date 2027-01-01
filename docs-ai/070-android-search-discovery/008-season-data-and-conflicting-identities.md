@@ -1,5 +1,7 @@
 # 070.008 — Season data and conflicting identities
 
+Identity rules superseded by [010 — Work identity and data ownership](010-work-identity.md).
+
 ## Removing one season
 
 The episode browser can change seasons while retaining the original entry ID. An S2 note written from S1 therefore belongs to S1 in Room. Deleting S1 used to erase that note along with its watch records and favorites. `retainOtherSeasons` moves records by their actual season before deleting the source in the same transaction. An existing target keeps its explicit progress. Episode edits use their timestamps to resolve collisions.

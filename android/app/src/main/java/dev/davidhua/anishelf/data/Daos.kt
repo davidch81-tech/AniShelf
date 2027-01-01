@@ -10,16 +10,10 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface EntryDao {
     @Query("""
-        SELECT * FROM entries WHERE tmdbId = :id AND mediaType = :mediaType
-        AND animeType = :type AND seasonNumber IS :season LIMIT 1
+        SELECT * FROM entries WHERE tmdbId = :id AND mediaType = 'tv'
+        AND animeType = 'season' AND seasonNumber = :number
     """)
-    suspend fun findByTmdbIdentity(id: Int, mediaType: String, type: String, season: Int?): EntryEntity?
-
-    @Query("""
-        SELECT * FROM entries WHERE tmdbId = :id AND mediaType = :mediaType
-        AND (mediaType = 'movie' OR animeType != 'season') ORDER BY id LIMIT 1
-    """)
-    suspend fun findWholeWork(id: Int, mediaType: String): EntryEntity?
+    suspend fun findSeason(id: Int, number: Int): EntryEntity?
 
     @Query("SELECT * FROM entries WHERE tmdbId = :id AND mediaType = 'tv' AND animeType IN ('series', 'season') ORDER BY id")
     suspend fun seriesEntries(id: Int): List<EntryEntity>
@@ -36,8 +30,8 @@ interface EntryDao {
     @Query("SELECT * FROM entries WHERE dedupeKey = :dedupeKey LIMIT 1")
     suspend fun findByDedupeKey(dedupeKey: String): EntryEntity?
 
-    @Query("SELECT * FROM entries WHERE dedupeKey = :base OR dedupeKey GLOB :qualified")
-    suspend fun findTitleCandidates(base: String, qualified: String): List<EntryEntity>
+    @Query("SELECT * FROM entries WHERE tmdbId = :id AND mediaType = :mediaType ORDER BY id")
+    suspend fun tmdbEntries(id: Int, mediaType: String): List<EntryEntity>
 
     @Query("SELECT * FROM entries WHERE posterPath IS NULL ORDER BY title COLLATE NOCASE")
     suspend fun entriesMissingPoster(): List<EntryEntity>
@@ -66,15 +60,6 @@ interface EntryDao {
     @Query("UPDATE entries SET favorite = NOT favorite, updatedAt = :time WHERE id = :id")
     suspend fun toggleFavorite(id: Long, time: Long)
 
-    @Query("UPDATE entries SET tmdbId = NULL, matchConfidence = NULL, metadataFetchedAt = NULL, updatedAt = :time WHERE id = :id")
-    suspend fun clearTmdbMatch(id: Long, time: Long)
-
-    @Query("""
-        UPDATE entries SET tmdbId = :tmdbId, mediaType = :mediaType,
-            posterPath = COALESCE(posterPath, :posterPath), matchConfidence = :confidence, updatedAt = :time
-        WHERE id = :id AND tmdbId IS NULL
-    """)
-    suspend fun applyTmdbMatch(id: Long, tmdbId: Int, mediaType: String, posterPath: String?, confidence: Float, time: Long): Int
 
     @Query("""
         UPDATE entries SET nextAirAtMillis = CASE WHEN nextAirAtMillis <= :through THEN NULL ELSE nextAirAtMillis END,

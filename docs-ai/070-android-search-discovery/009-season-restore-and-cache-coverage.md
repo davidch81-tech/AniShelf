@@ -1,5 +1,7 @@
 # 070.009 — Season restore and cache coverage
 
+Identity rules superseded by [010 — Work identity and data ownership](010-work-identity.md).
+
 ## Decisions
 
 Library management has a single local record when the work lacks a TMDb link. After validating the confirmed row inside the transaction, move other seasons' user records before deleting it. Create independent local rows because title equality alone cannot establish a shared edition. A season present only in preloaded metadata does not qualify.

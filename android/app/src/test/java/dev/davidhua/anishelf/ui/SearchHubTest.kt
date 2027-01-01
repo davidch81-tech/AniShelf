@@ -8,6 +8,7 @@ import dev.davidhua.anishelf.data.SearchType
 import dev.davidhua.anishelf.data.TmdbClient
 import dev.davidhua.anishelf.data.SearchHit
 import dev.davidhua.anishelf.data.SeasonSummary
+import dev.davidhua.anishelf.data.SeasonIdentityConflict
 import dev.davidhua.anishelf.data.EpisodeFavoriteEntity
 import dev.davidhua.anishelf.data.EpisodeNoteEntity
 import dev.davidhua.anishelf.data.EpisodeWatch
@@ -145,15 +146,15 @@ class SearchHubTest {
         val second = dao.insert(series.copy(dedupeKey = "s2", animeType = "season", seasonNumber = 2))
         val movie = dao.insert(series.copy(dedupeKey = "film", animeType = "movie", mediaType = "movie"))
 
-        repository.removeSearchEntries(listOf(requireNotNull(dao.getById(first))))
+        repository.removeSearchEntries(listOf(requireNotNull(dao.getById(first))), parentYear = 2024)
         assertEquals(setOf(whole, second, movie), dao.getAllOnce().map { it.id }.toSet())
         val confirmed = listOf(whole, second).map { requireNotNull(dao.getById(it)) }
         dao.update(confirmed.last().copy(mediaType = "movie"))
-        val failure = runCatching { repository.removeSearchEntries(confirmed) }.exceptionOrNull()
+        val failure = runCatching { repository.removeSearchEntries(confirmed, parentYear = 2024) }.exceptionOrNull()
         assertTrue(failure is IllegalStateException)
         assertEquals(setOf(whole, second, movie), dao.getAllOnce().map { it.id }.toSet())
         dao.update(confirmed.last())
-        repository.removeSearchEntries(confirmed)
+        repository.removeSearchEntries(confirmed, parentYear = 2024)
         assertEquals(listOf(movie), dao.getAllOnce().map { it.id })
         repository.deleteEntry(movie)
     }
@@ -278,15 +279,16 @@ class SearchHubTest {
         val repository = app.container.repository
         val tv = SearchHit(4242, "tv", "Series", null, null, null, 0.0)
         val film = repository.addFromSearch(tv)
-        dao.clearTmdbMatch(film, 1)
-        dao.applyTmdbMatch(film, tv.tmdbId, "movie", null, 1f, 2)
+        // Seed a historical cross-namespace match. New rematches cannot create one.
+        dao.update(requireNotNull(dao.getById(film)).copy(mediaType = "movie"))
         val season = dao.insert(EntryEntity(
             dedupeKey = "rematched-season", title = "Film", animeType = "season", seasonNumber = 2,
             mediaType = "movie", tmdbId = tv.tmdbId, notes = "Keep me",
         ))
         val whole = repository.addFromSearch(tv)
         assertNotEquals(film, whole)
-        assertEquals(film, repository.addFromSearch(tv.copy(mediaType = "movie")))
+        val duplicate = runCatching { repository.addFromSearch(tv.copy(mediaType = "movie")) }
+        assertTrue(duplicate.exceptionOrNull() is SeasonIdentityConflict)
         val states = searchAddStates(dao.getAllOnce())
         val movies = states.getValue("movie" to tv.tmdbId)
         assertTrue(movies.wholeAdded)
@@ -297,14 +299,14 @@ class SearchHubTest {
         assertTrue(moviesOnly.matches(requireNotNull(dao.getById(film))))
         assertFalse(moviesOnly.matches(requireNotNull(dao.getById(whole))))
         val before = listOf(dao.getById(film), dao.getById(season))
-        repository.removeSearchSeason(tv.tmdbId, 1, listOf(SeasonSummary(1, "S1", 5), SeasonSummary(2, "S2", 8)))
+        repository.removeSearchSeason(tv.tmdbId, 1, listOf(SeasonSummary(1, "S1", 5), SeasonSummary(2, "S2", 8)), 2024, confirmed = dao.seriesEntries(tv.tmdbId))
         assertEquals(before, listOf(dao.getById(film), dao.getById(season)))
         assertNull(dao.getById(whole))
         val retained = dao.seriesEntries(tv.tmdbId).single()
         assertEquals(2, retained.seasonNumber)
         assertEquals("tv", retained.mediaType)
         assertNotEquals(season, retained.id)
-        repository.removeSearchEntries(searchAddStates(dao.getAllOnce()).getValue("tv" to tv.tmdbId).entries)
+        repository.removeSearchEntries(searchAddStates(dao.getAllOnce()).getValue("tv" to tv.tmdbId).entries, parentYear = 2024)
         assertEquals(before, listOf(dao.getById(film), dao.getById(season)))
         repository.deleteEntries(listOf(film, season))
     }
@@ -370,7 +372,7 @@ class SearchHubTest {
         }
     }
 
-    @Test fun restoringUndatedEntriesRespectsExplicitEditionsAndAnUnambiguousLegacyMatch() = runBlocking {
+    @Test fun restoringUndatedEntriesNeverUpgradesAnUnlinkedNamesake() = runBlocking {
         val app = RuntimeEnvironment.getApplication() as AniShelfApp
         val dao = app.container.db.entryDao()
         val repository = app.container.repository
@@ -388,10 +390,11 @@ class SearchHubTest {
             repository.importLibrary(AniShelfExport(entries = listOf(local)))
             val id = editions().single().id
             repository.importLibrary(AniShelfExport(entries = listOf(linked.copy(notes = null))))
-            val upgraded = editions().single()
-            assertEquals(id, upgraded.id)
-            assertEquals(8343, upgraded.tmdbId)
-            assertEquals("Old", upgraded.notes)
+            assertEquals(2, editions().size)
+            val original = editions().single { it.id == id }
+            assertNull(original.tmdbId)
+            assertEquals("Old", original.notes)
+            assertEquals(8343, editions().single { it.id != id }.tmdbId)
         } finally {
             repository.deleteEntries(editions().map { it.id })
         }
@@ -412,7 +415,7 @@ class SearchHubTest {
         val seasons = SearchSeasons(repository.buildSeasonList(detail), detail.seasons, detail.totalEpisodes)
         assertEquals(listOf(1), seasons.choices.map { it.seasonNumber })
         assertNull(dao.getById(whole)?.seasonsJson)
-        repository.removeSearchSeason(hit.tmdbId, 1, seasons.catalog)
+        repository.removeSearchSeason(hit.tmdbId, 1, seasons.catalog, hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
         val retained = dao.seriesEntries(hit.tmdbId)
         assertEquals(listOf(0), retained.map { it.seasonNumber })
         assertEquals(40, retained.single().tmdbSeasonId)
@@ -449,7 +452,7 @@ class SearchHubTest {
         dao.insert(EntryEntity(dedupeKey = "cached", title = "Cached", tmdbId = 802, episodesJson = cache))
         val catalog = listOf(SeasonSummary(1, "S1", 5))
         for (id in listOf(801, 802)) {
-            repository.removeSearchSeason(id, 1, catalog)
+            repository.removeSearchSeason(id, 1, catalog, 2024, confirmed = dao.seriesEntries(id))
             assertEquals(listOf(0), dao.seriesEntries(id).map { it.seasonNumber })
         }
         assertEquals(2, dao.seriesEntries(801).single().currentEpisode)
@@ -486,7 +489,7 @@ class SearchHubTest {
         ))
         val catalog = (1..3).map { SeasonSummary(it, "Season $it", 10) }
 
-        repository.removeSearchSeason(7242, 2, catalog)
+        repository.removeSearchSeason(7242, 2, catalog, 2024, confirmed = dao.seriesEntries(7242))
 
         assertNull(dao.getById(original))
         assertNull(dao.getById(removedDuplicate))

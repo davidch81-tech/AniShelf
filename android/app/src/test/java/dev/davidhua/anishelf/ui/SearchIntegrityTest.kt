@@ -58,7 +58,7 @@ class SearchIntegrityTest {
             EpisodeNoteEntity(first, 0, 1, "Special", 10), EpisodeNoteEntity(first, 0, 0, "Work note", 10),
         ))
         db.episodeNoteDao().upsertAll(listOf(EpisodeNoteEntity(second, 2, 6, "Newer", 20)))
-        repository.removeSearchSeason(hit.tmdbId, 1, catalog)
+        repository.removeSearchSeason(hit.tmdbId, 1, catalog, hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
         val remaining = dao.seriesEntries(hit.tmdbId).associateBy { it.seasonNumber }
         assertEquals(setOf(0, 2), remaining.keys)
         assertEquals(second, remaining.getValue(2).id)
@@ -74,7 +74,7 @@ class SearchIntegrityTest {
         val id = repository.addFromSearch(hit)
         val stale = Json.encodeToString(catalog.take(1))
         dao.update(dao.getById(id)!!.copy(seasonsJson = stale))
-        repository.removeSearchSeason(hit.tmdbId, 1, catalog.take(2))
+        repository.removeSearchSeason(hit.tmdbId, 1, catalog.take(2), hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
         val second = dao.seriesEntries(hit.tmdbId).single()
         assertEquals(2, second.seasonNumber)
         assertTrue(MetadataCodec.seasons(second).any { it.seasonNumber == 2 })
@@ -101,7 +101,7 @@ class SearchIntegrityTest {
             prefs.remindersEnabled = true
             ReminderScheduler.reschedule(app)
             assertEquals(time - 420_000L, alarms()[id])
-            repository.removeSearchSeason(hit.tmdbId, 1, catalog.take(2))
+            repository.removeSearchSeason(hit.tmdbId, 1, catalog.take(2), hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
             val second = dao.seriesEntries(hit.tmdbId).single()
             assertEquals(listOf(airing), AiringCodec.decode(second.upcomingAirJson))
             assertEquals(time, second.confirmedAlarmPremiere(LocalDate.now())?.atMillis)
@@ -121,7 +121,7 @@ class SearchIntegrityTest {
     }
 
     @Test fun addingASeasonUsesTheTargetPoster() = runBlocking {
-        val source = repository.addFromSearch(hit, catalog[0].copy(airDate = "2021-01-01"))
+        val source = repository.addFromSearch(hit.copy(year = 2020), catalog[0].copy(airDate = "2021-01-01"))
         val seed = requireNotNull(dao.getById(source)?.collectionHit())
         assertNull(seed.posterPath)
         assertNull(seed.year)
@@ -139,7 +139,7 @@ class SearchIntegrityTest {
 
     @Test fun automaticMatchRejectsAnUnrelatedRemake() = runBlocking {
         val old = dao.insert(EntryEntity(dedupeKey = "old", title = hit.title, year = 1989))
-        val remote = fixture("""{"results":[{"id":98001,"name":"Edition","media_type":"tv","first_air_date":"2024-01-01"}]}""")
+        val remote = fixture("""{"seasons":[{"season_number":3,"id":43,"air_date":"2029-01-01"}],"results":[{"id":98001,"name":"Edition","media_type":"tv","first_air_date":"2024-01-01"}]}""")
         val matching = LibraryRepository(db, remote)
         matching.enrich(old)
         assertNull(dao.getById(old)?.tmdbId)
@@ -224,7 +224,7 @@ class SearchIntegrityTest {
             episodesJson = Json.encodeToString(listOf(episode.copy(title = "Remote", airDate = date))),
             upcomingAirJson = AiringCodec.encode(listOf(AiringEpisode(time, 2, 3, "Premiere", date))),
         ))
-        repository.removeSearchSeason(hit.tmdbId, 1, catalog.take(2))
+        repository.removeSearchSeason(hit.tmdbId, 1, catalog.take(2), hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
         val retained = dao.getById(second)!!
         assertEquals(time, retained.confirmedAlarmPremiere(LocalDate.now())?.atMillis)
         assertEquals(episode.copy(airDate = date), MetadataCodec.episodes(retained).single())
@@ -241,7 +241,7 @@ class SearchIntegrityTest {
         assertEquals(saved, MetadataCodec.seasons(dao.getById(whole)!!).single { it.seasonNumber == 2 })
         val partial = repository.buildSeasonList(remote.tvDetails(hit.tmdbId))
         assertEquals(0, partial.last().episodeCount)
-        repository.removeSearchSeason(hit.tmdbId, 1, partial)
+        repository.removeSearchSeason(hit.tmdbId, 1, partial, hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
         val second = dao.seriesEntries(hit.tmdbId).single()
         assertEquals(12, second.totalEpisodes)
         assertEquals(saved, MetadataCodec.seasons(second).single { it.seasonNumber == 2 })
@@ -302,14 +302,16 @@ class SearchIntegrityTest {
             tmdbId = hit.tmdbId, releaseYear = 1989, notes = "Original", androidCurrentEpisode = 9)
         repository.importLibrary(AniShelfExport(entries = listOf(old)))
         val original = dao.seriesEntries(hit.tmdbId).single()
-        val sibling = repository.addFromSearch(hit, catalog[0])
+        assertTrue(runCatching { repository.addFromSearch(hit, catalog[0]) }.exceptionOrNull() is SeasonIdentityConflict)
+        val sibling = dao.insert(EntryEntity(dedupeKey = "legacy-sibling", title = hit.title, tmdbId = hit.tmdbId,
+            animeType = "season", seasonNumber = 1, tmdbSeasonId = 41))
         db.episodeWatchDao().put(listOf(EpisodeWatch(sibling, 2, 3, true, 10)))
         db.episodeNoteDao().upsertAll(listOf(EpisodeNoteEntity(original.id, 2, 3, "Keep", 10)))
         db.episodeFavoriteDao().add(EpisodeFavoriteEntity(original.id, 2, 3))
         val remake = catalog[1].copy(airDate = "2025-01-01")
         for (target in listOf(remake, remake.copy(airDate = null))) {
             val failure = runCatching {
-                repository.removeSearchSeason(hit.tmdbId, 2, listOf(target), parentYear = hit.year)
+                repository.removeSearchSeason(hit.tmdbId, 2, listOf(target), parentYear = hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
             }.exceptionOrNull()
             assertTrue(failure is SeasonIdentityConflict)
         }
@@ -330,7 +332,7 @@ class SearchIntegrityTest {
         db.episodeFavoriteDao().add(EpisodeFavoriteEntity(whole.id, 2, 3))
         val remake = catalog[1].copy(airDate = "2025-01-01")
         val split = runCatching {
-            repository.removeSearchSeason(hit.tmdbId, 2, listOf(remake), parentYear = hit.year)
+            repository.removeSearchSeason(hit.tmdbId, 2, listOf(remake), parentYear = hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
         }
         val remove = runCatching {
             repository.removeSearchEntries(listOf(whole), parentYear = hit.year)
@@ -344,6 +346,133 @@ class SearchIntegrityTest {
         assertTrue(db.episodeWatchDao().records(whole.id).single().watched)
     }
 
+    @Test fun repeatedUnlinkedRestoresNeverOverwriteAnotherEditionOrSubsequentEdits() = runBlocking {
+        val first = ExportEntry(title = hit.title, animeType = "season", seasonNumber = 1,
+            notes = "Original", androidCurrentEpisode = 9, favorite = true)
+        val second = first.copy(notes = "Remake", androidCurrentEpisode = 1, favorite = false)
+        for (item in listOf(first, second, second, first)) {
+            repository.importLibrary(AniShelfExport(entries = listOf(item)))
+        }
+        val rows = dao.getAllOnce().filter { it.title == hit.title }
+        assertEquals(2, rows.size)
+        val original = rows.single { it.notes == "Original" }
+        assertTrue(original.favorite)
+        assertEquals(9, original.currentEpisode)
+        val edited = original.copy(notes = "Edited", currentEpisode = 11)
+        dao.update(edited)
+        repository.importLibrary(AniShelfExport(entries = listOf(first)))
+        assertEquals(edited, dao.getById(original.id))
+        assertEquals(2, dao.getAllOnce().count { it.title == hit.title })
+    }
+
+    @Test fun conflictingLinksOrDatesNeverOverwriteTheLinkedOwner() = runBlocking {
+        val id = repository.addFromSearch(hit)
+        val original = dao.getById(id)!!.copy(notes = "Keep", favorite = true, currentEpisode = 6)
+        dao.update(original)
+        val record = ExportEntry(title = hit.title, releaseYear = hit.year, tmdbId = hit.tmdbId, notes = "Other")
+        val conflicts = listOf(record.copy(releaseDate = "1989-01-01"),
+            record.copy(detailsURL = "https://www.themoviedb.org/tv/999"))
+        repeat(2) { repository.importLibrary(AniShelfExport(entries = conflicts)) }
+        assertEquals(original, dao.getById(id))
+        assertEquals(2, dao.getAllOnce().count { it.title == hit.title && it.tmdbId == null })
+    }
+
+    @Test fun missingCatalogCannotAuthorizeRemovalOfAnOlderWholeFromASeason() = runBlocking {
+        val whole = dao.insert(EntryEntity(dedupeKey = "old-whole", title = hit.title, tmdbId = hit.tmdbId,
+            releaseDate = "1989-01-01", notes = "Original", favorite = true, currentEpisode = 8))
+        val newer = dao.insert(EntryEntity(dedupeKey = "remake", title = hit.title, tmdbId = hit.tmdbId,
+            animeType = "season", seasonNumber = 2, releaseDate = "2025-01-01"))
+        val group = dao.seriesEntries(hit.tmdbId)
+        val missingYear = SearchSeasons(catalog, 3, 36, dao.getById(newer)!!.collectionHit())
+        assertTrue(missingYear.verifiedFor(emptyList()))
+        assertFalse(missingYear.verifiedFor(group))
+        assertFalse(SearchSeasons(catalog, 3, 36, hit).verifiedFor(group))
+        val result = runCatching { repository.removeSearchEntries(group) }
+        assertTrue(result.exceptionOrNull() is SeasonIdentityConflict)
+        assertEquals(group, dao.seriesEntries(hit.tmdbId))
+        assertTrue(dao.getById(whole)!!.favorite)
+        assertNotNull(dao.getById(newer))
+    }
+
+    @Test fun splittingAndRestoringARemakePreservesTheOriginalAndBothSetsOfFavorites() = runBlocking {
+        val original = hit.copy(tmdbId = 98002, year = 1989)
+        val oldId = repository.addFromSearch(original)
+        val newId = repository.addFromSearch(hit)
+        val target = repository.addFromSearch(hit, catalog.first())
+        val old = dao.getById(oldId)!!.copy(notes = "Original", currentEpisode = 8, favorite = true)
+        dao.update(old)
+        dao.update(dao.getById(newId)!!.copy(notes = "Remake", favorite = true, currentEpisode = 3))
+        for (id in listOf(oldId, newId)) {
+            db.episodeNoteDao().upsertAll(listOf(
+                EpisodeNoteEntity(id, 1, 1, "Note $id", 20), EpisodeNoteEntity(id, 0, 0, "Work $id", 20),
+            ))
+            db.episodeFavoriteDao().add(EpisodeFavoriteEntity(id, 1, 1))
+            db.episodeWatchDao().put(listOf(EpisodeWatch(id, 1, 1, true, 20)))
+        }
+        repository.removeSearchSeason(hit.tmdbId, 2, catalog.take(2), hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
+        assertEquals(old, dao.getById(oldId))
+        assertTrue(dao.getById(target)!!.favorite)
+        val backup = repository.exportLibrary(false).entries.filter { it.tmdbId in setOf(hit.tmdbId, original.tmdbId) }
+        repository.deleteEntries(listOf(oldId, target))
+        for (order in listOf(backup.reversed(), backup)) {
+            repository.importLibrary(AniShelfExport(entries = order))
+            for ((work, source) in listOf(original to oldId, hit to newId)) {
+                val row = dao.seriesEntries(work.tmdbId).single()
+                assertEquals(if (source == oldId) "Original" else "Remake", row.notes)
+                assertEquals(if (source == oldId) 8 else 3, row.progressForSeason(1))
+                assertTrue(row.favorite)
+                assertEquals(setOf("Work $source", "Note $source"), db.episodeNoteDao().getFor(row.id).map { it.text }.toSet())
+                assertTrue(db.episodeFavoriteDao().isFavorite(row.id, 1, 1))
+                assertTrue(db.episodeWatchDao().records(row.id).single().watched)
+            }
+        }
+    }
+
+    @Test fun changesAfterConfirmationAbortBeforeAnySiblingIsModified() = runBlocking {
+        val whole = repository.addFromSearch(hit)
+        val confirmed = dao.seriesEntries(hit.tmdbId)
+        val sibling = repository.addFromSearch(hit, catalog[0])
+        db.episodeWatchDao().put(listOf(EpisodeWatch(sibling, 2, 3, true, 20)))
+        val split = runCatching { repository.removeSearchSeason(hit.tmdbId, 2, catalog, hit.year, confirmed) }
+        assertTrue(split.exceptionOrNull() is SeasonIdentityConflict)
+        assertTrue(db.episodeWatchDao().records(sibling).single().watched)
+        dao.update(confirmed.single().copy(releaseDate = "1989-01-01"))
+        val remove = runCatching { repository.removeSearchEntries(confirmed, hit.year, catalog) }
+        assertTrue(remove.exceptionOrNull() is SeasonIdentityConflict)
+        assertNotNull(dao.getById(whole))
+    }
+
+    @Test fun olderBackupDoesNotEraseLocalProgressNotesOrFavorites() = runBlocking {
+        val id = repository.addFromSearch(hit)
+        dao.update(dao.getById(id)!!.copy(currentEpisode = 9, seasonProgressJson = """{"2":5}""",
+            favorite = true, notes = "Kept", watchStatus = "watching"))
+        val backup = ExportEntry(title = hit.title, tmdbId = hit.tmdbId, releaseYear = hit.year,
+            androidCurrentEpisode = 2, androidSeasonProgress = mapOf(3 to 1))
+        for (item in listOf(backup, backup.copy(androidEpisodeWatchBaselineV1 = mapOf(1 to 2, 2 to 1)))) {
+            repository.importLibrary(AniShelfExport(entries = listOf(item)))
+            val row = dao.getById(id)!!
+            assertEquals(listOf(9, 5, 1), (1..3).map { row.progressForSeason(it) })
+            assertEquals("watching", row.watchStatus)
+            assertTrue(row.favorite)
+            assertEquals("Kept", row.notes)
+        }
+    }
+
+    @Test fun releaseDateAloneProtectsOriginalThroughRefreshThenRemoval() = runBlocking {
+        val original = ExportEntry(title = hit.title, releaseDate = "1989-01-01", tmdbId = hit.tmdbId,
+            notes = "Keep", favorite = true, androidCurrentEpisode = 7)
+        repository.importLibrary(AniShelfExport(entries = listOf(original)))
+        val before = dao.seriesEntries(hit.tmdbId)
+        val repo = LibraryRepository(db, fixture("""{"first_air_date":"2024-01-01","seasons":[
+            {"season_number":2,"id":42,"air_date":"2025-01-01"}]}"""))
+        assertFalse(repo.refreshEntryMetadata(before.single().id))
+        assertTrue(repo.ensureSeasons(before.single().id, true).isFailure)
+        assertTrue(runCatching { repo.removeSearchEntries(before, hit.year, catalog) }.exceptionOrNull() is SeasonIdentityConflict)
+        assertTrue(runCatching { repo.removeSearchSeason(hit.tmdbId, 2, catalog, hit.year, before) }
+            .exceptionOrNull() is SeasonIdentityConflict)
+        assertEquals(before, dao.seriesEntries(hit.tmdbId))
+    }
+
     @Test fun removingAWholeSeriesAllowsTheMatchingPremiereYear() = runBlocking {
         val id = repository.addFromSearch(hit)
         repository.removeSearchEntries(listOf(dao.getById(id)!!), parentYear = hit.year)
@@ -353,7 +482,7 @@ class SearchIntegrityTest {
     @Test fun removingASeasonAllowsItsSavedParentYearFallback() = runBlocking {
         val season = catalog[1].copy(airDate = "2028-01-01")
         val id = repository.addFromSearch(hit, season.copy(airDate = null))
-        repository.removeSearchSeason(hit.tmdbId, 2, listOf(season), parentYear = hit.year)
+        repository.removeSearchSeason(hit.tmdbId, 2, listOf(season), parentYear = hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
         assertNull(dao.getById(id))
     }
 
@@ -366,12 +495,12 @@ class SearchIntegrityTest {
             EpisodeNoteEntity(first, 2, 6, "Remove", 10), EpisodeNoteEntity(first, 3, 1, "Keep", 10),
         ))
         db.episodeFavoriteDao().add(EpisodeFavoriteEntity(first, 2, 6))
-        repository.removeSearchSeason(hit.tmdbId, 2, catalog)
+        repository.removeSearchSeason(hit.tmdbId, 2, catalog, hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
         assertEquals(mapOf(1 to 3), MetadataCodec.seasonProgress(dao.getById(first)!!))
         assertTrue(db.episodeWatchDao().records(first).isEmpty())
         assertTrue(db.episodeFavoriteDao().getFor(first).isEmpty())
         assertEquals("Keep", db.episodeNoteDao().getFor(first).single().text)
-        repository.removeSearchSeason(hit.tmdbId, 1, catalog)
+        repository.removeSearchSeason(hit.tmdbId, 1, catalog, hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
         val third = dao.seriesEntries(hit.tmdbId).single()
         assertEquals(3, third.seasonNumber)
         assertEquals("Keep", db.episodeNoteDao().getFor(third.id).single().text)
@@ -380,10 +509,13 @@ class SearchIntegrityTest {
     @Test fun conflictingSeasonIdsRollBackTheEntireSplit() = runBlocking {
         val whole = repository.addFromSearch(hit)
         dao.update(dao.getById(whole)!!.copy(seasonsJson = Json.encodeToString(catalog)))
-        val second = repository.addFromSearch(hit, catalog[1].copy(tmdbSeasonId = 9902))
+        val conflicting = catalog[1].copy(tmdbSeasonId = 9902)
+        assertTrue(runCatching { repository.addFromSearch(hit, conflicting) }.exceptionOrNull() is SeasonIdentityConflict)
+        val second = dao.insert(EntryEntity(dedupeKey = "legacy-second", title = hit.title, tmdbId = hit.tmdbId,
+            animeType = "season", seasonNumber = 2, tmdbSeasonId = conflicting.tmdbSeasonId))
         db.episodeNoteDao().upsertAll(listOf(EpisodeNoteEntity(whole, 2, 1, "Original", 10)))
         val before = dao.seriesEntries(hit.tmdbId)
-        val failure = runCatching { repository.removeSearchSeason(hit.tmdbId, 1, catalog.take(1)) }
+        val failure = runCatching { repository.removeSearchSeason(hit.tmdbId, 1, catalog.take(1), hit.year, confirmed = dao.seriesEntries(hit.tmdbId)) }
         assertTrue(failure.isFailure)
         assertEquals(before, dao.seriesEntries(hit.tmdbId))
         assertEquals("Original", db.episodeNoteDao().getFor(whole).single().text)
@@ -396,7 +528,7 @@ class SearchIntegrityTest {
         dao.update(dao.getById(whole)!!.copy(seasonsJson = Json.encodeToString(listOf(facts))))
         val placeholder = SeasonSummary(2, "S2", 0)
         val second = repository.addFromSearch(hit, placeholder)
-        repository.removeSearchSeason(hit.tmdbId, 1, listOf(catalog.first(), placeholder))
+        repository.removeSearchSeason(hit.tmdbId, 1, listOf(catalog.first(), placeholder), hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
         val row = dao.getById(second)!!
         assertEquals(12, row.totalEpisodes)
         assertEquals(2026, row.year)
@@ -421,7 +553,7 @@ class SearchIntegrityTest {
         val enabled = prefs.remindersEnabled
         try {
             prefs.remindersEnabled = true
-            repository.removeSearchSeason(hit.tmdbId, 1, catalog.take(2))
+            repository.removeSearchSeason(hit.tmdbId, 1, catalog.take(2), hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
             assertEquals(later.startsAtMillis, dao.getById(second)!!.confirmedAlarmPremiere(LocalDate.now())?.atMillis)
             val alarms = shadowOf(app.getSystemService(AlarmManager::class.java)!!).scheduledAlarms
             assertTrue(alarms.any {
@@ -482,7 +614,7 @@ class SearchIntegrityTest {
             EpisodeNoteEntity(first, 0, 1, "Special", 10),
             EpisodeNoteEntity(first, 1, 1, "Main", 10),
         ))
-        repository.removeSearchSeason(hit.tmdbId, 0, catalog + specials)
+        repository.removeSearchSeason(hit.tmdbId, 0, catalog + specials, hit.year, confirmed = dao.seriesEntries(hit.tmdbId))
         assertEquals(setOf("Main", "Work"), db.episodeNoteDao().getFor(first).map { it.text }.toSet())
     }
 

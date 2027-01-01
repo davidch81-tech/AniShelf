@@ -1,5 +1,7 @@
 # 070.007 — Backup editions and season catalogs
 
+Identity rules superseded by [010 — Work identity and data ownership](010-work-identity.md).
+
 ## Restoring same-title works
 
 Search can add a remake alongside an older entry that lacks a TMDb ID. Restore previously matched either entry to the other's normalized title key whenever one ID was missing. In a clean library this collapsed two rows into one and could mix progress, ratings and notes.

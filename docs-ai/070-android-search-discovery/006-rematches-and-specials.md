@@ -1,5 +1,7 @@
 # 070.006 — Rematched works and specials
 
+Identity rules superseded by [010 — Work identity and data ownership](010-work-identity.md).
+
 ## Collection identity
 
 `rematchTmdb` can change a work's TMDb media type while preserving its local tracking format. TV and movie IDs can overlap. Search, Manage and Add therefore use the pair of `mediaType` and `tmdbId`. An unlinked entry keeps its local classification. A movie match has no TV season actions. A local movie rematched to TV retains whole-work management because its tracking format cannot be split safely.

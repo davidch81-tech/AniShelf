@@ -1,6 +1,8 @@
 package dev.davidhua.anishelf.ui
 
 import dev.davidhua.anishelf.data.SeasonIdentityConflict
+import dev.davidhua.anishelf.data.acceptsCollection
+import dev.davidhua.anishelf.data.workIdentity
 import dev.davidhua.anishelf.data.SeasonSummary
 import kotlinx.coroutines.CancellationException
 import android.app.Application
@@ -247,11 +249,11 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    internal fun removeSeason(hit: SearchHit, number: Int, catalog: List<SeasonSummary>) {
+    internal fun removeSeason(hit: SearchHit, number: Int, catalog: List<SeasonSummary>, confirmed: List<EntryEntity>) {
         if (hit.mediaType != "tv" || !_adding.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                repository.removeSearchSeason(hit.tmdbId, number, catalog, parentYear = hit.year)
+                repository.removeSearchSeason(hit.tmdbId, number, catalog, hit.year, confirmed)
                 _events.emit("已从资料库移除")
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -285,7 +287,8 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 } catch (error: Exception) {
-                    if (onFailure != null) onFailure() else _events.emit(error.message ?: "添加失败")
+                    if (error is SeasonIdentityConflict) _events.emit("作品版本冲突，已取消加入。请检查 TMDb 匹配。")
+                    else if (onFailure != null) onFailure() else _events.emit(error.message ?: "添加失败")
                     return@launch
                 }
                 val label = if (season != null) "${hit.title} 第${season.seasonNumber}季" else hit.title
@@ -300,7 +303,10 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
     // Leave request failures distinct from a successful response with no season metadata.
     internal suspend fun seasons(hit: SearchHit): SearchSeasons {
         val detail = tmdb.tvDetails(hit.tmdbId)
-        return SearchSeasons(repository.buildSeasonList(detail), detail.seasons, detail.totalEpisodes, hit.withTvDetails(detail))
+        val remote = hit.withTvDetails(detail)
+        val identity = remote.workIdentity().copy(seasons = detail.seasonsList)
+        if (!identity.sameWork(hit.workIdentity())) throw SeasonIdentityConflict()
+        return SearchSeasons(repository.buildSeasonList(detail), detail.seasons, detail.totalEpisodes, remote)
     }
 }
 
@@ -311,7 +317,7 @@ internal fun EntryEntity.collectionHit(): SearchHit? = tmdbId?.let { id ->
 }
 
 internal fun SearchHit.withTvDetails(detail: TvDetails) = copy(
-    year = detail.releaseDate?.take(4)?.toIntOrNull() ?: year,
+    year = detail.releaseDate?.take(4)?.toIntOrNull(),
     posterPath = detail.posterPath ?: posterPath,
     overview = detail.overview ?: overview,
 )
@@ -322,6 +328,9 @@ internal class SearchSeasons(
     totalEpisodes: Int?,
     val seriesHit: SearchHit? = null,
 ) {
+    fun verifiedFor(entries: List<EntryEntity>): Boolean =
+        seriesHit?.workIdentity()?.copy(seasons = catalog)?.acceptsCollection(entries) == true
+
     val choices = seasonChoices(summaries, count, totalEpisodes)
     // The picker hides specials, but splitting a new series may have no other source for them.
     val catalog = summaries.firstOrNull { it.seasonNumber == 0 }?.let { choices + it } ?: choices
