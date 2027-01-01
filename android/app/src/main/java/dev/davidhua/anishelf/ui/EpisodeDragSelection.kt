@@ -22,6 +22,17 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 
+internal enum class EpisodeDragAction {
+    Select, Deselect;
+
+    fun applyTo(selected: Set<Int>, crossed: Iterable<Int>): Set<Int> =
+        if (this == Select) selected + crossed else selected - crossed
+
+    companion object {
+        fun forStart(selected: Boolean) = if (selected) Deselect else Select
+    }
+}
+
 internal data class EpisodeHit(val index: Int, val bounds: Rect)
 
 @Composable
@@ -29,15 +40,19 @@ internal fun Modifier.episodeDragSelection(
     scrollState: ScrollableState,
     gestureKey: Any,
     visibleItems: () -> List<EpisodeHit>,
-    onSelect: (IntRange) -> Unit,
+    isSelected: (Int) -> Boolean,
+    onSelect: (IntRange, EpisodeDragAction) -> Unit,
 ): Modifier {
     val items by rememberUpdatedState(visibleItems)
     val select by rememberUpdatedState(onSelect)
+    val selected by rememberUpdatedState(isSelected)
     val edge = with(LocalDensity.current) { 56.dp.toPx() }
     val speed = with(LocalDensity.current) { 960.dp.toPx() }
     var pointer by remember(scrollState, gestureKey) { mutableStateOf<Offset?>(null) }
     var viewportHeight by remember(scrollState, gestureKey) { mutableIntStateOf(0) }
     var previous by remember(scrollState, gestureKey) { mutableStateOf<Int?>(null) }
+
+    var action by remember(scrollState, gestureKey) { mutableStateOf(EpisodeDragAction.Select) }
 
     fun selectAt(position: Offset, allowEdge: Boolean): Boolean {
         val visible = items()
@@ -56,7 +71,9 @@ internal fun Modifier.episodeDragSelection(
         val index = hit?.index ?: return false
         val start = previous
         if (start != index) {
-            select(if (start == null) index..index else minOf(start, index)..maxOf(start, index))
+            if (start == null) action = EpisodeDragAction.forStart(selected(index))
+            val crossed = if (start == null) index..index else minOf(start, index)..maxOf(start, index)
+            select(crossed, action)
             previous = index
         }
         return true

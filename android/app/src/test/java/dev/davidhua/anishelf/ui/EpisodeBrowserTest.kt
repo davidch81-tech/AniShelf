@@ -40,14 +40,28 @@ class EpisodeBrowserTest {
         assertEquals(1, episodeAnchor(filtered, 1203))
     }
 
-    @Test fun initialScrollFindsTheFirstGapInsteadOfTheWatchedCount() {
+    @Test fun initialScrollLeavesWatchedContextBeforeTheFirstGap() {
         val season = episodes.take(23)
-        assertEquals(14, viewingProgressIndex(season, SeasonWatch(14, emptyMap()), 23))
-        assertEquals(2, viewingProgressIndex(season, SeasonWatch(14, mapOf(3 to false, 18 to true)), 23))
+        assertEquals(12, viewingProgressIndex(season, SeasonWatch(14, emptyMap()), 23))
+        assertEquals(0, viewingProgressIndex(season, SeasonWatch(14, mapOf(3 to false, 18 to true)), 23))
         assertEquals(22, viewingProgressIndex(season, SeasonWatch(23, emptyMap()), 23))
         assertEquals(0, viewingProgressIndex(season, SeasonWatch(0, emptyMap()), 23))
-        assertEquals(1, viewingProgressIndex(season.filter { it.number in listOf(1, 5, 8) },
+        assertEquals(0, viewingProgressIndex(season.filter { it.number in listOf(1, 5, 8) },
             SeasonWatch(2, emptyMap()), 23))
+        assertEquals(1, viewingProgressIndex(season.filter { it.number in listOf(4, 12, 15, 16) },
+            SeasonWatch(14, emptyMap()), 23))
+    }
+
+    @Test fun aSecondDragFromASelectedEpisodeRemovesTheCrossedRange() {
+        val add = EpisodeDragAction.forStart(selected = false)
+        val selected = add.applyTo(setOf(2, 9), 3..7)
+        assertEquals(setOf(2, 3, 4, 5, 6, 7, 9), selected)
+
+        val remove = EpisodeDragAction.forStart(selected = 7 in selected)
+        val remaining = remove.applyTo(selected, 5..7)
+        assertEquals(setOf(2, 3, 4, 9), remaining)
+        assertEquals(remaining, remove.applyTo(remaining, 5..8))
+        assertEquals(setOf(2, 3, 4, 5, 9), EpisodeDragAction.forStart(5 in remaining).applyTo(remaining, 5..5))
     }
 
     @Test fun aLinkedSeasonCanOpenBeforeItsMetadataLoads() {

@@ -106,5 +106,8 @@ internal fun episodeAnchor(episodes: List<EpisodeInfo>, number: Int): Int {
 internal fun viewingProgressIndex(episodes: List<EpisodeInfo>, watch: SeasonWatch, episodeCount: Int): Int {
     if (episodes.isEmpty()) return 0
     val next = watch.nextUnwatched(episodeCount.takeIf { it > 0 }) ?: return episodes.lastIndex
+    val context = episodeAnchor(episodes, (next - 2).coerceAtLeast(1))
+    if (episodes[context].number < next) return context
+    if (episodes.getOrNull(context - 1)?.number == next - 3) return context - 1
     return episodeAnchor(episodes, next)
 }

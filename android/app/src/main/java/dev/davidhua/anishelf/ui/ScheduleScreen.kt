@@ -609,7 +609,7 @@ private fun EpisodeScheduleDetail(
                 Icon(
                     imageVector = if (isFavorite) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
                     contentDescription = if (isFavorite) "取消收藏本集" else "收藏本集",
-                    tint = if (isFavorite) MaterialTheme.colorScheme.primary
+                    tint = if (isFavorite) favoriteIconColor()
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }

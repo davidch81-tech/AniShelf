@@ -4,6 +4,7 @@ import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -31,6 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -48,6 +50,9 @@ import coil.request.ImageResult
 import coil.request.SuccessResult
 import dev.davidhua.anishelf.data.EpisodeInfo
 import kotlin.math.roundToInt
+
+private val MarkWatchedColor = Color(0xFF176641)
+private val MarkUnwatchedColor = Color(0xFFA42639)
 
 @Composable
 internal fun EpisodeCell(
@@ -92,7 +97,12 @@ internal fun EpisodeCell(
         onClickLabel = if (selecting) "切换选择" else "查看分集详情",
         onClick = onClick,
     ).semantics {
-        if (!selecting) onLongClick(label = "批量选择") { onStartSelection(); true }
+        val selectionLabel = when {
+            !selecting -> "批量选择"
+            chosen -> "取消选择"
+            else -> "加入选择"
+        }
+        onLongClick(label = selectionLabel) { onStartSelection(); true }
         stateDescription = state
         if (selecting) selected = chosen
         if (compact) {
@@ -128,9 +138,9 @@ internal fun EpisodeCell(
         EpisodeLayout.Stills -> MaterialTheme.shapes.large
         EpisodeLayout.Numbers -> RoundedCornerShape(radius)
     }
-    val card: @Composable () -> Unit = {
+    val card: @Composable (Shape) -> Unit = { cardShape ->
         Surface(
-            shape = shape,
+            shape = cardShape,
             color = background,
             contentColor = foreground,
             border = if (chosen) BorderStroke(3.dp, colors.tertiary) else null,
@@ -179,7 +189,7 @@ internal fun EpisodeCell(
         }
     }
     if (selecting) {
-        card()
+        card(shape)
     } else {
         EpisodeReveal(
             shape = shape,
@@ -190,16 +200,16 @@ internal fun EpisodeCell(
             actions = { enabled ->
                 RevealButton(
                     if (favorite) Icons.Outlined.BookmarkRemove else Icons.Outlined.BookmarkAdd,
-                    favoriteAction, compact, enabled, colors.tertiaryContainer, colors.onTertiaryContainer,
+                    favoriteAction, compact, enabled, FavoriteContainerColor,
                     onClick = onFavorite,
                 )
                 RevealButton(
                     if (watched) Icons.Outlined.RemoveDone else Icons.Outlined.Check,
-                    action, compact, enabled, colors.secondaryContainer, colors.onSecondaryContainer,
+                    action, compact, enabled, if (watched) MarkUnwatchedColor else MarkWatchedColor,
                     onClick = onWatch,
                 )
             },
-            content = card,
+            content = { card(RectangleShape) },
         )
     }
 }
@@ -216,7 +226,7 @@ private fun EpisodeReveal(
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().clip(shape)) {
-        val width = (if (compact) 96.dp else 152.dp).coerceAtMost((maxWidth - 20.dp).coerceAtLeast(0.dp))
+        val width = (if (compact) 98.dp else 152.dp).coerceAtMost((maxWidth - 18.dp).coerceAtLeast(0.dp))
         val distance = with(LocalDensity.current) { width.toPx() }
         val motion = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
         var offset by remember { mutableFloatStateOf(if (revealed) -distance else 0f) }
@@ -247,7 +257,10 @@ private fun EpisodeReveal(
         ) {
             if (offset < 0f) {
                 Box(Modifier.matchParentSize(), contentAlignment = AbsoluteAlignment.CenterRight) {
-                    Row(Modifier.width(width).fillMaxHeight()) {
+                    Row(
+                        Modifier.width(width).fillMaxHeight().background(MaterialTheme.colorScheme.surface),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
                         actions(revealed && !dragging && offset <= -distance + 1f)
                     }
                 }
@@ -264,15 +277,14 @@ private fun RowScope.RevealButton(
     compact: Boolean,
     enabled: Boolean,
     color: Color,
-    contentColor: Color,
     onClick: () -> Unit,
 ) {
     Surface(
-        modifier = Modifier.weight(1f).fillMaxHeight().clip(MaterialTheme.shapes.medium)
+        modifier = Modifier.weight(1f).fillMaxHeight()
             .then(if (enabled) Modifier.clickable(role = Role.Button, onClick = onClick)
             else Modifier.clearAndSetSemantics {}),
         color = color,
-        contentColor = contentColor,
+        contentColor = Color.White,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -289,8 +301,7 @@ private fun RowScope.RevealButton(
 
 @Composable
 private fun EpisodeBookmark(description: String? = "已收藏") {
-    val colors = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(6.dp), color = colors.tertiaryContainer, contentColor = colors.onTertiaryContainer) {
+    Surface(shape = RoundedCornerShape(6.dp), color = FavoriteContainerColor, contentColor = FavoriteContentColor) {
         Icon(Icons.Filled.Bookmark, description, Modifier.size(20.dp).padding(2.dp))
     }
 }

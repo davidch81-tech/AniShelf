@@ -355,6 +355,7 @@ private fun GlassHeader(
                                 LibraryFilter.FAVORITE -> Icons.Outlined.FavoriteBorder
                             },
                             selected = if (item == LibraryFilter.ALL) statusFilters.isEmpty() else item in statusFilters,
+                            favorite = item == LibraryFilter.FAVORITE,
                             onClick = { haptics.tick(); onStatus(item) },
                         )
                     }
@@ -425,8 +426,10 @@ private fun FilterSheetOption(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     singleChoice: Boolean = false,
+    favorite: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
+    val favoriteSelected = favorite && selected
     val interaction = if (singleChoice) {
         Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)
     } else {
@@ -435,9 +438,21 @@ private fun FilterSheetOption(
     Surface(
         modifier = modifier.heightIn(min = 48.dp).clip(FilterOptionShape).then(interaction),
         shape = FilterOptionShape,
-        color = if (selected) colors.primaryContainer else colors.surfaceContainer,
-        contentColor = if (selected) colors.onPrimaryContainer else colors.onSurface,
-        border = BorderStroke(1.dp, if (selected) colors.primary else colors.outlineVariant),
+        color = when {
+            favoriteSelected -> FavoriteContainerColor
+            selected -> colors.primaryContainer
+            else -> colors.surfaceContainer
+        },
+        contentColor = when {
+            favoriteSelected -> FavoriteContentColor
+            selected -> colors.onPrimaryContainer
+            else -> colors.onSurface
+        },
+        border = BorderStroke(1.dp, when {
+            favoriteSelected -> FavoriteContainerColor
+            selected -> colors.primary
+            else -> colors.outlineVariant
+        }),
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
@@ -562,7 +577,7 @@ private fun ListRow(entry: EntryEntity, onClick: () -> Unit, onLongClick: () -> 
                     imageVector = if (entry.favorite) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
                     contentDescription = null,
                     tint = if (entry.favorite) {
-                        MaterialTheme.colorScheme.error
+                        favoriteIconColor()
                     } else {
                         MaterialTheme.colorScheme.outlineVariant
                     },

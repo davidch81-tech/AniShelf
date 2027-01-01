@@ -374,7 +374,17 @@ private fun EpisodesContent(
                         items(WatchFilter.entries) { option ->
                             FilterChip(status == option, { status = option; scroll(0) }, { Text(option.label) })
                         }
-                        item { FilterChip(savedOnly, { savedOnly = !savedOnly; scroll(0) }, { Text("收藏") }) }
+                        item {
+                            FilterChip(
+                                selected = savedOnly,
+                                onClick = { savedOnly = !savedOnly; scroll(0) },
+                                label = { Text("收藏") },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = FavoriteContainerColor,
+                                    selectedLabelColor = FavoriteContentColor,
+                                ),
+                            )
+                        }
                         item { FilterChip(notedOnly, { notedOnly = !notedOnly; scroll(0) }, { Text("有笔记") }) }
                     }
                 }
@@ -439,7 +449,7 @@ private fun EpisodesContent(
                         onStartSelection = {
                             revealed = null
                             selecting = true
-                            selected = selected + number
+                            selected = EpisodeDragAction.forStart(number in selected).applyTo(selected, listOf(number))
                         },
                         onFavorite = {
                             revealed = null
@@ -471,11 +481,12 @@ private fun EpisodesContent(
                             )
                         }
                     },
-                    onSelect = { indices ->
+                    isSelected = { visible.getOrNull(it)?.number in selected },
+                    onSelect = { indices, action ->
                         if (!selecting) haptics.tick()
                         revealed = null
                         selecting = true
-                        selected = selected + indices.mapNotNull { visible.getOrNull(it)?.number }
+                        selected = action.applyTo(selected, indices.mapNotNull { visible.getOrNull(it)?.number })
                     },
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) {

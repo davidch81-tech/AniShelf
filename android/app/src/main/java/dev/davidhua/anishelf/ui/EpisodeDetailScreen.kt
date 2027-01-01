@@ -108,7 +108,7 @@ fun EpisodeDetailScreen(
                             Icon(
                                 if (isFavorite) Icons.Outlined.Bookmark else Icons.Outlined.BookmarkBorder,
                                 if (isFavorite) "取消收藏本集" else "收藏本集",
-                                tint = if (isFavorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                tint = if (isFavorite) favoriteIconColor() else MaterialTheme.colorScheme.onSurface,
                             )
                         }
                     }

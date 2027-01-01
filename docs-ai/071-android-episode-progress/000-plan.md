@@ -16,3 +16,7 @@
 ## Validation
 
 Check gap and completion cases, existing legacy progress, batch edits, Back navigation, and the interaction of horizontal and vertical gestures.
+
+## Amendments
+
+- Updated 2027-01-01: Refined the reveal panels, reverse drag selection, and initial viewing context. See [002-episode-interaction-refinements](002-episode-interaction-refinements.md).
