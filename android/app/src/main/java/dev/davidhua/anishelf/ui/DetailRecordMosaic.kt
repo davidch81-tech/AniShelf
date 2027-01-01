@@ -36,6 +36,7 @@ import dev.davidhua.anishelf.data.MetadataCodec
 import dev.davidhua.anishelf.data.SeasonSummary
 import dev.davidhua.anishelf.data.WatchStatus
 import dev.davidhua.anishelf.data.watchFor
+import dev.davidhua.anishelf.data.displaySeasonEpisodeCount
 import dev.davidhua.anishelf.data.activeWatchSeason
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidhua.anishelf.data.nextEpisodeLabel
@@ -87,7 +88,7 @@ internal fun DetailRecordMosaic(
     var selectedSeason by rememberSaveable(item.id, active) { mutableStateOf<Int?>(null) }
     val season = seasons.firstOrNull { it.seasonNumber == (selectedSeason ?: active) } ?: seasons.first()
     val watch = remember(item, season, records) { item.watchFor(season.seasonNumber, records.orEmpty()) }
-    val total = season.episodeCount.takeIf { it > 0 }
+    val total = remember(item, season.seasonNumber) { item.displaySeasonEpisodeCount(season.seasonNumber) }
     val current = watch.countInSeason(total)
     val counts = watchedTotalLabel(current, total)
     val next = if (records == null) null else watch.nextUnwatched(total)?.let { nextEpisodeLabel(it, fillsGap = current >= it) }

@@ -30,6 +30,24 @@ class EpisodeWatchTest {
         assertTrue(watch.watched(30))
     }
 
+    @Test fun displayTotalUsesSeasonMetadataBeforeAnyLegacyTotal() {
+        val standalone = entry.copy(animeType = "season", seasonNumber = 2, totalEpisodes = 23,
+            seasonsJson = """[{"seasonNumber":2,"name":"S2","episodeCount":0}]""")
+        assertEquals(23, standalone.displaySeasonEpisodeCount(2))
+        assertNull(standalone.displaySeasonEpisodeCount(1))
+        assertEquals(25, standalone.copy(
+            seasonsJson = """[{"seasonNumber":2,"name":"S2","episodeCount":25}]""",
+        ).displaySeasonEpisodeCount(2))
+
+        val series = entry.copy(totalEpisodes = 40)
+        assertEquals(40, series.displaySeasonEpisodeCount(1))
+        assertNull(series.copy(
+            seasonsJson = """[{"seasonNumber":1,"name":"S1","episodeCount":0},
+                {"seasonNumber":2,"name":"S2","episodeCount":17}]""",
+        ).displaySeasonEpisodeCount(1))
+        assertNull(series.copy(seasonProgressJson = """{"2":3}""").displaySeasonEpisodeCount(1))
+    }
+
     @Test fun legacyGapsAndLaterSingleEditsSurviveBatchUndo() {
         val old = entry.copy(currentEpisode = 35, seasonProgressJson = """{"0":2,"2":8}""")
         val gap = watchEdits(old, 1, setOf(9), false, emptyList(), 20).single().after

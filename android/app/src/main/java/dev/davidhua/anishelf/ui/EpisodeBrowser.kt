@@ -5,6 +5,7 @@ import dev.davidhua.anishelf.data.EpisodeInfo
 import dev.davidhua.anishelf.data.MetadataCodec
 import dev.davidhua.anishelf.data.SeasonSummary
 import dev.davidhua.anishelf.data.SeasonWatch
+import dev.davidhua.anishelf.data.displaySeasonEpisodeCount
 
 internal enum class EpisodeLayout(val label: String) { List("列表"), Stills("剧照"), Numbers("集数") }
 internal enum class WatchFilter(val label: String) { All("全部"), Unseen("未看"), Seen("已看") }
@@ -60,8 +61,7 @@ internal fun episodeSeasons(
     return numbers.sorted().map { season ->
         val summary = stored.find { it.seasonNumber == season }
         val fallback = if (season == 0) "特别篇" else "第 ${season} 季"
-        val total = summary?.episodeCount?.takeIf { it > 0 }
-            ?: item.totalEpisodes?.takeIf { season == base && (item.animeType == "season" || numbers.size == 1) }
+        val total = item.displaySeasonEpisodeCount(season)
         SeasonSummary(season, summary?.name?.takeIf { it.isNotBlank() } ?: fallback, total ?: 0)
     }
 }
@@ -110,6 +110,9 @@ internal fun viewingProgressLoadTargets(watch: SeasonWatch, episodeCount: Int): 
     return if (next == 1) setOf(next) else setOf(next, (next - 2).coerceAtLeast(1))
 }
 
+internal fun viewingProgressLoadPending(visibleNumbers: Set<Int>, completedNumbers: Set<Int>?): Boolean =
+    completedNumbers == null || !visibleNumbers.containsAll(completedNumbers)
+
 internal fun viewingProgressIndex(
     episodes: List<EpisodeInfo>,
     watch: SeasonWatch,
@@ -126,9 +129,13 @@ internal fun viewingProgressIndex(
             return null
         }
     }
-    if (next == null) return episodes.lastIndex
+    if (next == null) {
+        return if (total == null) episodes.lastIndex else episodes.indexOfLast { it.number <= total }.coerceAtLeast(0)
+    }
     val context = episodeAnchor(episodes, (next - 2).coerceAtLeast(1))
     if (episodes[context].number < next) return context
     if (episodes.getOrNull(context - 1)?.number == next - 3) return context - 1
-    return episodeAnchor(episodes, next)
+    val after = episodeAnchor(episodes, next)
+    val before = episodes.getOrNull(after - 1)
+    return if (before != null && next - before.number <= episodes[after].number - next) after - 1 else after
 }

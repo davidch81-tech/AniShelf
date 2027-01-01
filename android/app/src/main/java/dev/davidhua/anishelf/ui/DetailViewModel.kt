@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewModel(app) {
@@ -194,10 +195,10 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
     val seasonErrors = _seasonErrors.asStateFlow()
     private val seasonJobs = mutableMapOf<Int, kotlinx.coroutines.Job>()
 
-    fun loadSeason(seasonNumber: Int, force: Boolean = false, requiredEpisodes: Set<Int> = emptySet()) {
+    fun loadSeason(seasonNumber: Int, force: Boolean = false, requiredEpisodes: Set<Int> = emptySet()): Job {
         val previous = seasonJobs[seasonNumber]
-        if (!force && requiredEpisodes.isEmpty() && previous?.isActive == true) return
-        seasonJobs[seasonNumber] = viewModelScope.launch {
+        if (!force && requiredEpisodes.isEmpty() && previous?.isActive == true) return previous
+        return viewModelScope.launch {
             previous?.join()
             _seasonErrors.value = _seasonErrors.value - seasonNumber
             _loadingSeasons.value = _loadingSeasons.value + seasonNumber
@@ -211,7 +212,17 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
             } finally {
                 _loadingSeasons.value = _loadingSeasons.value - seasonNumber
             }
-        }
+        }.also { seasonJobs[seasonNumber] = it }
+    }
+
+    internal suspend fun loadSeasonForProgress(seasonNumber: Int, requiredEpisodes: Set<Int>): Set<Int> {
+        loadSeason(seasonNumber, requiredEpisodes = requiredEpisodes).join()
+        // The observed list may still be displaying the pre-load cache.
+        val current = repository.entry(id) ?: return emptySet()
+        return MetadataCodec.episodes(current).asSequence()
+            .filter { it.seasonNumber == seasonNumber && it.number > 0 }
+            .map { it.number }
+            .toSet()
     }
 
     private val _refreshingSeasons = MutableStateFlow(false)

@@ -7,6 +7,9 @@ import dev.davidhua.anishelf.data.AiringCodec
 import dev.davidhua.anishelf.data.AiringEpisode
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.EpisodeWatch
+import dev.davidhua.anishelf.data.displaySeasonEpisodeCount
+import dev.davidhua.anishelf.data.watchFor
+import dev.davidhua.anishelf.ui.episodeSeasons
 import dev.davidhua.anishelf.ui.scheduleSlots
 import java.time.Instant
 import java.time.ZoneId
@@ -119,6 +122,18 @@ class WidgetDataTest {
         assertNull(watchCard(entry.copy(currentEpisode = 5), emptyList(), zone, clock).next)
         assertNull(watchCard(entry.copy(totalEpisodes = null), emptyList(), zone, clock).next)
         assertNull(watchCard(entry.copy(animeType = "movie"), emptyList(), zone, clock).next)
+    }
+
+    @Test fun zeroCountSeasonUsesTheSameLegacyTotalInTheBrowserDetailAndWidget() {
+        val show = entry.copy(animeType = "season", seasonNumber = 2, currentEpisode = 14, totalEpisodes = 23,
+            seasonsJson = """[{"seasonNumber":2,"name":"S2","episodeCount":0}]""")
+        val marks = listOf(EpisodeWatch(show.id, 2, 30, true, 12))
+        val browserTotal = episodeSeasons(show, emptyList()).single().episodeCount
+        val detailTotal = show.displaySeasonEpisodeCount(2)
+        assertEquals(23, browserTotal)
+        assertEquals(detailTotal, browserTotal)
+        assertEquals(14, show.watchFor(2, marks).countInSeason(detailTotal))
+        assertEquals("第2季 · 累计已看14/23集", watchCard(show, marks, zone, clock).detail)
     }
 
     @Test fun watchingLinksToAnUncachedActiveSeasonButMoviesKeepWorkDetail() {

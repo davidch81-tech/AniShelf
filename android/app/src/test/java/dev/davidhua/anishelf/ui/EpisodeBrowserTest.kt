@@ -73,6 +73,36 @@ class EpisodeBrowserTest {
         assertEquals(22, viewingProgressIndex(episodes.take(23), watch, 23, waitForProgress = true))
     }
 
+    @Test fun initialScrollWaitsUntilTheCompletedLoadReachesTheList() {
+        val watch = SeasonWatch(14, emptyMap())
+        val cached = episodes.take(5)
+        val full = episodes.take(23)
+        val completedNumbers = full.map { it.number }.toSet()
+
+        for (snapshot in listOf(null, completedNumbers)) {
+            val waiting = viewingProgressLoadPending(cached.map { it.number }.toSet(), snapshot)
+            assertTrue(waiting)
+            assertNull(viewingProgressIndex(cached, watch, 23, waitForProgress = waiting))
+        }
+        val waiting = viewingProgressLoadPending(completedNumbers, completedNumbers)
+        assertFalse(waiting)
+        assertEquals(12, viewingProgressIndex(full, watch, 23, waitForProgress = waiting))
+    }
+
+    @Test fun aSettledLoadFallsBackWhenTheNextEpisodeIsNotAvailable() {
+        val aired = episodes.take(15)
+        val watch = SeasonWatch(15, emptyMap())
+        val published = aired.map { it.number }.toSet()
+        assertFalse(viewingProgressLoadPending(published, published))
+        assertEquals(13, viewingProgressIndex(aired, watch, 0,
+            waitForProgress = viewingProgressLoadPending(published, published)))
+
+        val sparse = episodes.filter { it.number in setOf(5, 12, 21) }
+        assertEquals(1, viewingProgressIndex(sparse, watch, 23))
+        val completed = episodes.filter { it.number == 21 || it.number == 30 }
+        assertEquals(0, viewingProgressIndex(completed, SeasonWatch(23, emptyMap()), 23))
+    }
+
     @Test fun aSecondDragFromASelectedEpisodeRemovesTheCrossedRange() {
         val add = EpisodeDragAction.forStart(selected = false)
         val selected = add.applyTo(setOf(2, 9), 3..7)

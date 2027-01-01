@@ -186,11 +186,11 @@ internal fun watchCard(entry: EntryEntity, marks: List<EpisodeWatch>, zone: Zone
     val numbers = seasons.map { it.seasonNumber } + MetadataCodec.seasonProgress(entry).keys + marks.map { it.season }
     val season = entry.activeWatchSeason(numbers.distinct(), marks)
     val watch = entry.watchFor(season, marks)
-    val total = seasons.firstOrNull { it.seasonNumber == season }?.episodeCount
-        ?: entry.totalEpisodes?.takeIf { season == (entry.seasonNumber ?: 1) && seasons.isEmpty() }
-    val known = total?.takeIf { it > 0 && season > 0 && entry.animeType != "movie" && entry.mediaType != "movie" }
+    val known = entry.displaySeasonEpisodeCount(season)?.takeUnless {
+        entry.animeType == "movie" || entry.mediaType == "movie"
+    }
     val count = watch.countInSeason(known)
-    val next = known?.let(watch::nextUnwatched)
+    val next = known?.takeIf { season > 0 }?.let(watch::nextUnwatched)
     val last = marks.filter { it.season == season && it.watched }.maxOfOrNull { it.updatedAt } ?: 0L
     val time = if (last > 0) Instant.ofEpochMilli(last).atZone(zone).format(clock) else "—"
     val seasonName = if (season == 0) "特别篇" else "第${season}季"

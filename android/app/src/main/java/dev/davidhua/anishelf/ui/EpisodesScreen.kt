@@ -155,10 +155,15 @@ private fun EpisodesContent(
     var jumpQuery by remember { mutableStateOf("") }
 
     val recordsReady = records != null
+    var loadedProgressEpisodes by remember(key, season.episodeCount, item.tmdbId) { mutableStateOf<Set<Int>?>(null) }
     LaunchedEffect(key, season.episodeCount, item.tmdbId, recordsReady) {
         if (!hasTmdb || pendingProgress && !recordsReady) return@LaunchedEffect
-        val targets = if (pendingProgress) viewingProgressLoadTargets(watch, season.episodeCount) else emptySet()
-        vm.loadSeason(key, requiredEpisodes = targets)
+        if (pendingProgress) {
+            val targets = viewingProgressLoadTargets(watch, season.episodeCount)
+            loadedProgressEpisodes = vm.loadSeasonForProgress(key, targets)
+        } else {
+            vm.loadSeason(key)
+        }
     }
 
     val haptics = rememberHaptics()
@@ -205,9 +210,11 @@ private fun EpisodesContent(
         scroll(index, offset)
         anchor = null
     }
-    LaunchedEffect(key, records, results, pendingProgress, season.episodeCount, hasTmdb) {
+    val loadedNumbersVisible = remember(all) { all.mapTo(mutableSetOf()) { it.number } }
+    val waitForProgress = hasTmdb && viewingProgressLoadPending(loadedNumbersVisible, loadedProgressEpisodes)
+    LaunchedEffect(key, records, results, pendingProgress, season.episodeCount, waitForProgress) {
         if (!pendingProgress || records == null) return@LaunchedEffect
-        val index = viewingProgressIndex(results, watch, season.episodeCount, waitForProgress = hasTmdb)
+        val index = viewingProgressIndex(results, watch, season.episodeCount, waitForProgress = waitForProgress)
             ?: return@LaunchedEffect
         if (index > 0) scroll(index + FirstEpisodeIndex) else pendingProgress = false
     }
