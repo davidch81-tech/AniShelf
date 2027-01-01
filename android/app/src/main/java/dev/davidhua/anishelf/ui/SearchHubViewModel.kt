@@ -1,5 +1,7 @@
 package dev.davidhua.anishelf.ui
 
+import dev.davidhua.anishelf.data.LibraryRepository
+import dev.davidhua.anishelf.data.WorkIdentity
 import dev.davidhua.anishelf.data.SeasonIdentityConflict
 import dev.davidhua.anishelf.data.acceptsCollection
 import dev.davidhua.anishelf.data.workIdentity
@@ -231,34 +233,17 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
         .map(::searchAddStates)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
 
-    fun remove(entries: List<EntryEntity>, hit: SearchHit? = null, catalog: List<SeasonSummary> = emptyList()) {
-        if (entries.isEmpty() || !_adding.compareAndSet(false, true)) return
+    internal fun remove(confirmed: List<EntryEntity>, parent: WorkIdentity? = null, season: Int? = null) {
+        if (confirmed.isEmpty() || !_adding.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                repository.removeSearchEntries(entries, parentYear = hit?.year, catalog = catalog)
+                if (season == null) repository.removeSearchEntries(confirmed, parent)
+                else repository.removeSearchSeason(requireNotNull(parent), season, confirmed)
                 _events.emit("已从资料库移除")
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: SeasonIdentityConflict) {
-                _events.emit("作品版本冲突，已取消移除。请检查作品的 TMDb 匹配。")
-            } catch (_: Exception) {
-                _events.emit("移除失败，请重试")
-            } finally {
-                _adding.value = false
-            }
-        }
-    }
-
-    internal fun removeSeason(hit: SearchHit, number: Int, catalog: List<SeasonSummary>, confirmed: List<EntryEntity>) {
-        if (hit.mediaType != "tv" || !_adding.compareAndSet(false, true)) return
-        viewModelScope.launch {
-            try {
-                repository.removeSearchSeason(hit.tmdbId, number, catalog, hit.year, confirmed)
-                _events.emit("已从资料库移除")
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: SeasonIdentityConflict) {
-                _events.emit("季度资料冲突，已取消移除。请检查作品的 TMDb 匹配。")
+                _events.emit("作品资料或已加入的季度有变化，请重新打开管理并确认。")
             } catch (_: Exception) {
                 _events.emit("移除失败，资料库未变更")
             } finally {
@@ -300,14 +285,15 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // Leave request failures distinct from a successful response with no season metadata.
-    internal suspend fun seasons(hit: SearchHit): SearchSeasons {
-        val detail = tmdb.tvDetails(hit.tmdbId)
-        val remote = hit.withTvDetails(detail)
-        val identity = remote.workIdentity().copy(seasons = detail.seasonsList)
-        if (!identity.sameWork(hit.workIdentity())) throw SeasonIdentityConflict()
-        return SearchSeasons(repository.buildSeasonList(detail), detail.seasons, detail.totalEpisodes, remote)
-    }
+    internal suspend fun collectionDetails(hit: SearchHit): CollectionDetails =
+        if (hit.mediaType == "movie") {
+            val movie = tmdb.movieDetails(hit.tmdbId)
+            val parent = hit.workIdentity().copy(releaseDate = movie.releaseDate)
+            if (!parent.sameWork(hit.workIdentity())) throw SeasonIdentityConflict()
+            CollectionDetails(hit, parent)
+        } else {
+            repository.tvCollectionDetails(hit, tmdb.tvDetails(hit.tmdbId))
+        }
 }
 
 internal fun EntryEntity.collectionHit(): SearchHit? = tmdbId?.let { id ->
@@ -318,22 +304,32 @@ internal fun EntryEntity.collectionHit(): SearchHit? = tmdbId?.let { id ->
 
 internal fun SearchHit.withTvDetails(detail: TvDetails) = copy(
     year = detail.releaseDate?.take(4)?.toIntOrNull(),
+    releaseDate = detail.releaseDate,
     posterPath = detail.posterPath ?: posterPath,
     overview = detail.overview ?: overview,
 )
 
-internal class SearchSeasons(
-    summaries: List<SeasonSummary>,
-    count: Int?,
-    totalEpisodes: Int?,
-    val seriesHit: SearchHit? = null,
+internal class CollectionDetails(
+    val hit: SearchHit,
+    val parent: WorkIdentity,
+    val choices: List<SeasonSummary> = emptyList(),
 ) {
-    fun verifiedFor(entries: List<EntryEntity>): Boolean =
-        seriesHit?.workIdentity()?.copy(seasons = catalog)?.acceptsCollection(entries) == true
+    fun verifiedFor(entries: List<EntryEntity>, season: Int? = null): Boolean =
+        parent.acceptsCollection(entries, season)
+}
 
-    val choices = seasonChoices(summaries, count, totalEpisodes)
-    // The picker hides specials, but splitting a new series may have no other source for them.
-    val catalog = summaries.firstOrNull { it.seasonNumber == 0 }?.let { choices + it } ?: choices
+internal fun LibraryRepository.tvCollectionDetails(hit: SearchHit, detail: TvDetails): CollectionDetails {
+    // Only the picker may fill gaps in TMDb's directory. A generated row cannot prove ownership.
+    val remote = hit.withTvDetails(detail)
+    val parent = remote.workIdentity().copy(
+        seasons = detail.seasonsList,
+        declaredSeasonCount = detail.seasons,
+    )
+    if (!parent.sameWork(hit.workIdentity())) throw SeasonIdentityConflict()
+    return CollectionDetails(
+        remote, parent,
+        seasonChoices(buildSeasonList(detail), detail.seasons, detail.totalEpisodes),
+    )
 }
 
 // A season number is both the lazy-list key and the identity used for "already added".

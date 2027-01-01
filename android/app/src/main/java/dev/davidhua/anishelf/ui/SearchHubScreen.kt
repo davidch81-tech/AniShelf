@@ -237,32 +237,31 @@ fun SearchHubScreen(
                     title = saved.title,
                     state = state,
                     adding = adding,
-                    load = hit?.takeIf { it.mediaType == "tv" && state.canManageSeasons }
-                        ?.let { series -> suspend { vm.seasons(series) } },
+                    load = hit?.let { remote -> suspend { vm.collectionDetails(remote) } },
                     onDismiss = { collection = null },
-                    onRemoveWhole = { seasons ->
+                    onRemoveWhole = { details ->
                         val entries = state.entries
                         val label = if (state.movie) "取消加入电影" else "取消加入整部"
                         removal = RemovalChoice(
                             label,
                             "将删除 ${entries.size} 条资料库记录及其观看进度、评分、笔记和分集收藏。",
                         ) {
-                            vm.remove(entries, seasons?.seriesHit ?: hit, seasons?.catalog.orEmpty())
+                            vm.remove(entries, details?.parent)
                             collection = null
                         }
                     },
-                    onRemoveSeason = { number, seasons ->
+                    onRemoveSeason = { number, details ->
                         val label = number?.let { "取消加入第 $it 季" } ?: "取消加入季度条目"
                         val selected = state.entries.filter { it.animeType == "season" && it.seasonNumber == number }
                         removal = RemovalChoice(
                             label,
                             "将移除这一季及其观看记录和笔记。其余季度将在资料库中分开显示，整部条目将不再保留。",
                         ) {
-                            if (hit != null && number != null) {
-                                vm.removeSeason(seasons?.seriesHit ?: hit, number, seasons?.catalog.orEmpty(), state.entries)
-                            } else {
+                            if (hit == null) {
                                 vm.remove(selected)
-                                if (hit == null) collection = null
+                                collection = null
+                            } else if (number != null && details != null) {
+                                vm.remove(state.entries, details.parent, number)
                             }
                         }
                     },
@@ -293,14 +292,14 @@ private fun CollectionSheet(
     title: String,
     state: SearchHubViewModel.AddState,
     adding: Boolean,
-    load: (suspend () -> SearchSeasons)?,
+    load: (suspend () -> CollectionDetails)?,
     onDismiss: () -> Unit,
-    onRemoveWhole: (SearchSeasons?) -> Unit,
-    onRemoveSeason: (Int?, SearchSeasons?) -> Unit,
+    onRemoveWhole: (CollectionDetails?) -> Unit,
+    onRemoveSeason: (Int?, CollectionDetails?) -> Unit,
     onAdd: (SearchHit?, SeasonSummary?, () -> Unit) -> Unit,
 ) {
     var attempt by remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    var seasons by remember { mutableStateOf<SearchSeasons?>(null) }
+    var details by remember { mutableStateOf<CollectionDetails?>(null) }
     var loadFailed by remember { mutableStateOf(false) }
     var conflicting by remember { mutableStateOf(false) }
     var addFailed by remember { mutableStateOf(false) }
@@ -308,7 +307,7 @@ private fun CollectionSheet(
         if (load == null) return@LaunchedEffect
         loadFailed = false
         try {
-            seasons = load()
+            details = load()
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: SeasonIdentityConflict) {
@@ -319,13 +318,13 @@ private fun CollectionSheet(
     }
     fun submit(season: SeasonSummary?) {
         addFailed = false
-        onAdd(seasons?.seriesHit, season) { addFailed = true }
+        onAdd(details?.hit, season) { addFailed = true }
     }
 
-    val verified = remember(seasons, state.entries, load == null) {
-        if (load == null) state.entries.size == 1 else seasons?.verifiedFor(state.entries) == true
+    val verified = remember(details, state.entries, load == null) {
+        if (load == null) state.entries.size == 1 else details?.verifiedFor(state.entries) == true
     }
-    val choices = seasons?.choices.orEmpty()
+    val choices = details?.choices.orEmpty().takeIf { state.canManageSeasons }.orEmpty()
     val saved = state.entries.filter { state.canManageSeasons && it.animeType == "season" }
         .groupBy { it.seasonNumber }
     val allSeasons = (choices.map { it.seasonNumber } + saved.keys).distinct().sortedBy { it }
@@ -339,12 +338,12 @@ private fun CollectionSheet(
         ) {
             item("title") {
                 SheetTitle("管理「$title」")
-                if (load != null) Text("点击季度可加入或取消加入。", style = MaterialTheme.typography.bodySmall)
+                if (load != null && state.canManageSeasons) Text("点击季度可加入或取消加入。", style = MaterialTheme.typography.bodySmall)
                 Spacer(Modifier.height(10.dp))
             }
             if (addFailed) item("failure") { SheetError("添加失败，请重试。") }
-            if (conflicting || !verified && (seasons != null || load == null)) item("identity") {
-                SheetError("无法确认作品版本，已暂停管理。请检查 TMDb 匹配和首播年份。")
+            if (conflicting || !verified && (details != null || load == null)) item("identity") {
+                SheetError("无法核对首播日期或季度资料，已暂停管理。请检查 TMDb 匹配。")
             }
             if (state.entries.isNotEmpty() || load != null) {
                 item("series") {
@@ -359,39 +358,43 @@ private fun CollectionSheet(
                         enabled = !adding && verified && (state.wholeAdded || load != null),
                         trailing = if (state.wholeAdded) "已加入" else null,
                     ) {
-                        if (state.wholeAdded) onRemoveWhole(seasons) else submit(null)
+                        if (state.wholeAdded) onRemoveWhole(details) else submit(null)
                     }
                     Spacer(Modifier.height(10.dp))
                 }
             }
             if (loadFailed) item("retry") {
-                SheetError("分季信息加载失败。")
-                TextButton(onClick = { attempt++ }, enabled = !adding) { Text("重试加载分季") }
-            } else if (!conflicting && load != null && seasons == null) item("loading") {
+                SheetError("作品资料加载失败，暂时无法核对版本。")
+                TextButton(onClick = { attempt++ }, enabled = !adding) { Text("重新加载") }
+            } else if (!conflicting && load != null && details == null) item("loading") {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                    ContentLoading("正在加载季度", Modifier.size(36.dp))
+                    ContentLoading("正在核对作品资料", Modifier.size(36.dp))
                 }
             }
             itemsIndexed(allSeasons, key = { _, number -> "season:$number" }) { index, number ->
                 val season = choices.firstOrNull { it.seasonNumber == number }
                 val joined = state.wholeAdded || number in saved
+                val canRemove = remember(details, state.entries, number, joined) {
+                    !joined || load == null || number != null && details?.verifiedFor(state.entries, number) == true
+                }
                 AddOptionRow(
                     title = number?.let { if (it == 0) "特别篇" else "第 $it 季" } ?: "季度条目",
                     subtitle = when {
+                        verified && !canRemove -> "季度资料不完整，暂时无法移除"
                         season != null && season.episodeCount > 0 -> "${season.episodeCount} 集"
                         else -> saved[number]?.firstOrNull()?.title ?: "单季"
                     },
                     shape = groupedItemShape(index, allSeasons.size),
-                    enabled = !adding && verified && (season != null || joined && !state.wholeAdded),
+                    enabled = !adding && verified && canRemove && (season != null || joined && !state.wholeAdded),
                     trailing = if (joined) "已加入" else null,
                 ) {
-                    if (joined) onRemoveSeason(number, seasons)
+                    if (joined) onRemoveSeason(number, details)
                     else if (season != null) submit(season)
                 }
             }
             if (!state.wholeAdded && saved.size > 1) {
                 item("remove-all") {
-                    TextButton(enabled = !adding && verified, onClick = { onRemoveWhole(seasons) }) { Text("取消加入全部季度") }
+                    TextButton(enabled = !adding && verified, onClick = { onRemoveWhole(details) }) { Text("取消加入全部季度") }
                 }
             }
         }

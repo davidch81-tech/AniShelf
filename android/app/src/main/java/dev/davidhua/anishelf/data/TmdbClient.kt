@@ -39,6 +39,7 @@ data class SearchHit(
     val posterPath: String?,
     val popularity: Double,
     val overview: String? = null,
+    val releaseDate: String? = null,
 )
 
 internal enum class PreviewStaffRole(val label: String, private vararg val jobs: String) {
@@ -384,6 +385,7 @@ class TmdbClient(
                 originalTitle = o.str("original_name")
                     ?: o.str("original_title"),
                 year = date?.take(4)?.toIntOrNull(),
+                releaseDate = date?.takeIf { it.isNotBlank() },
                 posterPath = o.str("poster_path"),
                 popularity = o.dbl("popularity") ?: 0.0,
                 overview = o.str("overview")?.trim()?.takeIf { it.isNotEmpty() },

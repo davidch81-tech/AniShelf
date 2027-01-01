@@ -1,6 +1,6 @@
 # 070 — Android search and discovery: Action log
 
-**Status** — In progress. The current Android validation build is 0.3.4.17 (version code 118).
+**Status** — In progress. The current Android validation build is 0.3.4.18 (version code 119).
 
 ## Timeline
 
@@ -158,8 +158,21 @@ Five targeted scenarios failed against the previous logic. The updated tests inc
 
 Resolved in [010](010-work-identity.md) — repeating the same undated import no longer selects a namesake or creates another copy, and rematching cannot reuse the previous season ID with a different parent. Changed unlinked snapshots can intentionally remain separate.
 
+## Android 0.3.4.18
+
+[Confirmed removals and split progress](011-confirmed-removals.md) addresses four P1 regressions. Whole removal and season splitting share the same identity checks in the sheet and the write transaction.
+
+- Search retains the full premiere or release date. A same-year date conflict blocks both actions. Linked movie removal also needs a verified release date.
+- The season picker can display placeholders. Removal requires real TMDb evidence for each affected season. An incomplete directory cannot authorize replacing or deleting a whole series.
+- The transaction rereads the complete typed TMDb group. Adding a sibling or changing an identity after confirmation requires a fresh confirmation.
+- Splitting keeps the larger progress prefix from the whole and standalone season, preserving newer watched and unwatched edits.
+
+All four regression cases failed on 0.3.4.17. The clean offline Debug build passed 224 tests with no skips, including a movie date round trip. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.17. Verification used local TMDb fixtures. Live and device checks remain open.
+
 ## Known issues
 
+- **P2** · Loading episodes on demand can still cache a remake's episode list on a mislinked original even after metadata enrichment rejects the conflicting edition.
+- **P2** · Season rematching can reject multiple same-title candidates before checking whether the saved season ID or air date would disambiguate them.
 - **P2** · Splitting a series can restore an older reminder time if both times for the same episode are on the same day and still in the future.
 
 ## Open work

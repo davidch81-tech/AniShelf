@@ -305,7 +305,7 @@ class LibraryRepository(
                     title = title,
                     parentTitle = hit.title.takeIf { season != null },
                     year = requested.editionYear,
-                    releaseDate = season?.airDate,
+                    releaseDate = requested.releaseDate,
                     animeType = animeType,
                     mediaType = hit.mediaType,
                     tmdbId = hit.tmdbId,
@@ -1107,17 +1107,10 @@ class LibraryRepository(
 
     internal suspend fun removeSearchEntries(
         confirmed: List<EntryEntity>,
-        parentYear: Int? = null,
-        catalog: List<SeasonSummary> = emptyList(),
+        parent: WorkIdentity? = null,
     ) = withNotebookLock {
         val retained = db.withTransaction {
-            // A rematch or restore can change the work behind an open confirmation dialog.
-            val currentEntries = confirmed.map { entry ->
-                val current = checkNotNull(entries.getById(entry.id))
-                if (current.workIdentity() != entry.workIdentity()) throw SeasonIdentityConflict()
-                current
-            }
-            validateRemovalVersions(currentEntries, catalog, parentYear)
+            val currentEntries = confirmedRemovalGroup(confirmed, parent)
             val changed = mutableSetOf<Long>()
             for (current in currentEntries) {
                 // A local-only season has no TMDb group. Keep cross-season edits under new local IDs.
@@ -1140,24 +1133,14 @@ class LibraryRepository(
     }
 
     internal suspend fun removeSearchSeason(
-        tmdbId: Int,
+        parent: WorkIdentity,
         number: Int,
-        catalog: List<SeasonSummary>,
-        parentYear: Int?,
         confirmed: List<EntryEntity>,
     ) = withNotebookLock {
         val (removed, retained) = db.withTransaction {
-            val saved = entries.seriesEntries(tmdbId)
-            // The split can also remove cross-season edits from siblings. Confirm the entire set.
-            if (saved.associate { it.id to it.workIdentity() } != confirmed.associate { it.id to it.workIdentity() }) {
-                throw SeasonIdentityConflict()
-            }
+            val saved = confirmedRemovalGroup(confirmed, parent, number)
             val whole = saved.filter { it.animeType == "series" }
-            // A partial season list must never drive replacement of a whole-series record.
-            check(whole.isEmpty() || catalog.any { it.seasonNumber == number })
             val sources = whole + saved.filter { it.animeType == "season" && it.seasonNumber == number }
-            check(sources.isNotEmpty())
-            validateRemovalVersions(saved, catalog, parentYear)
             // The episode browser stores edits on the open row, even after navigating to a sibling season.
             for (sibling in saved.filter { it.animeType == "season" && it.seasonNumber != number }) {
                 watch.deleteSeason(sibling.id, number)
@@ -1173,7 +1156,7 @@ class LibraryRepository(
             }
             val changed = mutableSetOf<Long>()
             for (source in sources) {
-                changed += retainOtherSeasons(source, catalog, number)
+                changed += retainOtherSeasons(source, parent.seasons, number)
                 deleteEntryRows(source.id)
             }
             sources.map { it.id } to changed.mapNotNull { entries.getById(it) }
@@ -1182,17 +1165,24 @@ class LibraryRepository(
         scheduleImageCleanup()
     }
 
-    private fun validateRemovalVersions(
-        saved: List<EntryEntity>,
-        catalog: List<SeasonSummary>,
-        parentYear: Int?,
-    ) {
-        val first = saved.firstOrNull() ?: return
-        // Only a single explicitly selected local row can be removed without a remote identity.
-        if (first.tmdbId == null && saved.size == 1) return
-        val parent = WorkIdentity(first.tmdbId, first.mediaType, if (first.mediaType == "tv") "series" else "movie",
-            year = parentYear, seasons = catalog)
-        if (!parent.acceptsCollection(saved)) throw SeasonIdentityConflict()
+    // Both actions can affect every sibling. Re-read the entire namespace inside the write transaction.
+    private suspend fun confirmedRemovalGroup(
+        confirmed: List<EntryEntity>,
+        parent: WorkIdentity?,
+        removingSeason: Int? = null,
+    ): List<EntryEntity> {
+        val saved = if (parent == null) {
+            val local = confirmed.singleOrNull() ?: throw SeasonIdentityConflict()
+            if (local.tmdbId != null || removingSeason != null) throw SeasonIdentityConflict()
+            listOfNotNull(entries.getById(local.id))
+        } else {
+            entries.tmdbEntries(parent.tmdbId ?: throw SeasonIdentityConflict(), parent.mediaType)
+        }
+        if (saved.isEmpty() || saved.size != confirmed.size ||
+            saved.associate { it.id to it.workIdentity() } != confirmed.associate { it.id to it.workIdentity() } ||
+            parent != null && !parent.acceptsCollection(saved, removingSeason)
+        ) throw SeasonIdentityConflict()
+        return saved
     }
 
     private suspend fun retainOtherSeasons(
@@ -1240,9 +1230,12 @@ class LibraryRepository(
                     year = series.workIdentity().editionYear.takeIf { whole }, seasons = directory)
                 if (!parent.sameParent(existing.workIdentity())) throw SeasonIdentityConflict()
             }
-            val progress = progressBySeason[number] ?: series.currentEpisode?.takeIf {
-                whole && (series.seasonNumber ?: 1) == number
-            }
+            // Undated prefixes only grow. Explicit watched and unwatched edits still override them by date.
+            val existingProgress = existing?.let(MetadataCodec::seasonProgress).orEmpty()
+            val progress = listOfNotNull(
+                progressBySeason[number], series.currentEpisode?.takeIf { whole && number == 1 },
+                existingProgress[number], existing?.currentEpisode,
+            ).maxOrNull()
             val episodeCount = season.episodeCount.takeIf { it > 0 } ?: episodes[number]?.size
             val template = if (whole) series else EntryEntity(
                 dedupeKey = "", title = title, tmdbId = tmdbId,
@@ -1281,9 +1274,10 @@ class LibraryRepository(
                     json.encodeToString(mergeEpisodes(MetadataCodec.episodes(existing), incoming))
                 },
                 seasonsJson = if (existing == null) directoryJson else json.encodeToString(merged),
-                currentEpisode = base.currentEpisode ?: progress.takeUnless {
-                    MetadataCodec.seasonProgress(base).containsKey(number)
-                },
+                currentEpisode = progress,
+                seasonProgressJson = if (progress != null && number in existingProgress) {
+                    json.encodeToString(existingProgress + (number to progress))
+                } else base.seasonProgressJson,
                 notes = if (whole && index == 0) listOf(base.notes, series.notes).filter { it.isNotBlank() }
                     .distinct().joinToString("\n\n") else base.notes,
                 notesEditedAt = if (whole && index == 0) maxOf(base.notesEditedAt ?: 0, series.notesEditedAt ?: 0)

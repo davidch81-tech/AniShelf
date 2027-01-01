@@ -1,5 +1,7 @@
 package dev.davidhua.anishelf.data
 
+import java.time.LocalDate
+
 /** A TMDb number is only meaningful in its namespace. Season zero is distinct from a whole TV show. */
 internal data class WorkScope(val mediaType: String, val tmdbId: Int, val seasonNumber: Int?)
 
@@ -12,6 +14,7 @@ internal data class WorkIdentity(
     val year: Int? = null,
     val releaseDate: String? = null,
     val seasons: List<SeasonSummary> = emptyList(),
+    val declaredSeasonCount: Int? = null,
     private val conflictingLink: Boolean = false,
 ) {
     // Older matches could change the TMDb namespace while retaining the local tracking format.
@@ -67,16 +70,57 @@ internal sealed interface WorkOwner {
     data class Existing(val entry: EntryEntity) : WorkOwner
 }
 
+private fun WorkIdentity.acceptsGroup(group: List<WorkIdentity>): Boolean =
+    valid && group.isConsistentGroup() && group.all(::sameParent)
+
 internal fun WorkIdentity.resolveOwner(entries: List<EntryEntity>): WorkOwner {
     val group = entries.map { it.workIdentity() }
-    if (!valid || !group.isConsistentGroup() || !group.all(::sameParent)) return WorkOwner.Conflict
+    if (!acceptsGroup(group)) return WorkOwner.Conflict
     val index = group.indexOfFirst(::sameScope)
     return if (index < 0) WorkOwner.Vacant else WorkOwner.Existing(entries[index])
 }
 
-/** A management action can touch every saved sibling. Validate the complete set before any write. */
-internal fun WorkIdentity.acceptsCollection(entries: List<EntryEntity>): Boolean =
-    (mediaType != "tv" || editionYear != null || entries.isEmpty()) && resolveOwner(entries) != WorkOwner.Conflict
+/** Validate the remote parent and raw TMDb summaries, never the picker’s synthesized season choices. */
+internal fun WorkIdentity.acceptsCollection(entries: List<EntryEntity>, removingSeason: Int? = null): Boolean {
+    val group = entries.map { it.workIdentity() }
+    if (seasonNumber != null || !acceptsGroup(group)) return false
+    if (group.isEmpty()) return removingSeason == null
+    val premiere = releaseDate.fullDate() ?: return false
+    if (mediaType == "movie") return removingSeason == null
+
+    val remote = seasons.associateBy { it.seasonNumber }
+    if (remote.size != seasons.size) return false
+    val cached = group.flatMap { it.seasons }.groupBy { it.seasonNumber }
+    val saved = group.filter { it.seasonNumber != null }.associateBy { it.seasonNumber }
+    fun verified(number: Int): Boolean {
+        val summary = remote[number] ?: return false
+        val remoteDate = summary.airDate.fullDate()
+        if (summary.tmdbSeasonId == null && remoteDate == null) return false
+        val local = saved[number]
+        val id = local?.tmdbSeasonId ?: cached[number]?.firstNotNullOfOrNull { it.tmdbSeasonId }
+        val date = local?.releaseDate.fullDate() ?: cached[number]?.firstNotNullOfOrNull { it.airDate.fullDate() }
+        if (number > 0 && (date != null && date < premiere || remoteDate != null && remoteDate < premiere)) return false
+        // Compatibility already excludes contradictory claims. Require overlap when we have local evidence.
+        return id == null && date == null || id != null && id == summary.tmdbSeasonId ||
+            date != null && date == remoteDate
+    }
+    if (!saved.keys.filterNotNull().all(::verified)) return false
+    val whole = group.any { it.animeType == "series" }
+    if (whole) {
+        // Both deleting and splitting a whole entry affect every season, including cached ones.
+        val regular = remote.keys.filter { it > 0 }
+        val count = declaredSeasonCount ?: regular.size
+        if (remote.isEmpty() || regular.size != count || regular.any { it > count } ||
+            cached.keys.any { it > 0 && it !in remote } || !remote.keys.all(::verified)
+        ) return false
+    }
+    if (removingSeason == null) return true
+    return group.all { it.animeType == "series" || it.animeType == "season" } &&
+        (whole || removingSeason in saved) && verified(removingSeason)
+}
+
+private fun String?.fullDate(): LocalDate? =
+    this?.takeIf { it.length == 10 }?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
 
 private fun String?.dateYear() = this?.take(4)?.toIntOrNull()
 
@@ -127,7 +171,8 @@ internal fun SearchHit.workIdentity(season: SeasonSummary? = null) = WorkIdentit
         mediaType == "movie" -> "movie"
         else -> "series"
     },
-    season?.seasonNumber, season?.tmdbSeasonId, year.takeIf { season == null }, season?.airDate,
+    season?.seasonNumber, season?.tmdbSeasonId, year.takeIf { season == null },
+    if (season == null) releaseDate else season.airDate,
 )
 
 private val tmdbLink = Regex(

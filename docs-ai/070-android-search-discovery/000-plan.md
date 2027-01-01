@@ -70,3 +70,5 @@ Sources: [TMDb popularity and trending](https://developer.themoviedb.org/docs/po
 - 2027-01-01 — [Season restore and cache coverage](009-season-restore-and-cache-coverage.md) records local removal, repeated imports and the regression checklist.
 
 - 2027-01-01 — [Work identity and data ownership](010-work-identity.md) unifies rematch, refresh, backup and season operations.
+
+- 2027-01-01 — [Confirmed removals and split progress](011-confirmed-removals.md) uses the same evidence for whole-work removal and season splitting.
