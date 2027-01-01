@@ -539,6 +539,65 @@ class SearchIntegrityTest {
         assertEquals(before, dao.seriesEntries(hit.tmdbId))
     }
 
+    @Test fun emptyCatalogCannotRemoveALegacyMovieTypedTvWhole() = runBlocking {
+        val id = dao.insert(EntryEntity(
+            dedupeKey = "legacy-movie-tv", title = hit.title, tmdbId = hit.tmdbId,
+            mediaType = "tv", animeType = "movie", year = 2024, releaseDate = "2024-01-01",
+            notes = "Keep", favorite = true, currentEpisode = 7,
+        ))
+        db.episodeNoteDao().upsertAll(listOf(EpisodeNoteEntity(id, 1, 1, "Keep note", 10)))
+        db.episodeFavoriteDao().add(EpisodeFavoriteEntity(id, 1, 1))
+        db.episodeWatchDao().put(listOf(EpisodeWatch(id, 1, 1, true, 10)))
+        val before = dao.tmdbEntries(hit.tmdbId, "tv")
+        val state = SearchHubViewModel.AddState(before)
+        assertFalse(state.movie)
+        assertTrue(state.wholeAdded)
+        assertFalse(state.canManageSeasons)
+        val detail = fixture("""{"first_air_date":"2024-01-01","number_of_seasons":2}""").tvDetails(hit.tmdbId)
+        val sheet = repository.tvCollectionDetails(hit, detail)
+        assertEquals(2, detail.seasons)
+        assertTrue(detail.seasonsList.isEmpty())
+        assertEquals(listOf(1, 2), sheet.choices.map { it.seasonNumber })
+        val remove = runCatching { repository.removeSearchEntries(before, sheet.parent) }
+        val split = runCatching { repository.removeSearchSeason(sheet.parent, 1, before) }
+        assertFalse(sheet.verifiedFor(before))
+        assertFalse(sheet.verifiedFor(before, 1))
+        assertTrue(remove.exceptionOrNull() is SeasonIdentityConflict)
+        assertTrue(split.exceptionOrNull() is SeasonIdentityConflict)
+        assertEquals(before, dao.tmdbEntries(hit.tmdbId, "tv"))
+        assertEquals("Keep", dao.getById(id)?.notes)
+        assertTrue(dao.getById(id)!!.favorite)
+        assertEquals(7, dao.getById(id)?.currentEpisode)
+        assertEquals("Keep note", db.episodeNoteDao().getFor(id).single().text)
+        assertTrue(db.episodeFavoriteDao().isFavorite(id, 1, 1))
+        assertTrue(db.episodeWatchDao().records(id).single().watched)
+        val complete = fixture("""{"first_air_date":"2024-01-01","number_of_seasons":2,"seasons":[
+            {"season_number":1,"id":41,"air_date":"2024-01-01"},
+            {"season_number":2,"id":42,"air_date":"2025-01-01"}]}""").tvDetails(hit.tmdbId)
+        val verified = repository.tvCollectionDetails(hit, complete)
+        assertTrue(verified.verifiedFor(before))
+        repository.removeSearchEntries(before, verified.parent)
+        assertNull(dao.getById(id))
+    }
+
+    @Test fun emptyCatalogCannotRemoveAWholeSeries() = runBlocking {
+        val id = repository.addFromSearch(hit)
+        dao.update(dao.getById(id)!!.copy(notes = "Keep", favorite = true, currentEpisode = 7,
+            releaseDate = "2024-01-01"))
+        val before = dao.seriesEntries(hit.tmdbId)
+        val detail = fixture("""{"first_air_date":"2024-01-01","number_of_seasons":2}""").tvDetails(hit.tmdbId)
+        val sheet = repository.tvCollectionDetails(hit, detail)
+        val remove = runCatching { repository.removeSearchEntries(before, sheet.parent) }
+        val split = runCatching { repository.removeSearchSeason(sheet.parent, 2, before) }
+        assertFalse(sheet.verifiedFor(before))
+        assertTrue(remove.exceptionOrNull() is SeasonIdentityConflict)
+        assertTrue(split.exceptionOrNull() is SeasonIdentityConflict)
+        assertEquals(before, dao.seriesEntries(hit.tmdbId))
+        assertEquals("Keep", dao.getById(id)?.notes)
+        assertTrue(dao.getById(id)!!.favorite)
+        assertEquals(7, dao.getById(id)?.currentEpisode)
+    }
+
     @Test fun addingASiblingInvalidatesWholeRemovalConfirmation() = runBlocking {
         val id = repository.addFromSearch(hit)
         val confirmed = dao.seriesEntries(hit.tmdbId)

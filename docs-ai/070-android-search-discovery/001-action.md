@@ -169,6 +169,10 @@ Resolved in [010](010-work-identity.md) — repeating the same undated import no
 
 All four regression cases failed on 0.3.4.17. The clean offline Debug build passed 224 tests with no skips, including a movie date round trip. Debug Lint reported 0 errors and 32 warnings. The APK signature matches 0.3.4.17. Verification used local TMDb fixtures. Live and device checks remain open.
 
+### PR review
+
+A legacy row stored as a movie but linked to a TMDb TV series occupies the whole-TV scope and shows whole-work removal. Catalog completeness now follows that scope, so an empty directory cannot delete the row even when the first air date matches. Splitting remains unavailable for movie-typed rows. The regression failed on 0.3.4.18. Debug unit tests passed 226 cases with no skips. Debug Lint reported 0 errors.
+
 ## Known issues
 
 - **P2** · Loading episodes on demand can still cache a remake's episode list on a mislinked original even after metadata enrichment rejects the conflicting edition.
