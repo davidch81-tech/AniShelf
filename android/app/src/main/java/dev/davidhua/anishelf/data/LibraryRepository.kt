@@ -102,6 +102,31 @@ class LibraryRepository(
 
     internal fun observeWatch(id: Long) = watch.observe(id)
 
+    private val justWatch = JustWatchClient()
+
+    internal suspend fun directProviderLinks(entry: EntryEntity, region: String): Map<String, String> {
+        val id = entry.tmdbId ?: return emptyMap()
+        return justWatch.links(id, entry.isTmdbMovie, region) {
+            val names = try {
+                tmdb.streamingSearchTitles(id, entry.isTmdbMovie)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                emptyList()
+            }
+            names + entry.seriesTitle
+        }
+    }
+
+    internal suspend fun officialHomepage(entry: EntryEntity): String? =
+        entry.tmdbId?.let { tmdb.officialHomepage(it, entry.isTmdbMovie) }
+
+    internal suspend fun watchProviders(entry: EntryEntity): Map<String, RegionalWatchProviders> {
+        val tmdbId = entry.tmdbId ?: return emptyMap()
+        val season = entry.seasonNumber.takeIf { entry.animeType == "season" }
+        return tmdb.watchProviders(tmdbId, entry.isTmdbMovie, season)
+    }
+
     internal suspend fun socialLinks(entry: EntryEntity): List<TmdbSocialLink> {
         val tmdbId = entry.tmdbId ?: return emptyList()
         return tmdb.socialLinks(tmdbId, isMovie = entry.isTmdbMovie)

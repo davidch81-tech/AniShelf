@@ -506,6 +506,13 @@ private fun AppRoot(
                     onOpenEpisode = { episodeSeason, number ->
                         nav.navigate("episode/$id/$episodeSeason/$number") { launchSingleTop = true }
                     },
+                    onOpenNote = { noteSeason, number ->
+                        val hasNote = vm.notes.value.any {
+                            it.seasonNumber == noteSeason && it.episodeNumber == number && it.text.isNotBlank()
+                        }
+                        val suffix = if (hasNote) "" else "?write=true"
+                        nav.navigate("notebook/$id/$noteSeason/$number$suffix")
+                    },
                 )
             }
 
@@ -700,7 +707,7 @@ private fun AppRoot(
     }
 }
 
-private fun android.content.Context.tryOpen(intent: Intent): Boolean = try {
+internal fun android.content.Context.tryOpen(intent: Intent): Boolean = try {
     startActivity(intent)
     true
 } catch (_: android.content.ActivityNotFoundException) {
@@ -712,6 +719,7 @@ private fun android.content.Context.tryOpen(intent: Intent): Boolean = try {
 private fun openExternal(context: android.content.Context, url: String) {
     val uri = url.toUri()
     val opened = when (uri.scheme?.lowercase()) {
+        "anishelf-provider" -> openStreamingProvider(context, uri)
         "vidhub", "open-vidhub" -> openVidHub(context, uri)
         "bilibili" -> {
             val pili = Intent(Intent.ACTION_VIEW, uri).setPackage("com.example.piliplus")
@@ -727,30 +735,6 @@ private fun openExternal(context: android.content.Context, url: String) {
     }
 }
 
-// VidHub has no public title-search route. Keep the existing clipboard handoff.
-private fun openVidHub(context: android.content.Context, uri: Uri): Boolean {
-    val keyword = uri.getQueryParameter("keyword").orEmpty()
-    val copied = keyword.isNotBlank() && runCatching {
-        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-        checkNotNull(clipboard).setPrimaryClip(android.content.ClipData.newPlainText("AniShelf", keyword))
-    }.isSuccess
-    val launch = context.packageManager.getLaunchIntentForPackage("com.oumi.utility.media.hub")
-        ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    val opened = (launch != null && context.tryOpen(launch)) ||
-        listOf("open-vidhub://x-callback-url/open", "vidhub://").any { candidate ->
-            context.tryOpen(Intent(Intent.ACTION_VIEW, candidate.toUri()).addCategory(Intent.CATEGORY_BROWSABLE))
-        }
-    if (!opened) {
-        return context.tryOpen(Intent(Intent.ACTION_VIEW, "https://okaapps.com/product/1659622164".toUri()))
-    }
-    val message = when {
-        copied -> "已复制「$keyword」，可在 VidHub 里搜索"
-        keyword.isNotBlank() -> "未能复制标题，请在 VidHub 中手动输入"
-        else -> "已打开 VidHub"
-    }
-    android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show()
-    return true
-}
 
 @Composable
 internal fun FloatingTabBar(

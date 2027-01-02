@@ -157,6 +157,7 @@ fun EpisodeDetailScreen(
                         season = vm.season,
                         note = note,
                         credits = credits[episode.number],
+                        hideOverviewByDefault = vm.spoilerProtection && watch?.watched(episode.number) != true,
                         onOpenNotebook = { onOpenNotebook(episode.number) },
                         recap = {
                             val seasonWatch = watch
@@ -232,6 +233,7 @@ private fun EpisodePage(
     season: Int,
     note: EpisodeNoteEntity?,
     credits: EpisodeCredits?,
+    hideOverviewByDefault: Boolean,
     onOpenNotebook: () -> Unit,
     recap: @Composable () -> Unit,
 ) {
@@ -328,11 +330,18 @@ private fun EpisodePage(
             }
             if (!episode.overview.isNullOrBlank()) {
                 Spacer(Modifier.height(12.dp))
-                var showOverview by remember(episode.number) { mutableStateOf(false) }
-                Surface(onClick = { showOverview = !showOverview }, shape = RoundedCornerShape(20.dp),
+                var overviewOverride by rememberSaveable(entry?.id, season, episode.number, hideOverviewByDefault) {
+                    mutableStateOf<Boolean?>(null)
+                }
+                val showOverview = overviewOverride ?: !hideOverviewByDefault
+                Surface(onClick = { overviewOverride = !showOverview }, shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(if (showOverview) "本集简介 · 收起" else "本集简介 · 展开（含剧透）",
+                        Text(when {
+                            showOverview -> "本集简介 · 收起"
+                            hideOverviewByDefault -> "本集简介 · 展开（含剧透）"
+                            else -> "本集简介 · 展开"
+                        },
                             style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                         if (showOverview) Text(episode.overview.trim(), style = MaterialTheme.typography.bodyMedium)
                     }

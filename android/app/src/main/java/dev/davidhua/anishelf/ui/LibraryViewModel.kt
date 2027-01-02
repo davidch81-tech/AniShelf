@@ -84,6 +84,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val repository = container.repository
     private val prefs = container.prefs
 
+    internal val defaultWatchRegion: String get() = container.prefs.watchRegion
+    internal suspend fun officialHomepage(entry: EntryEntity) = repository.officialHomepage(entry)
+    internal suspend fun directProviderLinks(entry: EntryEntity, region: String) =
+        repository.directProviderLinks(entry, region)
+    internal suspend fun watchProviders(entry: EntryEntity) = repository.watchProviders(entry)
     internal suspend fun socialLinks(entry: EntryEntity) = repository.socialLinks(entry)
 
     val entries: StateFlow<List<EntryEntity>> = repository.observeEntries()
@@ -94,6 +99,19 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun defaultStatusFilters(value: String): Set<LibraryFilter> =
         LibraryFilter.entries.firstOrNull { it.name == value && it != LibraryFilter.ALL }?.let(::setOf).orEmpty()
+
+    val watchRegion = MutableStateFlow(prefs.watchRegion)
+    fun setWatchRegion(value: String) {
+        prefs.watchRegion = value
+        watchRegion.value = value
+    }
+
+    val episodeSpoilerProtection = MutableStateFlow(prefs.episodeSpoilerProtection)
+
+    fun setEpisodeSpoilerProtection(enabled: Boolean) {
+        prefs.episodeSpoilerProtection = enabled
+        episodeSpoilerProtection.value = enabled
+    }
 
     val defaultNewStatus = MutableStateFlow(prefs.defaultNewStatus)
     val defaultLibraryFilter = container.defaultLibraryFilter.asStateFlow()

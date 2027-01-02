@@ -119,6 +119,8 @@ fun SettingsScreen(
     val aiKey by vm.aiKey.collectAsStateWithLifecycle()
     val aiModel by vm.aiModel.collectAsStateWithLifecycle()
     val remindersEnabled by vm.remindersEnabled.collectAsStateWithLifecycle()
+    val watchRegion by vm.watchRegion.collectAsStateWithLifecycle()
+    val episodeSpoilerProtection by vm.episodeSpoilerProtection.collectAsStateWithLifecycle()
     val defaultNewStatus by vm.defaultNewStatus.collectAsStateWithLifecycle()
     val defaultLibraryFilter by vm.defaultLibraryFilter.collectAsStateWithLifecycle()
     val airingTimeLookup by vm.airingTimeLookup.collectAsStateWithLifecycle()
@@ -429,6 +431,14 @@ fun SettingsScreen(
                 }
                 if (show("library")) {
                     item {
+                        SettingsCard("分集记录") {
+                            SettingSwitchRow(
+                                "防剧透", "默认折叠未看分集的简介。",
+                                episodeSpoilerProtection, vm::setEpisodeSpoilerProtection,
+                            )
+                        }
+                    }
+                    item {
                         SettingsCard("默认设置") {
                             SettingMenu(
                                 "新条目默认状态", defaultNewStatus.label,
@@ -544,6 +554,11 @@ fun SettingsScreen(
                     }
                 }
                 if (show("metadata")) {
+                    item {
+                        SettingsCard("观看与搜索") {
+                            WatchRegionSetting(watchRegion, vm::setWatchRegion)
+                        }
+                    }
                     item {
                         SettingsCard("TMDb 连接") {
                             SettingSwitchRow("使用 TMDb 代理", "直连不稳定时可开启", useTmdbProxy, vm::setUseTmdbProxy)
@@ -778,7 +793,7 @@ private fun Hint(text: String) {
 }
 
 @Composable
-private fun SettingAction(label: String, action: String, enabled: Boolean = true, onClick: () -> Unit) {
+internal fun SettingAction(label: String, action: String, enabled: Boolean = true, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f).padding(end = 8.dp), style = MaterialTheme.typography.bodyMedium)
         FilledTonalButton(onClick = onClick, enabled = enabled) { Text(action) }

@@ -85,6 +85,8 @@ historical runtime scenario was rerun. Entry 010 remains an unimplemented propos
 | 070 | 2026-12-31 | [Android search and discovery](070-android-search-discovery/000-plan.md) | In progress, validation build 0.3.4.14 | [Action](070-android-search-discovery/001-action.md), [Season data and conflicting identities](070-android-search-discovery/008-season-data-and-conflicting-identities.md), [Review checklist](070-android-search-discovery/009-season-restore-and-cache-coverage.md) |
 | 071 | 2027-01-01 | [Android episode gestures and progress](071-android-episode-progress/000-plan.md) | Implemented | [Action](071-android-episode-progress/001-action.md) |
 
+| 072 | 2027-01-02 | [Android opening and tracking refinements](072-android-open-and-tracking/000-plan.md) | Implemented; VidHub clipboard workflow confirmed on device | [Action](072-android-open-and-tracking/001-action.md) |
+
 ## Find a contract or source
 
 - [Adaptive library requirements](005-adaptive-library/requirements/adaptive-library-experience/spec.md).
