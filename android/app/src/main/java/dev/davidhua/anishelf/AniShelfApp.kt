@@ -46,6 +46,7 @@ class AppContainer(context: Context) {
 
     // 需要「改完立刻生效」的设置，统一放在这里
     val defaultLibraryFilter = kotlinx.coroutines.flow.MutableStateFlow(prefs.defaultLibraryFilter)
+    val episodeSpoilerProtection = kotlinx.coroutines.flow.MutableStateFlow(prefs.episodeSpoilerProtection)
     val hideDropped = kotlinx.coroutines.flow.MutableStateFlow(prefs.hideDropped)
     val coverFlowReflection = kotlinx.coroutines.flow.MutableStateFlow(prefs.showCoverFlowReflection)
     val reflectionFraction = kotlinx.coroutines.flow.MutableStateFlow(prefs.reflectionFraction)

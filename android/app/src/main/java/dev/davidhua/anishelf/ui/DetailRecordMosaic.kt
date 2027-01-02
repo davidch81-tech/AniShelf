@@ -209,8 +209,20 @@ internal fun DetailRecordMosaic(
             }
             MosaicTile(Modifier.weight(1f).fillMaxHeight(), bottomEnd, colors.surfaceContainer, colors.onSurface,
                 enabled = !movie, onClick = { onEpisodes(season.seasonNumber) }) {
-                UtilityLabel(Icons.AutoMirrored.Outlined.FormatListBulleted, "分集列表",
-                    if (movie) "剧场版" else item.totalEpisodes?.takeIf { it > 0 }?.let { "$it 集" })
+                val seasonLabel = when (item.animeType) {
+                    "season" -> if (baseSeason == 0) "特别篇" else "第 $baseSeason 季"
+                    "series" -> MetadataCodec.seasons(item).count { it.seasonNumber > 0 }
+                        .takeIf { it > 0 }?.let { "共 $it 季" }
+                    else -> null
+                }
+                val episodeLabel = (if (item.animeType == "season") total else item.totalEpisodes)
+                    ?.takeIf { it > 0 }?.let { "共 $it 集" }
+                UtilityLabel(
+                    Icons.AutoMirrored.Outlined.FormatListBulleted,
+                    "分集列表",
+                    if (movie) "剧场版" else listOfNotNull(seasonLabel, episodeLabel)
+                        .joinToString(" · ").ifBlank { null },
+                )
             }
         }
         if (panel != null) {
@@ -299,7 +311,9 @@ private fun MosaicTile(
 private fun UtilityLabel(icon: ImageVector, label: String, summary: String?) {
     Icon(icon, null, Modifier.size(20.dp))
     Text(label, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    if (summary != null) Text(summary, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    if (summary != null) {
+        Text(summary, style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable

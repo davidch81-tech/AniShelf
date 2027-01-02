@@ -288,7 +288,11 @@ private fun GlassHeader(
 ) {
     val haptics = rememberHaptics()
     var filterOpen by remember { mutableStateOf(false) }
-    val active = statusFilters.size + typeFilters.size
+    val activeStatuses = statusFilters.filter { it != LibraryFilter.ALL }
+    val active = activeStatuses.size + typeFilters.size
+    val filterSummary = (activeStatuses.map { it.label } + typeFilters.sorted().map {
+        if (it == "movie") "电影" else "TV 动画"
+    }).distinct().joinToString(" · ")
     val colors = MaterialTheme.colorScheme
 
     Column(
@@ -338,6 +342,20 @@ private fun GlassHeader(
             }
             IconButton(onClick = onOpenSettings) {
                 Icon(Icons.Outlined.Settings, contentDescription = "设置", tint = colors.onSurfaceVariant)
+            }
+        }
+        if (active > 0) {
+            Surface(
+                color = colors.secondaryContainer,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Row(Modifier.padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("已筛选 · $filterSummary", Modifier.weight(1f),
+                        style = MaterialTheme.typography.labelMedium, maxLines = 2,
+                        overflow = TextOverflow.Ellipsis)
+                    TextButton(onClick = onClear) { Text("清除") }
+                }
             }
         }
     }

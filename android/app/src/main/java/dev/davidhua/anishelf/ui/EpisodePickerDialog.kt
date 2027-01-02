@@ -97,9 +97,12 @@ internal fun EpisodePickerDialog(
     val watch = remember(entry, number, watchRows) { watchRows?.let { entry.watchFor(number, it) } }
 
     val catalogId = entry.tmdbId?.takeIf { !entry.isTmdbMovie && entry.animeType == "series" }
+    val hasRemoteCatalog = MetadataCodec.seasons(entry).any {
+        it.seasonNumber > 0 && it.tmdbSeasonId != null
+    } && entry.metadataFetchedAt != null
     var catalogAttempts by remember(catalogId) { mutableIntStateOf(0) }
     var catalogFailure by remember(catalogId) { mutableStateOf<String?>(null) }
-    if (catalogId != null) {
+    if (catalogId != null && !hasRemoteCatalog) {
         LaunchedEffect(catalogId, catalogAttempts) {
             catalogFailure = null
             catalogFailure = onLoadCatalog(catalogId)
@@ -130,7 +133,9 @@ internal fun EpisodePickerDialog(
             if (isCurrentSeason) onRetryCurrentSeason() else attempts++
         },
         catalogNotice = {
-            catalogFailure?.let { RetryNotice(it) { catalogAttempts++ } }
+            if (!hasRemoteCatalog && catalogFailure != null) {
+                RetryNotice("暂时无法更新分季，可继续选择已加载的分集。") { catalogAttempts++ }
+            }
         },
         seasonSelector = {
             if (seasons.size > 1) {

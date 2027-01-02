@@ -1,7 +1,10 @@
 package dev.davidhua.anishelf.data
 
 import dev.davidhua.anishelf.AniShelfApp
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import okhttp3.OkHttpClient
@@ -98,6 +101,59 @@ class WorkIdentityTest {
         assertEquals(6, row.currentEpisode)
         assertEquals("Original", row.notes)
         assertTrue(row.favorite)
+    }
+
+    @Test fun libraryAndDetailFollowTheSameSeasonIncludingLegacyProgressAndNewMarks() = runBlocking {
+        val seasons = listOf(SeasonSummary(1, "First", 7), SeasonSummary(10, "Tenth", 23))
+        val id = save(work.copy(
+            totalEpisodes = 460, currentEpisode = 0, seasonProgressJson = """{"10":16}""",
+            seasonsJson = Json.encodeToString(seasons),
+        ))
+        val repo = app.container.repository
+        suspend fun library() = withTimeout(5_000) { repo.observeEntries().first().single { it.id == id } }
+        val initial = library()
+        assertEquals(10, initial.progressSeason)
+        assertEquals(23, initial.progressTotal)
+        assertEquals(16, initial.currentEpisode)
+        assertEquals(460, initial.totalEpisodes)
+        assertEquals("已看 16 / 23 集", dev.davidhua.anishelf.ui.progressText(initial))
+        db.episodeWatchDao().put(listOf(EpisodeWatch(id, 10, 17, true, 900)))
+        val updated = library()
+        val stored = dao.getById(id)!!
+        val rows = db.episodeWatchDao().records(id)
+        assertEquals(stored.watchFor(10, rows).countInSeason(23), updated.currentEpisode)
+        assertEquals(17, updated.currentEpisode)
+        assertEquals(0, stored.currentEpisode)
+        assertNull(stored.progressSeason)
+    }
+
+    @Test fun pickerAcceptsTheSameCatalogSavedByAConcurrentRefresh() = runBlocking {
+        val id = save(work)
+        val summary = SeasonSummary(1, "First", 8, tmdbSeasonId = 197)
+        val entered = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val release = java.util.concurrent.CountDownLatch(1)
+        val http = OkHttpClient.Builder().addInterceptor { chain ->
+            entered.complete(Unit)
+            check(release.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            val detail = """
+                {"first_air_date":"2024-03-20","number_of_seasons":1,
+                 "seasons":[{"season_number":1,"id":197,"episode_count":8}]}
+            """.trimIndent()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(detail.toResponseBody()).build()
+        }.build()
+        val repo = LibraryRepository(db, TmdbClient({ "fixture" }, http = http))
+        val request = async { repo.ensureSeasons(id) }
+        try {
+            withTimeout(5_000) { entered.await() }
+            val refresh = dao.getById(id)!!.copy(seasonsJson = Json.encodeToString(listOf(summary)))
+            dao.update(refresh)
+            release.countDown()
+            assertEquals(1, request.await().getOrThrow())
+            assertEquals(refresh, dao.getById(id))
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test fun conflictingSeriesMovieAndCatalogRefreshLeaveSavedRowsUntouched() = runBlocking {

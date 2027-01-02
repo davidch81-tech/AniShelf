@@ -194,7 +194,8 @@ fun EntryDetailScreen(
             when (actionSheet) {
                 DetailActionSheet.Open -> AppSheet(onDismiss = dismiss) {
                     Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
-                        EntryOpenPlatforms(entry, loadSocialLinks = vm::socialLinks, onOpenUrl = { url ->
+                        EntryOpenPlatforms(entry, loadSocialLinks = vm::socialLinks, loadWatchProviders = vm::watchProviders, loadDirectProviderLinks = vm::directProviderLinks,
+                        loadOfficialHomepage = vm::officialHomepage, defaultRegion = vm.defaultWatchRegion, onOpenUrl = { url ->
                             dismiss()
                             onOpenUrl(url)
                         })

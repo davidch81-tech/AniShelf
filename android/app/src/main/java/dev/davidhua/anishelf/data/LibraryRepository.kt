@@ -80,17 +80,52 @@ class LibraryRepository(
 
     private val watch = db.episodeWatchDao()
 
-    // List consumers display counts. Detail and backup paths read the original prefix from Room.
+    // Library cards follow the same active season as detail. Stored legacy progress remains the watch baseline.
     fun observeEntries(): Flow<List<EntryEntity>> =
-        combine(entries.observeAll(), watch.observeMainSeasons()) { library, records ->
+        combine(entries.observeAll(), watch.observeAll()) { library, records ->
             val byEntry = records.groupBy { it.entryId }
             library.map { entry ->
-                val rows = byEntry[entry.id] ?: return@map entry
-                entry.copy(currentEpisode = entry.watchFor(entry.seasonNumber ?: 1, rows).count)
+                val rows = byEntry[entry.id].orEmpty()
+                val seasons = (MetadataCodec.seasons(entry).map { it.seasonNumber } +
+                    MetadataCodec.seasonProgress(entry).keys + rows.map { it.season } +
+                    (entry.seasonNumber ?: 1)).distinct()
+                val active = entry.activeWatchSeason(seasons, rows)
+                entry.copy(
+                    currentEpisode = entry.watchFor(active, rows).countInSeason(entry.displaySeasonEpisodeCount(active)),
+                    updatedAt = rows.maxOfOrNull { it.updatedAt } ?: entry.updatedAt,
+                ).apply {
+                    progressSeason = active
+                    progressTotal = entry.displaySeasonEpisodeCount(active)
+                }
             }
         }.flowOn(Dispatchers.Default)
 
     internal fun observeWatch(id: Long) = watch.observe(id)
+
+    private val justWatch = JustWatchClient()
+
+    internal suspend fun directProviderLinks(entry: EntryEntity, region: String): Map<String, String> {
+        val id = entry.tmdbId ?: return emptyMap()
+        return justWatch.links(id, entry.isTmdbMovie, region) {
+            val names = try {
+                tmdb.streamingSearchTitles(id, entry.isTmdbMovie)
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                emptyList()
+            }
+            names + entry.seriesTitle
+        }
+    }
+
+    internal suspend fun officialHomepage(entry: EntryEntity): String? =
+        entry.tmdbId?.let { tmdb.officialHomepage(it, entry.isTmdbMovie) }
+
+    internal suspend fun watchProviders(entry: EntryEntity): Map<String, RegionalWatchProviders> {
+        val tmdbId = entry.tmdbId ?: return emptyMap()
+        val season = entry.seasonNumber.takeIf { entry.animeType == "season" }
+        return tmdb.watchProviders(tmdbId, entry.isTmdbMovie, season)
+    }
 
     internal suspend fun socialLinks(entry: EntryEntity): List<TmdbSocialLink> {
         val tmdbId = entry.tmdbId ?: return emptyList()
@@ -446,9 +481,21 @@ class LibraryRepository(
         if (fullSeasons.isNotEmpty()) {
             return@withContext db.withTransaction {
                 val current = entries.getById(entryId)
-                if (current == null || current.workIdentity() != expected) {
+                val identity = current?.workIdentity()
+                if (identity != expected) {
+                    val remote = detail.parentIdentity(tmdbId)
+                    if (!force && identity != null && expected.sameScope(identity) &&
+                        identity.sameParent(remote) && fullSeasons.all { fresh ->
+                            identity.seasons.any { stored ->
+                                stored.seasonNumber == fresh.seasonNumber &&
+                                    (fresh.tmdbSeasonId == null || stored.tmdbSeasonId == fresh.tmdbSeasonId) &&
+                                    stored.episodeCount >= fresh.episodeCount
+                            }
+                        }
+                    ) return@withTransaction Result.success(identity.seasons.size)
                     return@withTransaction Result.failure(SeasonIdentityConflict())
                 }
+                checkNotNull(current)
                 val previous = MetadataCodec.seasons(current)
                 val directory = mergeSeasons(fullSeasons, previous)
                 val own = directory.firstOrNull { it.seasonNumber == current.seasonNumber }

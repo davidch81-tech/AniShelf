@@ -66,6 +66,7 @@ internal fun EpisodesScreen(
     initialSeason: Int?,
     onBack: () -> Unit,
     onOpenEpisode: (Int, Int) -> Unit,
+    onOpenNote: (Int, Int) -> Unit,
 ) {
     val record by vm.entryRecord.collectAsStateWithLifecycle()
     val notes by vm.notes.collectAsStateWithLifecycle()
@@ -76,7 +77,7 @@ internal fun EpisodesScreen(
         DetailCompletionPrompt(vm)
         val item = record?.value
         if (item != null) {
-            EpisodesContent(item, vm, initialSeason, notes, snackbar, onBack, onOpenEpisode)
+            EpisodesContent(item, vm, initialSeason, notes, snackbar, onBack, onOpenEpisode, onOpenNote)
         } else {
             Scaffold { padding ->
                 if (record == null) {
@@ -99,6 +100,7 @@ private fun EpisodesContent(
     snackbar: SnackbarHostState,
     onBack: () -> Unit,
     onOpenEpisode: (Int, Int) -> Unit,
+    onOpenNote: (Int, Int) -> Unit,
 ) {
     val episodes by vm.episodes.collectAsStateWithLifecycle()
     val records by vm.watchRows.collectAsStateWithLifecycle()
@@ -481,6 +483,11 @@ private fun EpisodesContent(
                             selecting = true
                             selected = EpisodeDragAction.forStart(number in selected).applyTo(selected, listOf(number))
                         },
+                        onNote = {
+                            revealed = null
+                            rememberPosition(true)
+                            onOpenNote(key, number)
+                        },
                         onFavorite = {
                             revealed = null
                             haptics.tick()
@@ -521,7 +528,8 @@ private fun EpisodesContent(
                     },
                 )
                 Box(Modifier.weight(1f).fillMaxWidth()) {
-                    val content = Modifier.fillMaxSize().nestedScroll(browsingScroll).then(selectDrag)
+                    val content = Modifier.fillMaxSize().nestedScroll(browsingScroll)
+                        .then(if (mode == EpisodeLayout.Numbers) Modifier else selectDrag)
                     // Keep the viewport stable as the floating button appears or disappears.
                     val padding = PaddingValues(bottom = 72.dp)
                     if (isList) {
@@ -532,7 +540,7 @@ private fun EpisodesContent(
                             }
                         }
                     } else {
-                        val width = (116 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
+                        val width = (60 * LocalDensity.current.fontScale.coerceAtLeast(1f)).dp
                         val columns = if (mode == EpisodeLayout.Stills) GridCells.Fixed(2) else GridCells.Adaptive(width)
                         LazyVerticalGrid(columns, content, state = grid, contentPadding = padding,
                             verticalArrangement = Arrangement.spacedBy(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -3,10 +3,11 @@ package dev.davidhua.anishelf.ui
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -54,6 +55,7 @@ import kotlin.math.roundToInt
 private val MarkWatchedColor = Color(0xFF176641)
 private val MarkUnwatchedColor = Color(0xFFA42639)
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun EpisodeCell(
     episode: EpisodeInfo,
@@ -72,6 +74,7 @@ internal fun EpisodeCell(
     onStartSelection: () -> Unit,
     onWatch: () -> Unit,
     onFavorite: () -> Unit,
+    onNote: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val compact = mode == EpisodeLayout.Numbers
@@ -93,7 +96,16 @@ internal fun EpisodeCell(
     val action = if (watched) "标记未看" else "标记已看"
     val title = "${episode.number}. ${episode.title}"
     val favoriteAction = if (favorite) "取消收藏" else "收藏本集"
-    val click = Modifier.clickable(
+    val click = if (compact) Modifier.combinedClickable(
+        onClickLabel = if (selecting) "切换选择" else "查看分集详情",
+        onClick = onClick,
+        onLongClickLabel = action.takeUnless { selecting },
+        onLongClick = onWatch.takeUnless { selecting },
+    ).semantics {
+        stateDescription = state
+        contentDescription = if (favorite) "$title，已收藏" else title
+        if (selecting) selected = chosen
+    } else Modifier.clickable(
         onClickLabel = if (selecting) "切换选择" else "查看分集详情",
         onClick = onClick,
     ).semantics {
@@ -105,12 +117,10 @@ internal fun EpisodeCell(
         onLongClick(label = selectionLabel) { onStartSelection(); true }
         stateDescription = state
         if (selecting) selected = chosen
-        if (compact) {
-            contentDescription = if (favorite) "$title，已收藏" else title
-        }
         if (!selecting) customActions = listOf(
             CustomAccessibilityAction(action) { onWatch(); true },
             CustomAccessibilityAction(favoriteAction) { onFavorite(); true },
+            CustomAccessibilityAction(if (noted) "查看笔记" else "新增笔记") { onNote(); true },
         )
     }
     val showWatchedBadge = watched && !selecting
@@ -137,6 +147,30 @@ internal fun EpisodeCell(
         EpisodeLayout.List -> groupedItemShape(index, count)
         EpisodeLayout.Stills -> MaterialTheme.shapes.large
         EpisodeLayout.Numbers -> RoundedCornerShape(radius)
+    }
+    val reveal: @Composable (Shape, @Composable () -> Unit) -> Unit = { revealShape, content ->
+        EpisodeReveal(
+            shape = revealShape,
+            revealed = revealed,
+            reduced = reduced,
+            onReveal = onReveal,
+            actions = { enabled ->
+                RevealButton(
+                    if (noted) Icons.Outlined.MenuBook else Icons.Outlined.EditNote,
+                    if (noted) "查看笔记" else "新增笔记", enabled, colors.tertiary, onClick = onNote,
+                )
+                RevealButton(
+                    if (favorite) Icons.Outlined.BookmarkRemove else Icons.Outlined.BookmarkAdd,
+                    favoriteAction, enabled, FavoriteContainerColor, onClick = onFavorite,
+                )
+                RevealButton(
+                    if (watched) Icons.Outlined.RemoveDone else Icons.Outlined.Check,
+                    action, enabled, if (watched) MarkUnwatchedColor else MarkWatchedColor,
+                    onClick = onWatch,
+                )
+            },
+            content = content,
+        )
     }
     val card: @Composable (Shape) -> Unit = { cardShape ->
         Surface(
@@ -171,10 +205,16 @@ internal fun EpisodeCell(
                             Box(Modifier.align(Alignment.TopEnd).padding(6.dp)) { mark() }
                         }
                     }
-                    Column(Modifier.padding(10.dp)) { label() }
+                    val caption: @Composable () -> Unit = {
+                        Column(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).background(background).padding(10.dp),
+                            verticalArrangement = Arrangement.Center,
+                        ) { label() }
+                    }
+                    if (selecting) caption() else reveal(RectangleShape, caption)
                 }
                 EpisodeLayout.Numbers -> Column(
-                    click.fillMaxWidth().heightIn(min = 64.dp).padding(vertical = 6.dp),
+                    click.fillMaxWidth().aspectRatio(1f),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -190,29 +230,10 @@ internal fun EpisodeCell(
             }
         }
     }
-    if (selecting) {
-        card(shape)
+    if (mode == EpisodeLayout.List && !selecting) {
+        reveal(shape) { card(RectangleShape) }
     } else {
-        EpisodeReveal(
-            shape = shape,
-            compact = compact,
-            revealed = revealed,
-            reduced = reduced,
-            onReveal = onReveal,
-            actions = { enabled ->
-                RevealButton(
-                    if (favorite) Icons.Outlined.BookmarkRemove else Icons.Outlined.BookmarkAdd,
-                    favoriteAction, compact, enabled, FavoriteContainerColor,
-                    onClick = onFavorite,
-                )
-                RevealButton(
-                    if (watched) Icons.Outlined.RemoveDone else Icons.Outlined.Check,
-                    action, compact, enabled, if (watched) MarkUnwatchedColor else MarkWatchedColor,
-                    onClick = onWatch,
-                )
-            },
-            content = { card(RectangleShape) },
-        )
+        card(shape)
     }
 }
 
@@ -220,7 +241,6 @@ internal fun EpisodeCell(
 @Composable
 private fun EpisodeReveal(
     shape: Shape,
-    compact: Boolean,
     revealed: Boolean,
     reduced: Boolean,
     onReveal: (Boolean) -> Unit,
@@ -228,7 +248,7 @@ private fun EpisodeReveal(
     content: @Composable () -> Unit,
 ) {
     BoxWithConstraints(Modifier.fillMaxWidth().clip(shape)) {
-        val width = (if (compact) 98.dp else 152.dp).coerceAtMost((maxWidth - 18.dp).coerceAtLeast(0.dp))
+        val width = 216.dp.coerceAtMost((maxWidth - 18.dp).coerceAtLeast(0.dp))
         val distance = with(LocalDensity.current) { width.toPx() }
         val motion = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
         var offset by remember { mutableFloatStateOf(if (revealed) -distance else 0f) }
@@ -276,7 +296,6 @@ private fun EpisodeReveal(
 private fun RowScope.RevealButton(
     icon: ImageVector,
     label: String,
-    compact: Boolean,
     enabled: Boolean,
     color: Color,
     onClick: () -> Unit,
@@ -292,11 +311,9 @@ private fun RowScope.RevealButton(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
         ) {
-            Icon(icon, if (compact) label else null, Modifier.size(22.dp))
-            if (!compact) {
-                Text(label, style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
+            Icon(icon, null, Modifier.size(18.dp))
+            Text(label, style = MaterialTheme.typography.labelSmall,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

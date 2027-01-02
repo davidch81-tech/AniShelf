@@ -35,6 +35,11 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
     private val ai = container.ai
     private val id: Long = state.get<Long>("id") ?: 0L
 
+    internal val defaultWatchRegion: String get() = container.prefs.watchRegion
+    internal suspend fun officialHomepage(entry: EntryEntity) = repository.officialHomepage(entry)
+    internal suspend fun directProviderLinks(entry: EntryEntity, region: String) =
+        repository.directProviderLinks(entry, region)
+    internal suspend fun watchProviders(entry: EntryEntity) = repository.watchProviders(entry)
     internal suspend fun socialLinks(entry: EntryEntity) = repository.socialLinks(entry)
 
     internal val entryRecord = repository.observeEntry(id).map { LocalRecord(it) }

@@ -53,7 +53,7 @@ fun progressText(entry: EntryEntity): String {
         // 电影不按集数记录，只显示状态
         return WatchStatus.from(entry.watchStatus).label
     }
-    val total = entry.totalEpisodes
+    val total = if (entry.progressSeason != null) entry.progressTotal else entry.totalEpisodes
     val current = entry.currentEpisode ?: 0
     return when {
         total != null && total > 0 -> "已看 $current / $total 集"

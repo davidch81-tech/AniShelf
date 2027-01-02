@@ -8,6 +8,14 @@
     <!-- PiliPlus / B 站客户端可见性（Android 11+ 包可见性） -->
     <queries>
         <package android:name="com.example.piliplus" />
+        <package android:name="com.netflix.mediaclient" />
+        <package android:name="com.disney.disneyplus" />
+        <package android:name="com.amazon.avod.thirdpartyclient" />
+        <package android:name="jp.happyon.android" />
+        <package android:name="com.hulu.plus" />
+        <package android:name="air.jp.co.fujitv.fodviewer" />
+        <package android:name="com.crunchyroll.crunchyroid" />
+        <package android:name="com.apple.atve.androidtv.appletv" />
         <package android:name="com.oumi.utility.media.hub" />
         <package android:name="tv.danmaku.bili" />
         <intent>

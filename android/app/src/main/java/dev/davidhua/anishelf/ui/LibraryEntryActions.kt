@@ -101,7 +101,8 @@ internal fun LibraryEntryActions(
                 if (showProviders) {
                     EntryOpenPlatforms(
                         entry,
-                        loadSocialLinks = vm::socialLinks,
+                        loadSocialLinks = vm::socialLinks, loadWatchProviders = vm::watchProviders, loadDirectProviderLinks = vm::directProviderLinks,
+                        loadOfficialHomepage = vm::officialHomepage, defaultRegion = vm.defaultWatchRegion,
                         onBack = { showProviders = false },
                         onOpenUrl = { url ->
                             showProviders = false

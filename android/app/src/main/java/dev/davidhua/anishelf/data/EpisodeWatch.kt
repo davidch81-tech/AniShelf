@@ -37,13 +37,11 @@ interface EpisodeWatchDao {
     @Query("SELECT w.* FROM episode_watch w JOIN entries e ON e.id = w.entryId WHERE e.watchStatus = :status")
     suspend fun forStatus(status: String): List<EpisodeWatch>
 
+    @Query("SELECT * FROM episode_watch")
+    fun observeAll(): Flow<List<EpisodeWatch>>
 
     @Query("SELECT * FROM episode_watch WHERE entryId = :id")
     fun observe(id: Long): Flow<List<EpisodeWatch>>
-
-    @Query("""SELECT w.* FROM episode_watch w JOIN entries e ON e.id = w.entryId
-        WHERE w.season = COALESCE(e.seasonNumber, 1)""")
-    fun observeMainSeasons(): Flow<List<EpisodeWatch>>
 
     @Query("SELECT * FROM episode_watch WHERE entryId = :id")
     suspend fun records(id: Long): List<EpisodeWatch>

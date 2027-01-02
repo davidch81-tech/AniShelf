@@ -48,6 +48,14 @@ class Prefs(context: Context) {
         get() = sp.getString("episode_layout", "List").orEmpty()
         set(value) = sp.edit().putString("episode_layout", value).apply()
 
+    var watchRegion: String
+        get() = sp.getString("watch_region", "").orEmpty()
+        set(value) = sp.edit().putString("watch_region", value).apply()
+
+    var episodeSpoilerProtection: Boolean
+        get() = sp.getBoolean("episode_spoiler_protection", true)
+        set(value) = sp.edit().putBoolean("episode_spoiler_protection", value).apply()
+
     var airingTimeLookup: Boolean
         get() = sp.getBoolean("airing_time_lookup", true)
         set(value) = sp.edit().putBoolean("airing_time_lookup", value).apply()

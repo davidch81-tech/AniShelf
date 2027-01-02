@@ -25,7 +25,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewModel(app) {
-    private val repository = (app as AniShelfApp).container.repository
+    private val container = (app as AniShelfApp).container
+    private val repository = container.repository
+    internal val spoilerProtection = container.episodeSpoilerProtection.asStateFlow()
     private val entryId: Long = state.get<Long>("id") ?: 0L
     val season: Int = state.get<Int>("season") ?: 1
     val number: Int = state.get<Int>("number") ?: 1

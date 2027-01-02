@@ -140,6 +140,15 @@ internal fun selectNotebookLogo(logos: List<TmdbLogo>, wanted: String, original:
         ?: logos.firstOrNull { it.language.isNullOrBlank() }
 }
 
+internal data class WatchProvider(
+    val id: Int,
+    val name: String,
+    val logoPath: String?,
+    val priority: Int,
+)
+
+internal data class RegionalWatchProviders(val url: String, val providers: List<WatchProvider>)
+
 internal data class TmdbSocialLink(val platform: String, val url: String)
 
 private val socialHandle = Regex("[A-Za-z0-9_][A-Za-z0-9_.-]*")
@@ -580,6 +589,59 @@ class TmdbClient(
 
     internal suspend fun socialLinks(id: Int, isMovie: Boolean): List<TmdbSocialLink> =
         tmdbSocialLinks(externalIds(id, isMovie))
+
+    internal suspend fun streamingSearchTitles(id: Int, isMovie: Boolean): List<String> {
+        val data = get("${if (isMovie) "movie" else "tv"}/$id", mapOf("language" to "en-US"))
+        return listOfNotNull(
+            data.str(if (isMovie) "original_title" else "original_name"),
+            data.str(if (isMovie) "title" else "name"),
+        ).filter(String::isNotBlank).distinct()
+    }
+
+    internal suspend fun officialHomepage(id: Int, isMovie: Boolean): String? {
+        val data = get("${if (isMovie) "movie" else "tv"}/$id", mapOf("language" to languageProvider()))
+        return data.str("homepage")?.let { value ->
+            runCatching { value.toHttpUrl() }.getOrNull()?.takeIf {
+                it.isHttps && it.username.isEmpty() && it.password.isEmpty()
+            }?.toString()
+        }
+    }
+
+    internal suspend fun watchProviders(
+        id: Int,
+        isMovie: Boolean,
+        season: Int?,
+    ): Map<String, RegionalWatchProviders> {
+        val path = when {
+            isMovie -> "movie/$id"
+            season != null -> "tv/$id/season/$season"
+            else -> "tv/$id"
+        }
+        return parseWatchProviders(get("$path/watch/providers"))
+    }
+
+    internal fun parseWatchProviders(response: JsonObject): Map<String, RegionalWatchProviders> =
+        response.obj("results").orEmpty().mapNotNull { (region, value) ->
+            val data = value as? JsonObject ?: return@mapNotNull null
+            val url = data.str("link")?.let { raw ->
+                runCatching { raw.toHttpUrl() }.getOrNull()?.takeIf {
+                    it.isHttps && it.host in setOf("www.themoviedb.org", "themoviedb.org") &&
+                        it.username.isEmpty() && it.password.isEmpty()
+                }
+            } ?: return@mapNotNull null
+            val providers = listOf("flatrate", "free", "ads", "rent", "buy")
+                .flatMap { data.arr(it).orEmpty() }
+                .mapNotNull provider@{ raw ->
+                    val item = raw as? JsonObject ?: return@provider null
+                    val id = item.int("provider_id") ?: return@provider null
+                    val name = item.str("provider_name")?.takeIf(String::isNotBlank)
+                        ?: return@provider null
+                    WatchProvider(id, name, item.str("logo_path"), item.int("display_priority") ?: Int.MAX_VALUE)
+                }
+                .distinctBy(WatchProvider::id)
+                .sortedWith(compareBy(WatchProvider::priority, WatchProvider::name))
+            if (providers.isEmpty()) null else region to RegionalWatchProviders(url.toString(), providers)
+        }.toMap()
 
     /** IMDb id，用于向 TVmaze 查具体开播时间。 */
     suspend fun externalImdbId(tvId: Int): String? =
