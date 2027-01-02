@@ -1,6 +1,8 @@
 package dev.davidhua.anishelf.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.PlayCircleOutline
@@ -78,7 +80,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,12 +95,20 @@ internal fun rememberLibraryMenu(): androidx.compose.runtime.MutableState<Long?>
     return menu
 }
 
+internal fun Modifier.blockLibraryTouches(): Modifier = pointerInput(Unit) {
+    // Join hit testing as the top sibling without consuming child-button gestures.
+    awaitPointerEventScope {
+        while (true) awaitPointerEvent()
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryScreen(
     vm: LibraryViewModel,
     onOpenEntry: (Long) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenOverview: () -> Unit,
     onScroll: (Boolean) -> Unit = {},
     onOpenPortraitEntry: (Long) -> Unit = onOpenEntry,
     onOpenNotebook: () -> Unit,
@@ -228,7 +237,8 @@ internal fun LibraryScreen(
         }
 
         if (!fullScreenCover) {
-            Column(Modifier.onSizeChanged { headerHeightPx = it.height }) {
+            Column(Modifier.onSizeChanged { headerHeightPx = it.height }
+                .blockLibraryTouches()) {
                 GlassHeader(
                     count = entries.size,
                     backdrop = backdrop,
@@ -240,6 +250,7 @@ internal fun LibraryScreen(
                     onClear = vm::clearFilters,
                     onSort = vm::onSortChange,
                     onOpenSettings = onOpenSettings,
+                    onOpenOverview = onOpenOverview,
                     onOpenNotebook = onOpenNotebook,
                 )
                 busy?.let { TaskProgress(it) }
@@ -273,7 +284,7 @@ internal fun LibraryScreen(
 /** The toolbar draws a cropped backdrop below its sharp foreground. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun GlassHeader(
+internal fun GlassHeader(
     count: Int,
     backdrop: LibraryBackdrop?,
     statusFilters: Set<LibraryFilter>,
@@ -284,6 +295,7 @@ private fun GlassHeader(
     onClear: () -> Unit,
     onSort: (LibrarySort) -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenOverview: () -> Unit,
     onOpenNotebook: () -> Unit,
 ) {
     val haptics = rememberHaptics()
@@ -309,18 +321,23 @@ private fun GlassHeader(
                 .padding(start = 16.dp, end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = "资料库",
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
-                    color = colors.onSurface,
-                )
-                Text(
-                    text = "$count 部动画",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
+            Box(Modifier.weight(1f)) {
+                Column(Modifier.heightIn(min = 48.dp)
+                    .clickable(role = Role.Button, onClickLabel = "查看观影概况") {
+                        haptics.tick()
+                        onOpenOverview()
+                    }.padding(vertical = 6.dp)) {
+                    Text(
+                        text = "资料库",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "$count 部动画",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
             }
             IconButton(
                 onClick = {

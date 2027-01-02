@@ -131,9 +131,6 @@ interface EpisodeNoteDao {
     @Query("SELECT * FROM episode_notes WHERE entryId = :entryId ORDER BY seasonNumber, episodeNumber")
     suspend fun getFor(entryId: Long): List<EpisodeNoteEntity>
 
-    @Query("SELECT COUNT(DISTINCT entryId) FROM episode_notes WHERE text != ''")
-    fun observeEntryCountWithNotes(): Flow<Int>
-
     @Query("DELETE FROM episode_notes WHERE entryId = :entryId AND seasonNumber = :season AND (:season != 0 OR episodeNumber != 0)")
     suspend fun deleteSeason(entryId: Long, season: Int)
 

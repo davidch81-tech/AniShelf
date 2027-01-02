@@ -1,3 +1,7 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import javax.xml.parsers.DocumentBuilderFactory
+import org.w3c.dom.Element
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -14,8 +18,8 @@ android {
         applicationId = "dev.davidhua.anishelf"
         minSdk = 26
         targetSdk = 35
-        versionCode = 128
-        versionName = "0.3.8.4"
+        versionCode = 130
+        versionName = "0.3.8.6"
     }
 
     signingConfigs {
@@ -82,4 +86,55 @@ dependencies {
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.14.1")
+}
+
+// Resolve POMs for shipped JARs and AARs only, excluding BOMs and test dependencies.
+listOf("debug", "release").forEach { variant ->
+    val capital = variant.replaceFirstChar { it.uppercase() }
+    val assets = layout.buildDirectory.dir("generated/notices/$variant")
+    val generate = tasks.register("generate${capital}Notices") {
+        val runtime = configurations.named("${variant}RuntimeClasspath")
+        val license = rootProject.file("../LICENSE")
+        val notice = rootProject.file("NOTICE")
+        inputs.files(license, notice)
+        inputs.files(runtime)
+        outputs.dir(assets)
+        doLast {
+            val dir = assets.get().asFile.apply { mkdirs() }
+            license.copyTo(dir.resolve("LICENSE.txt"), overwrite = true)
+            notice.copyTo(dir.resolve("NOTICE.txt"), overwrite = true)
+            val ids = runtime.get().incoming.artifacts.artifacts.mapNotNull {
+                it.id.componentIdentifier as? ModuleComponentIdentifier
+            }.distinct().sortedBy { it.displayName }
+            val poms = configurations.detachedConfiguration(
+                *ids.map { dependencies.create("${it.displayName}@pom") }.toTypedArray()
+            ).apply { isTransitive = false }.incoming.artifacts.artifacts
+                .associate { it.id.componentIdentifier.displayName to it.file }
+            val parser = DocumentBuilderFactory.newInstance().apply {
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            }.newDocumentBuilder()
+            val rows = ids.map { id ->
+                val projectXml = parser.parse(poms.getValue(id.displayName))
+                var licenses = projectXml.getElementsByTagName("license")
+                val parent = projectXml.getElementsByTagName("parent").item(0) as? Element
+                if (licenses.length == 0 && parent != null) {
+                    val coordinate = listOf("groupId", "artifactId", "version").joinToString(":") {
+                        parent.getElementsByTagName(it).item(0).textContent.trim()
+                    }
+                    val inherited = configurations.detachedConfiguration(dependencies.create("$coordinate@pom"))
+                    licenses = parser.parse(inherited.singleFile).getElementsByTagName("license")
+                }
+                val terms = (0 until licenses.length).map { index ->
+                    val element = licenses.item(index) as Element
+                    listOf("name", "url").mapNotNull {
+                        element.getElementsByTagName(it).item(0)?.textContent?.trim()
+                    }.joinToString("\n")
+                }.joinToString("\n").ifBlank { "未从 Maven 元数据获取许可信息" }
+                "${id.displayName}\n$terms"
+            }
+            dir.resolve("third-party.txt").writeText(rows.joinToString("\n\n"))
+        }
+    }
+    android.sourceSets.getByName(variant).assets.srcDir(assets)
+    tasks.matching { it.name == "pre${capital}Build" }.configureEach { dependsOn(generate) }
 }

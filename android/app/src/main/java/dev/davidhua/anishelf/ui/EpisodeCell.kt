@@ -83,6 +83,7 @@ internal fun EpisodeCell(
     val tint = when {
         chosen -> colors.tertiaryContainer
         watched && compact -> colors.primary
+        mode == EpisodeLayout.List -> if (watched) colors.surfaceContainerHigh else colors.surfaceContainer
         watched -> colors.primaryContainer
         else -> colors.surfaceContainerHighest
     }
@@ -187,7 +188,7 @@ internal fun EpisodeCell(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        EpisodeStill(url, Modifier.fillMaxWidth(0.30f).aspectRatio(16f / 9).clip(MaterialTheme.shapes.small))
+                        EpisodeStill(url, Modifier.widthIn(max = 94.dp).fillMaxWidth().aspectRatio(16f / 9).clip(MaterialTheme.shapes.small))
                         // Reserve the same title width when selection hides the watched badge.
                         val badgeSpace = if (watched) 36.dp else 0.dp
                         Column(Modifier.weight(1f).padding(end = badgeSpace)) { label() }

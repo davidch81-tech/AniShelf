@@ -63,22 +63,6 @@ enum class LibrarySort(val key: String, val label: String) {
     }
 }
 
-data class LibraryStats(
-    val total: Int = 0,
-    val movies: Int = 0,
-    val series: Int = 0,
-    val seasons: Int = 0,
-    val watched: Int = 0,
-    val watching: Int = 0,
-    val planned: Int = 0,
-    val dropped: Int = 0,
-    val favorite: Int = 0,
-    val withNotes: Int = 0,
-    val withEpisodeNotes: Int = 0,
-    val watchedMinutes: Int = 0,
-    val episodeCount: Int = 0,
-)
-
 class LibraryViewModel(app: Application) : AndroidViewModel(app) {
     private val container = (app as AniShelfApp).container
     private val repository = container.repository
@@ -232,37 +216,8 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         combine(filtered, _sort) { list, sort -> list.sortedWith(LibrarySort.comparator(sort)) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    val stats: StateFlow<LibraryStats> = combine(entries, repository.observeEntriesWithEpisodeNotes()) { list, notesCount ->
-        var watchedMinutes = 0
-        var episodeCount = 0
-        list.forEach { entry ->
-            val runtime = entry.runtimeMinutes ?: 0
-            val seenEpisodes = when (entry.watchStatus) {
-                WatchStatus.WATCHED.raw -> entry.totalEpisodes ?: if (entry.animeType == "movie") 1 else 0
-                WatchStatus.WATCHING.raw -> entry.currentEpisode ?: 0
-                else -> 0
-            }
-            watchedMinutes += runtime * seenEpisodes
-            if (entry.animeType != "movie") {
-                episodeCount += entry.totalEpisodes ?: 0
-            }
-        }
-        LibraryStats(
-            total = list.size,
-            movies = list.count { it.animeType == "movie" },
-            series = list.count { it.animeType == "series" },
-            seasons = list.count { it.animeType == "season" },
-            watched = list.count { it.watchStatus == WatchStatus.WATCHED.raw },
-            watching = list.count { it.watchStatus == WatchStatus.WATCHING.raw },
-            planned = list.count { it.watchStatus == WatchStatus.PLANNED.raw },
-            dropped = list.count { it.watchStatus == WatchStatus.DROPPED.raw },
-            favorite = list.count { it.favorite },
-            withNotes = list.count { it.notes.isNotBlank() },
-            withEpisodeNotes = notesCount,
-            watchedMinutes = watchedMinutes,
-            episodeCount = episodeCount,
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LibraryStats())
+    internal val stats = repository.observeStats()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     private val _busy = MutableStateFlow<String?>(null)
     val busy: StateFlow<String?> = _busy.asStateFlow()

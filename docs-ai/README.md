@@ -86,6 +86,7 @@ historical runtime scenario was rerun. Entry 010 remains an unimplemented propos
 | 071 | 2027-01-01 | [Android episode gestures and progress](071-android-episode-progress/000-plan.md) | Implemented | [Action](071-android-episode-progress/001-action.md) |
 
 | 072 | 2027-01-02 | [Android opening and tracking refinements](072-android-open-and-tracking/000-plan.md) | Implemented; VidHub clipboard workflow confirmed on device | [Action](072-android-open-and-tracking/001-action.md), [Direct link corrections](072-android-open-and-tracking/002-direct-link-corrections.md), [Distinct channel links](072-android-open-and-tracking/003-distinct-channel-links.md) |
+| 073 | 2027-01-03 | [Android viewing overview and attribution](073-android-overview/000-plan.md) | Implemented | [Action](073-android-overview/001-action.md) |
 
 ## Find a contract or source
 
