@@ -1,5 +1,6 @@
 package dev.davidhua.anishelf.ui
 
+import dev.davidhua.anishelf.directProviderLink
 import dev.davidhua.anishelf.streamingOpenUrl
 import dev.davidhua.anishelf.LocalDisplayClock
 import android.net.Uri
@@ -348,9 +349,9 @@ private fun EntryWatchProviders(
                 opening = true
                 scope.launch {
                     try {
-                        val direct = directLinks.await()[destination.name.trim().lowercase(Locale.ROOT)]
+                        val direct = directProviderLink(directLinks.await(), destination.name)
                         val target = direct?.let {
-                            streamingOpenUrl(destination.name, entry.seriesTitle, region, it) ?: it
+                            streamingOpenUrl(destination.name, entry.seriesTitle, region, it)
                         } ?: destination.url
                         onOpenUrl(target)
                     } finally {

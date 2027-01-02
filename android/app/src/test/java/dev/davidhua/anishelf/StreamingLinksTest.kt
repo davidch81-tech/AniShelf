@@ -45,9 +45,12 @@ class StreamingLinksTest {
             assertEquals("光 & 夏天?#", Uri.parse(target.webUrl).getQueryParameter(key))
         }
         assertEquals("prime", streamingTarget(route("dAnime Amazon Channel"))?.service)
+        assertEquals("prime", streamingTarget(route("Crunchyroll Amazon Channel"))?.service)
         assertEquals("jp.happyon.android", streamingTarget(route("Hulu"))?.packages?.single())
         assertEquals("com.hulu.plus", streamingTarget(route("Hulu", region = "US"))?.packages?.single())
         assertNull(streamingOpenUrl("Unmapped provider", "Title", "JP"))
+        assertNull(streamingOpenUrl("Amazon DVD / Blu-ray", "Title", "US"))
+        assertNull(streamingOpenUrl("Amazon MX Player", "Title", "US"))
     }
 
     @Test fun exactLinksUseTheCorrectPlatformAndFallBackToItsTitlePage() {
@@ -69,6 +72,37 @@ class StreamingLinksTest {
             val unsafe = Uri.parse(streamingOpenUrl("Disney Plus", "Title", "JP", bad))
             assertFalse(requireNotNull(streamingTarget(unsafe)).exactTitle)
         }
+        val affiliate = "https://crunchyroll.pxf.io/xk92Nv?u=https%3A%2F%2Fwww.crunchyroll.com%2Fwatch%2FGE00324920ARSA"
+        val crunchyroll = requireNotNull(streamingTarget(Uri.parse(
+            streamingOpenUrl("Crunchyroll", "Title", "US", affiliate),
+        )))
+        assertTrue(crunchyroll.exactTitle)
+        assertEquals("https://www.crunchyroll.com/watch/GE00324920ARSA", crunchyroll.webUrl)
+        val amazon = requireNotNull(streamingTarget(Uri.parse(
+            streamingOpenUrl("Amazon Prime Video", "Title", "NL", "https://watch.amazon.nl/detail?gti=fixture"),
+        )))
+        assertEquals("watch.amazon.nl", Uri.parse(amazon.webUrl).host)
+        val hijacked = requireNotNull(streamingTarget(Uri.parse(
+            streamingOpenUrl(
+                "Crunchyroll", "Title", "US",
+                "https://crunchyroll.pxf.io/xk92Nv?u=https%3A%2F%2Fevil.example%2Fwatch%2F1",
+            ),
+        )))
+        assertFalse(hijacked.exactTitle)
+        assertEquals(
+            "https://www.netflix.com/title/123",
+            directProviderLink(mapOf("netflix" to "https://www.netflix.com/title/123"), "Netflix Standard with Ads"),
+        )
+        assertEquals(
+            "https://tv.apple.com/us/show/fixture",
+            directProviderLink(
+                mapOf(
+                    "apple tv store" to "https://tv.apple.com/us/show/store",
+                    "apple tv" to "https://tv.apple.com/us/show/fixture",
+                ),
+                "Apple TV Plus",
+            ),
+        )
     }
 
     @Test fun installedAppReceivesTheOfficialLinkWithoutOpeningABrowser() {

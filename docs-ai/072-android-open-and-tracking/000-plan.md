@@ -22,3 +22,7 @@ The maintainer tested successive Android builds and requested a clearer Open she
 ## Acceptance criteria
 
 Check provider identity/URL handling, unavailable apps, clipboard behavior, concurrent season loading, and active-season progress. Build and lint the integrated Android source, run its unit tests, and update the behavior baseline. Device observations from earlier builds remain separate from mocked native-app tests.
+
+## Amendments
+
+- Updated 2027-01-02: Unwrap Crunchyroll affiliate redirects, stop treating DVD and MX Player as Prime Video, and match direct links by service when provider names differ — see [002-direct-link-corrections.md](002-direct-link-corrections.md)

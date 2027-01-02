@@ -106,11 +106,11 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         watchRegion.value = value
     }
 
-    val episodeSpoilerProtection = MutableStateFlow(prefs.episodeSpoilerProtection)
+    val episodeSpoilerProtection = container.episodeSpoilerProtection.asStateFlow()
 
     fun setEpisodeSpoilerProtection(enabled: Boolean) {
         prefs.episodeSpoilerProtection = enabled
-        episodeSpoilerProtection.value = enabled
+        container.episodeSpoilerProtection.value = enabled
     }
 
     val defaultNewStatus = MutableStateFlow(prefs.defaultNewStatus)
