@@ -257,4 +257,83 @@ class SeasonRepairTest {
         assertEquals(row.title, matched.corrected?.title)
         assertEquals(4, matched.corrected?.currentEpisode)
     }
+
+    @Test fun archiveReplayAfterProgressRepairPreservesOriginalRowAndImportsNewWorks() = runBlocking {
+        val legacy = ExportEntry(title = "Series", dateSaved = "2025-11-20T09:00:00Z",
+            releaseDate = "2025-10-01", watchStatus = "watching")
+        repo.importLibrary(AniShelfExport(entries = listOf(legacy)))
+        val id = dao.getAllOnce().single().id
+        dao.update(dao.getById(id)!!.copy(favorite = true, notes = "Local review", notesEditedAt = 123))
+        val category = db.categoryDao().insert(CategoryEntity(name = "Current list"))
+        db.categoryDao().addRef(EntryCategoryCrossRef(id, category))
+        val marks = setOf(EpisodeWatch(id, 1, 2, false, 25), EpisodeWatch(id, 1, 17, true, 30))
+        db.episodeWatchDao().put(marks.toList())
+        db.episodeNoteDao().writeNote(id, 1, 2, "Local episode note", 123)
+        db.episodeFavoriteDao().add(EpisodeFavoriteEntity(id, 1, 2))
+        val apple = legacy.copy(tmdbId = 100, dateSaved = "2025-11-20T09:00:00.120Z",
+            watchStatus = "watched", notes = "Old review", categoryNames = listOf("Old list"),
+            androidSeasonProgress = mapOf(1 to 12))
+        val archive = AniShelfExport(appleWatchProjection = true, entries = listOf(apple))
+        val plan = repo.previewAppleProgress(archive)
+        repo.applySeasonRepair(plan, setOf(0))
+        val before = dao.getById(id)!!
+        assertEquals(12, before.progressForSeason(1))
+        assertTrue(repo.previewSeasonRepair(archive).choices.isEmpty())
+        assertTrue(repo.previewAppleProgress(archive).choices.isEmpty())
+
+        val mixed = archive.copy(entries = listOf(apple, legacy.copy(title = "Second work", tmdbId = 101)))
+        repeat(2) {
+            val summary = repo.importLibrary(mixed)
+            assertEquals(1, summary.preservedAppleEntries)
+            assertEquals(1, summary.imported)
+        }
+        assertEquals(2, repo.count())
+        assertEquals(before, dao.getById(id))
+        assertEquals(marks, db.episodeWatchDao().records(id).toSet())
+        assertEquals("Local episode note", db.episodeNoteDao().getFor(id).single().text)
+        assertTrue(db.episodeFavoriteDao().isFavorite(id, 1, 2))
+        assertEquals(listOf(category), db.categoryDao().idsForEntry(id))
+        assertEquals(listOf("Current list"), db.categoryDao().getAll().map { it.name })
+    }
+
+    @Test fun archiveReplaySkipsAmbiguousLegacyOwnersAndDoesNotMatchByTitleAlone() = runBlocking {
+        val legacy = EntryEntity(title = "Series", releaseDate = "2025-10-01",
+            dateSaved = "2025-11-20T09:00:00Z", dedupeKey = "old-1", notes = "First")
+        val first = dao.insert(legacy)
+        val second = dao.insert(legacy.copy(dedupeKey = "old-2", notes = "Second"))
+        val input = ExportEntry(title = legacy.title, releaseDate = legacy.releaseDate,
+            dateSaved = legacy.dateSaved, tmdbId = 100)
+        val archive = AniShelfExport(appleWatchProjection = true, entries = listOf(input))
+        val summary = repo.importLibrary(archive)
+        assertEquals(1, summary.ambiguousAppleEntries)
+        assertEquals(0, summary.imported)
+        assertEquals(2, repo.count())
+        assertEquals(legacy.copy(id = first), dao.getById(first))
+        assertEquals(legacy.copy(id = second, dedupeKey = "old-2", notes = "Second"), dao.getById(second))
+
+        repo.importLibrary(archive.copy(entries = listOf(input.copy(dateSaved = "2025-11-21T09:00:00Z"))))
+        assertEquals(3, repo.count())
+    }
+
+    @Test fun archiveReplayFlagsPossibleDuplicateWithoutAPremiereDate() = runBlocking {
+        val legacy = EntryEntity(title = "Undated", dateSaved = "2025-11-20T09:00:00Z", dedupeKey = "undated")
+        val id = dao.insert(legacy)
+        val source = ExportEntry(title = legacy.title, dateSaved = legacy.dateSaved, tmdbId = 100)
+        val archive = AniShelfExport(appleWatchProjection = true, entries = listOf(source))
+        val summary = repo.importLibrary(archive)
+        assertEquals(0, summary.imported)
+        assertEquals(1, summary.ambiguousAppleEntries)
+        assertEquals(listOf(legacy.copy(id = id)), dao.getAllOnce())
+    }
+
+    @Test fun archiveReplayFlagsConflictingSnapshotsWithTheSameUniqueSaveTime() = runBlocking {
+        val local = EntryEntity(title = "New match", dateSaved = "2025-11-20T09:00:00Z",
+            releaseDate = "2025-10-01", dedupeKey = "new-match")
+        val id = dao.insert(local)
+        val archived = ExportEntry(title = "Previous match", dateSaved = local.dateSaved,
+            releaseDate = "2020-10-01", tmdbId = 100)
+        val summary = repo.importLibrary(AniShelfExport(appleWatchProjection = true, entries = listOf(archived)))
+        assertEquals(1, summary.ambiguousAppleEntries)
+        assertEquals(listOf(local.copy(id = id)), dao.getAllOnce())
+    }
 }

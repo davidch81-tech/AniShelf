@@ -32,7 +32,29 @@ internal data class SeasonRepairPlan(
     val progressOnly: Boolean = false,
 )
 
-private fun String?.savedSecond() = this?.let { runCatching { Instant.parse(it).epochSecond }.getOrNull() }
+internal fun String?.savedSecond() = this?.let { runCatching { Instant.parse(it).epochSecond }.getOrNull() }
+
+// Apple JSON omits IDs, so require the original save instant and calendar evidence.
+internal fun ExportEntry.matchesAppleTrackingRecord(row: EntryEntity): Boolean {
+    if (!matchesAppleSave(row) || row.releaseDate == null ||
+        (row.releaseDate != releaseDate && row.releaseDate != originalUtcDay)
+    ) return false
+    val saved = dateSaved.savedSecond()
+    if (title == row.title) return true
+    // A localized series title may change between exports. Require a second timestamp.
+    val started = dateStarted.savedSecond()
+    return animeType == "series" && started != null && started != saved && started == row.dateStarted.savedSecond()
+}
+
+internal fun ExportEntry.matchesAppleSave(row: EntryEntity): Boolean =
+    animeType == row.animeType && seasonNumber == row.seasonNumber && parentSeriesTitle == row.parentTitle &&
+        dateSaved.savedSecond()?.let { it == row.dateSaved.savedSecond() } == true
+
+// Undated rows cannot be verified by premiere. Report a possible duplicate if the
+// original save instant, raw title and scope still agree.
+internal fun ExportEntry.matchesUndatedAppleSave(row: EntryEntity): Boolean =
+    (releaseDate == null || row.releaseDate == null) && title == row.title && matchesAppleSave(row) &&
+        (releaseYear == null || row.year == null || releaseYear == row.year)
 
 private fun ExportEntry.sameAppleRecord(row: EntryEntity): Boolean =
     row.animeType == "season" && row.mediaType == "tv" && row.seasonNumber == seasonNumber &&
@@ -252,23 +274,12 @@ internal class SeasonRepair(private val db: AppDatabase) {
             if (incoming.values.none { it > 0 }) continue
             val name = seasonDisplayTitle(item.title, item.parentSeriesTitle, item.seasonNumber)
             val identity = item.workIdentity()
-            val saved = item.dateSaved.savedSecond()
-            val started = item.dateStarted.savedSecond()
             val candidates = rows.filter { row ->
                 if (row.animeType != item.animeType || row.mediaType != "tv" ||
                     row.seasonNumber != item.seasonNumber ||
                     row.tmdbSeasonId != null && item.tmdbSeasonId != null && row.tmdbSeasonId != item.tmdbSeasonId
                 ) return@filter false
-                // JSON exports have no IDs. Require the original save instant and calendar
-                // evidence in addition to the title. A conflicting link always wins.
-                // Localized titles can change between two Apple exports. A different title
-                // requires a second independent timestamp and individual confirmation.
-                val sameStart = item.animeType == "series" && started != null && started != saved &&
-                    started == row.dateStarted.savedSecond()
-                val sameRecord = (row.title == item.title || sameStart) && row.parentTitle == item.parentSeriesTitle &&
-                    saved != null && saved == row.dateSaved.savedSecond() &&
-                    row.releaseDate != null && (row.releaseDate == item.releaseDate ||
-                        row.releaseDate == item.originalUtcDay)
+                val sameRecord = item.matchesAppleTrackingRecord(row)
                 when {
                     identity.tmdbId != null && (!identity.valid || identity.mediaType != "tv") -> false
                     row.tmdbId == null || identity.tmdbId == null -> sameRecord

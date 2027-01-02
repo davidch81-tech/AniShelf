@@ -33,6 +33,8 @@ data class ImportSummary(
     val total: Int,
     val reviewConflicts: Int = 0,
     val skippedImages: Int = 0,
+    val preservedAppleEntries: Int = 0,
+    val ambiguousAppleEntries: Int = 0,
 )
 data class MatchSummary(val matched: Int, val total: Int)
 
@@ -653,15 +655,51 @@ class LibraryRepository(
             "备份中存在无法识别的条目"
         }
         var reviewConflicts = 0
+        var preservedAppleEntries = 0
+        var ambiguousAppleEntries = 0
         val identities = list.map { it.workIdentity() }
         // A batch with competing claims has no authoritative owner, regardless of its order.
         val ambiguous = identities.filter { it.valid }.groupBy { it.mediaType to it.tmdbId }
             .filterValues { !it.isConsistentGroup() }.keys
         val skippedImages = if (insertOnly) 0 else notebookImages?.restore(payload) ?: 0
         db.withTransaction {
+            // Recovery leaves the original JSON row unlinked. Check the original identity
+            // evidence even when the repair preview no longer has any changes to propose.
+            // Keep the old row intact. Ambiguous evidence must not create another copy.
+            val legacyAppleMatches = if (payload.appleWatchProjection && !insertOnly) {
+                val unlinkedRows = entries.getAllOnce().filter { it.tmdbId == null }
+                    .groupBy { it.dateSaved.savedSecond() }
+                val archiveSaves = list.mapNotNull { it.dateSaved.savedSecond() }.groupingBy { it }.eachCount()
+                buildMap {
+                    for ((index, item) in list.withIndex()) {
+                        val identity = identities[index]
+                        if (identity.tmdbId != null && !identity.valid) continue
+                        val saved = item.dateSaved.savedSecond() ?: continue
+                        val sameSave = unlinkedRows[saved].orEmpty().filter { row ->
+                            row.mediaType == identity.mediaType && item.matchesAppleSave(row) &&
+                                (row.tmdbSeasonId == null || item.tmdbSeasonId == null || row.tmdbSeasonId == item.tmdbSeasonId)
+                        }
+                        val candidates = sameSave.filter { row ->
+                            item.matchesAppleTrackingRecord(row) || item.matchesUndatedAppleSave(row)
+                        }
+                        if (candidates.isNotEmpty()) {
+                            put(index, candidates.singleOrNull()?.let(item::matchesAppleTrackingRecord) == true)
+                        } else if (sameSave.size == 1 && archiveSaves[saved] == 1) {
+                            // The snapshots may disagree about a renamed or rematched work.
+                            // An otherwise unique save instant is a conflict, not proof of identity.
+                            put(index, false)
+                        }
+                    }
+                }
+            } else emptyMap()
+            preservedAppleEntries = legacyAppleMatches.values.count { it }
+            ambiguousAppleEntries = legacyAppleMatches.size - preservedAppleEntries
+            val importedCategories = list.indices.filterNot { it in legacyAppleMatches }
+                .flatMap { list[it].categoryNames }.toSet()
+            val skippedCategories = legacyAppleMatches.keys.flatMap { list[it].categoryNames }.toSet() - importedCategories
             val categoryIds = categories.getAll().associate { it.name to it.id }.toMutableMap()
             val categorySpecs = payload.categories.associateBy { it.name }
-            (categorySpecs.keys + list.flatMap { it.categoryNames }).filter { it.isNotBlank() }.forEach { name ->
+            ((categorySpecs.keys - skippedCategories) + importedCategories).filter { it.isNotBlank() }.forEach { name ->
                 if (name !in categoryIds) {
                     val spec = categorySpecs[name]
                     categoryIds[name] = categories.insert(CategoryEntity(name = name, rule = spec?.rule.orEmpty(), colorIndex = spec?.colorIndex ?: 0))
@@ -681,6 +719,7 @@ class LibraryRepository(
                 }
             }
             list.forEachIndexed { index, item ->
+                if (index in legacyAppleMatches) return@forEachIndexed
                 val identity = identities[index]
                 val mediaType = identity.mediaType
                 val group = identity.scopeKey?.let { entries.tmdbEntries(it.tmdbId, it.mediaType) }.orEmpty()
@@ -768,10 +807,12 @@ class LibraryRepository(
             }
         }
         return ImportSummary(
-            imported = list.size,
+            imported = list.size - preservedAppleEntries - ambiguousAppleEntries,
             total = list.size,
             reviewConflicts = reviewConflicts,
             skippedImages = skippedImages,
+            preservedAppleEntries = preservedAppleEntries,
+            ambiguousAppleEntries = ambiguousAppleEntries,
         )
     }
 

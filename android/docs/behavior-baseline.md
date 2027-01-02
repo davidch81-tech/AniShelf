@@ -38,6 +38,7 @@ The interaction baseline is the 0.2.51 build (version code 95), with the compact
 
 - Resolve widget text insets at host density. Keep clock, date, title and status within their own bounds on preview, save, resize and subsequent background refreshes.
 - Apple JSON can carry optional per-season watched prefixes. When repairing an existing library from Apple data, require a unique same-viewing match, preserve all explicit Android watch overrides and never infer episodes from viewing status. A title discrepancy needs separate confirmation. Allow undo until another edit affects the repaired rows.
+- Reapplying an Apple archive after importing an older Apple JSON preserves the verified original row even after the progress preview becomes empty. Skip ambiguous legacy matches with an import summary and continue with unrelated entries.
 
 - Library long-press actions close on pause and stay closed during predictive Back, including a cancelled gesture after a widget deep link. Preserve pending document picker results.
 - Standalone seasons display and search by series and season name. Preserve the raw title for export. On the single favorite widget, lay out the title, viewing status and synopsis vertically even with multiline text or large fonts.

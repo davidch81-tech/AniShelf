@@ -826,6 +826,12 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val message = buildString {
                     append("已导入 ${summary.imported} 条")
+                    if (summary.preservedAppleEntries > 0) {
+                        append("，${summary.preservedAppleEntries} 条已存在，保留原记录")
+                    }
+                    if (summary.ambiguousAppleEntries > 0) {
+                        append("，${summary.ambiguousAppleEntries} 条可能重复，已跳过，请核对现有记录")
+                    }
                     if (payload.scoreScale == null && payload.entries.any { it.animeType != "movie" } &&
                         payload.entries.none { it.androidSeasonProgress != null || it.androidCurrentEpisode != null }
                     ) append("。文件不含分集进度，可在备份与恢复中选择原始 Apple .mallib 补回。")
