@@ -602,7 +602,7 @@ class TmdbClient(
         val data = get("${if (isMovie) "movie" else "tv"}/$id", mapOf("language" to languageProvider()))
         return data.str("homepage")?.let { value ->
             runCatching { value.toHttpUrl() }.getOrNull()?.takeIf {
-                it.scheme in setOf("https", "http") && it.username.isEmpty() && it.password.isEmpty()
+                it.isHttps && it.username.isEmpty() && it.password.isEmpty()
             }?.toString()
         }
     }

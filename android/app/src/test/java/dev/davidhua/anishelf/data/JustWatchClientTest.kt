@@ -25,6 +25,8 @@ class JustWatchClientTest {
                     {"standardWebURL":"https://www.disneyplus.com/browse/entity-fixture",
                      "package":{"clearName":"Disney Plus"}},
                     {"standardWebURL":"https://www.netflix.com/title/123","package":{"clearName":"Netflix"}},
+                    {"standardWebURL":"https://crunchyroll.pxf.io/xk92Nv?u=https%3A%2F%2Fwww.crunchyroll.com%2Fwatch%2FGE00324920ARSA",
+                     "package":{"clearName":"Crunchyroll"}},
                     {"standardWebURL":"javascript:alert(1)","package":{"clearName":"Invalid"}},
                     {"standardWebURL":"https://user:password@example.com/","package":{"clearName":"Invalid user"}}
                 ]
@@ -35,7 +37,8 @@ class JustWatchClientTest {
         val client = JustWatchClient()
         assertEquals(
             mapOf("disney plus" to "https://www.disneyplus.com/browse/entity-fixture",
-                "netflix" to "https://www.netflix.com/title/123"),
+                "netflix" to "https://www.netflix.com/title/123",
+                "crunchyroll" to "https://www.crunchyroll.com/watch/GE00324920ARSA"),
             client.parseLinks(response(), 278196, movie = false),
         )
         assertTrue(client.parseLinks(response(id = 8), 278196, false).isEmpty())

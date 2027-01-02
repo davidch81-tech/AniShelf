@@ -82,6 +82,7 @@ fun EpisodeDetailScreen(
     val notes by vm.notes.collectAsStateWithLifecycle()
     val favorites by vm.favorites.collectAsStateWithLifecycle()
     val credits by vm.credits.collectAsStateWithLifecycle()
+    val spoilerProtection by vm.spoilerProtection.collectAsStateWithLifecycle()
     val haptics = rememberHaptics()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -157,7 +158,7 @@ fun EpisodeDetailScreen(
                         season = vm.season,
                         note = note,
                         credits = credits[episode.number],
-                        hideOverviewByDefault = vm.spoilerProtection && watch?.watched(episode.number) != true,
+                        hideOverviewByDefault = spoilerProtection && watch?.watched(episode.number) != true,
                         onOpenNotebook = { onOpenNotebook(episode.number) },
                         recap = {
                             val seasonWatch = watch

@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
 class EpisodeDetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewModel(app) {
     private val container = (app as AniShelfApp).container
     private val repository = container.repository
-    internal val spoilerProtection: Boolean get() = container.prefs.episodeSpoilerProtection
+    internal val spoilerProtection = container.episodeSpoilerProtection.asStateFlow()
     private val entryId: Long = state.get<Long>("id") ?: 0L
     val season: Int = state.get<Int>("season") ?: 1
     val number: Int = state.get<Int>("number") ?: 1

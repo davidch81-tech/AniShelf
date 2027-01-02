@@ -10,9 +10,9 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
 import okhttp3.*
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import dev.davidhua.anishelf.officialProviderUrl
 
 internal class JustWatchClient(
     private val http: OkHttpClient = OkHttpClient.Builder().callTimeout(5, TimeUnit.SECONDS).build(),
@@ -118,10 +118,9 @@ internal class JustWatchClient(
             val provider = offer["package"] as? JsonObject ?: continue
             val name = (provider["clearName"] as? JsonPrimitive)?.contentOrNull?.trim()
                 ?.takeIf(String::isNotBlank) ?: continue
-            val url = (offer["standardWebURL"] as? JsonPrimitive)?.contentOrNull?.toHttpUrlOrNull()
-                ?.takeIf { it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.port == 443 }
-                ?: continue
-            links.putIfAbsent(name.lowercase(Locale.ROOT), url.toString())
+            val url = (offer["standardWebURL"] as? JsonPrimitive)?.contentOrNull
+                ?.let(::officialProviderUrl) ?: continue
+            links.putIfAbsent(name.lowercase(Locale.ROOT), url)
         }
         return links
     }
