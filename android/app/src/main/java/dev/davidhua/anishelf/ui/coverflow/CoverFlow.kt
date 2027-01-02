@@ -205,7 +205,7 @@ fun CoverFlow(
                 }
                 .clearAndSetSemantics {
                     val entry = entries.getOrNull(center) ?: return@clearAndSetSemantics
-                    contentDescription = entry.title
+                    contentDescription = entry.displayTitle
                     stateDescription = "第 ${center + 1} 部，共 ${entries.size} 部"
                     onClick(label = "打开作品") {
                         if (landscape) focusedEntry = entry else currentOnOpenEntry(entry.id)
@@ -389,7 +389,7 @@ private fun CoverCard(
                     .clip(posterShape)
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh),
             ) {
-                PosterImage(entry, width = 780, description = entry.title)
+                PosterImage(entry, width = 780, description = entry.displayTitle)
             }
         }
         Spacer(modifier = Modifier.height(gap))
@@ -433,7 +433,7 @@ private fun CoverCaption(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = entry.title,
+            text = entry.displayTitle,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 2,
@@ -523,12 +523,12 @@ private fun LandscapeFocusedView(
                     .clip(RoundedCornerShape(12.dp)),
             ) {
                 // 复用 CoverCard 已加载的同一 URL/尺寸，避免聚焦态二次解码黑一下
-                PosterImage(entry, width = 780, description = entry.title)
+                PosterImage(entry, width = 780, description = entry.displayTitle)
             }
             Spacer(modifier = Modifier.width(32.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = entry.title,
+                    text = entry.displayTitle,
                     style = MaterialTheme.typography.headlineMedium,
                     color = MaterialTheme.colorScheme.onBackground,
                     maxLines = 2,

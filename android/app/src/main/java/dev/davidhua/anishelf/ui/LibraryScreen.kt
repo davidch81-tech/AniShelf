@@ -85,6 +85,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidhua.anishelf.data.EntryEntity
 
+@Composable
+internal fun rememberLibraryMenu(): androidx.compose.runtime.MutableState<Long?> {
+    val menu = remember { mutableStateOf<Long?>(null) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_PAUSE) {
+        menu.value = null
+    }
+    return menu
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LibraryScreen(
@@ -99,7 +108,8 @@ internal fun LibraryScreen(
 ) {
     val snapshot by vm.visibleEntries.collectAsStateWithLifecycle()
     val entries = snapshot.orEmpty()
-    var actionEntryId by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Long?>(null) }
+    // A predictive back preview can compose the Library before the detail route is popped.
+    var actionEntryId by rememberLibraryMenu()
     val query by vm.query.collectAsStateWithLifecycle()
     val statusFilters by vm.statusFilters.collectAsStateWithLifecycle()
     val typeFilters by vm.typeFilters.collectAsStateWithLifecycle()
@@ -277,7 +287,7 @@ private fun GlassHeader(
     onOpenNotebook: () -> Unit,
 ) {
     val haptics = rememberHaptics()
-    var filterOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    var filterOpen by remember { mutableStateOf(false) }
     val active = statusFilters.size + typeFilters.size
     val colors = MaterialTheme.colorScheme
 
@@ -548,7 +558,7 @@ private fun ListRow(entry: EntryEntity, onClick: () -> Unit, onLongClick: () -> 
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = entry.title,
+                    text = entry.displayTitle,
                     style = MaterialTheme.typography.titleMedium,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

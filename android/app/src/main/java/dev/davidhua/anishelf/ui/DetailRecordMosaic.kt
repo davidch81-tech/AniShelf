@@ -256,7 +256,7 @@ internal fun DetailRecordMosaic(
         }
     }
     if (confirmRemoveReminder) {
-        RemoveReminderDialog(item.title, onDismiss = { confirmRemoveReminder = false }) {
+        RemoveReminderDialog(item.displayTitle, onDismiss = { confirmRemoveReminder = false }) {
             vm.setAirReminder(false)
         }
     }

@@ -47,7 +47,8 @@ class WorkIdentityTest {
     }
 
     @Test fun rematchCannotChangeAnExistingIdOrNamespace() = runBlocking {
-        val id = save(work)
+        val review = "![photo](anishelf-image:" + "a".repeat(32) + ")"
+        val id = save(work.copy(notes = review, notesEditedAt = 100))
         val original = dao.getById(id)
         val remake = result.replace("782101", "782102")
         val movie = result.replace("tv", "movie")
@@ -59,7 +60,9 @@ class WorkIdentityTest {
         assertEquals("tv", row.mediaType)
         assertEquals(6, row.currentEpisode)
         assertTrue(row.favorite)
-        assertEquals("Original", row.notes)
+        assertEquals(review, row.notes)
+        assertEquals(100L, row.notesEditedAt)
+        assertTrue(review in db.episodeNoteDao().textsWithImages())
     }
 
     @Test fun matchingRequiresUniqueEvidenceAndAnUnclaimedScope() = runBlocking {

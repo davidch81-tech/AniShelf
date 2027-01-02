@@ -11,6 +11,8 @@ The interaction baseline is the 0.2.51 build (version code 95), with the compact
 
 ## Episode list
 
+- A standalone season exposes only its own season in the browser and picker, including when caches, deep links or the full TMDb directory mention another season. A whole series retains its full catalog. Keep historical notes for other seasons readable.
+
 - Preserve list, stills, and episode-number layouts. Search by episode number or title in the active season. Viewing status, favorites, and note filters remain independent of each other and work together. Preserve the selected layout and restore the relevant list position when returning from an episode.
 - The season progress card uses the compact height from batch-edit mode in both modes. Keep the season name and progress left aligned and allow the card to grow for large text. In browse mode, a dropdown and previous/next arrows complement the horizontal swipe. Boundaries disable the corresponding arrow. Batch selection locks season changes.
 - A swipe tracks the finger and commits the adjacent season when the pager settles. The list shows the new season from the top, with adjacent seasons preloaded where possible. Loading cached data or showing a floating back-to-top button must not briefly move the rows. An uncached or unavailable season needs a clear loading, retry, or empty state. The toolbar dropdown also changes seasons when the full card is hidden by a small viewport or the keyboard.
@@ -34,11 +36,21 @@ The interaction baseline is the 0.2.51 build (version code 95), with the compact
 
 ## Launch and data invariants
 
+- Resolve widget text insets at host density. Keep clock, date, title and status within their own bounds on preview, save, resize and subsequent background refreshes.
+- Apple JSON can carry optional per-season watched prefixes. When repairing an existing library from Apple data, require a unique same-viewing match, preserve all explicit Android watch overrides and never infer episodes from viewing status. A title discrepancy needs separate confirmation. Allow undo until another edit affects the repaired rows.
+- Reapplying an Apple archive after importing an older Apple JSON preserves the verified original row even after the progress preview becomes empty. Skip ambiguous legacy matches with an import summary and continue with unrelated entries.
+
+- Library long-press actions close on pause and stay closed during predictive Back, including a cancelled gesture after a widget deep link. Preserve pending document picker results.
+- Standalone seasons display and search by series and season name. Preserve the raw title for export. On the single favorite widget, lay out the title, viewing status and synopsis vertically even with multiline text or large fonts.
+- Settings can recover missing standalone seasons from the original Apple archive or iOS JSON. Require a preview, explicit selection and a matching legacy collision. Never overwrite current user content. Offer a contaminated progress prefix separately, preserving dated overrides. Reject stale plans and refuse undo after intervening edits to affected records.
+
 - Category, Schedule, Notebook, and Search launcher shortcuts open their destinations on cold and warm starts. Back returns to the existing Library. The Library tab must not restore the destination it just left. A series card in the Watching widget opens its active season browser with work detail on Back. Keep the +1 action and the empty-widget Library fallback.
 - A viewing mark changes only the addressed work, season, and episode. Preserve nonsequential marks, specials, separate favorites, and existing note associations. Keep Android backup compatibility, legacy progress restoration, completion confirmation, and undo semantics.
 - Preserve portrait and compact layouts, light and dark themes, larger text, and accessibility actions for gesture-only interactions.
 
 ## Search and collection management
+
+- If a season premiere was stored one day early, offer explicit correction only when the series, season number and season ID agree and the corrected group passes full verification. Recheck in the write transaction.
 
 - Keep same-title editions separate. Match by media type, positive TMDb ID and whole-work or season scope. A conflicting match, release date or season identity must leave existing user data intact. A missing ID cannot authorize a title-based restore.
 - Before removing a linked work in Search, verify the full remote premiere or release date and the relevant TMDb season records. Picker placeholders cannot authorize removal. Whole-work removal requires a complete TMDb season directory for every whole-TV identity, including a legacy movie-typed row linked to a TV series. In the transaction, match the entire current group by media type, TMDb ID, row IDs and identities against the confirmation.

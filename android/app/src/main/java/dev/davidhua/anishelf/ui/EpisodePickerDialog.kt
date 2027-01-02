@@ -96,7 +96,7 @@ internal fun EpisodePickerDialog(
     }
     val watch = remember(entry, number, watchRows) { watchRows?.let { entry.watchFor(number, it) } }
 
-    val catalogId = entry.tmdbId?.takeUnless { entry.isTmdbMovie || entry.animeType == "movie" }
+    val catalogId = entry.tmdbId?.takeIf { !entry.isTmdbMovie && entry.animeType == "series" }
     var catalogAttempts by remember(catalogId) { mutableIntStateOf(0) }
     var catalogFailure by remember(catalogId) { mutableStateOf<String?>(null) }
     if (catalogId != null) {

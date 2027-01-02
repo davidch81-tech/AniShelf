@@ -65,7 +65,7 @@ internal fun AddCategoryEntriesSheet(
 ) {
     CategorySelectionSheet(
         title = "从资料库添加",
-        options = available?.map { SelectionOption(it.id, it.title, it) },
+        options = available?.map { SelectionOption(it.id, it.displayTitle, it) },
         emptyMessage = "没有可添加的作品。",
         searchable = true,
         onDismiss = onDismiss,

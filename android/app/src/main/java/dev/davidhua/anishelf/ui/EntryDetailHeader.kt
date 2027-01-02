@@ -105,7 +105,7 @@ internal fun DetailHeroArtwork(
             }
         }
         val hero = backdropUrl(item.backdropPath) ?: posterUrl(item.posterPath, 780)
-        Artwork(hero, artworkModifier, title = item.title, description = "作品剧照")
+        Artwork(hero, artworkModifier, title = item.displayTitle, description = "作品剧照")
         Box(
             modifier = Modifier
                 .fillMaxSize()

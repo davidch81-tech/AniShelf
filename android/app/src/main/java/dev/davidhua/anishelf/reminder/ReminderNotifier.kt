@@ -52,7 +52,7 @@ object ReminderNotifier {
         if (!entry.wantsAiringReminder()) return
 
         val body = buildString {
-            append(entry.title)
+            append(entry.displayTitle)
             append(" · 第 ").append(premiere.season).append(" 季")
             append(" · 第 ").append(premiere.number).append(" 集")
             append(" · ")
@@ -102,7 +102,7 @@ object ReminderNotifier {
         ensureChannel(context)
         due.forEach { entry ->
             val text = buildString {
-                append(entry.title)
+                append(entry.displayTitle)
                 entry.nextAirSeason?.let { append(" 第 ").append(it).append(" 季") }
                 entry.nextAirEpisode?.let { append(" 第 ").append(it).append(" 集") }
                 append(" 今天播出")

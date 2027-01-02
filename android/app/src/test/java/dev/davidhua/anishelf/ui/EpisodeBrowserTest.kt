@@ -176,4 +176,18 @@ class EpisodeBrowserTest {
         assertNull(manualWatchRange("1", Int.MAX_VALUE.toString()))
         assertEquals(Int.MAX_VALUE..Int.MAX_VALUE, manualWatchRange(Int.MAX_VALUE.toString(), ""))
     }
+
+    @Test fun standaloneSeasonNeverOffersUnownedCachedOrRequestedSeasons() {
+        val own = EntryEntity(dedupeKey = "standalone", title = "S2", animeType = "season", seasonNumber = 2,
+            seasonsJson = """[{"seasonNumber":1,"name":"S1","episodeCount":26},
+                {"seasonNumber":2,"name":"S2","episodeCount":7},{"seasonNumber":3,"name":"S3","episodeCount":11}]""")
+        val cached = listOf(EpisodeInfo(1, 3, "Other"), EpisodeInfo(1, 4, "Later"))
+        val seasons = episodeSeasons(own, cached, initialSeason = 3)
+        assertEquals(2, seasons.single().seasonNumber)
+        assertEquals(7, seasons.single().episodeCount)
+        assertTrue(adjacentSeasons(seasons.map { it.seasonNumber }, 0).isEmpty())
+        assertEquals(0, episodeSeasons(own.copy(seasonNumber = 0), cached).single().seasonNumber)
+        assertEquals(listOf(1, 2, 3, 4), episodeSeasons(own.copy(animeType = "series", seasonNumber = null),
+            cached).map { it.seasonNumber })
+    }
 }

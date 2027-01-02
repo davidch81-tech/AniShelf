@@ -91,6 +91,19 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
 
     private fun pixels(dp: Int) = (density * dp).roundToInt()
 
+    // A host can reinflate RemoteViews at a different display density after saving
+    // or refreshing artwork. Keep distances in dp until the host lays out each row.
+    private fun RemoteViews.insets(id: Int, left: Int, top: Int, right: Int, bottom: Int) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            setViewLayoutMargin(id, RemoteViews.MARGIN_LEFT, left.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
+            setViewLayoutMargin(id, RemoteViews.MARGIN_TOP, top.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
+            setViewLayoutMargin(id, RemoteViews.MARGIN_RIGHT, right.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
+            setViewLayoutMargin(id, RemoteViews.MARGIN_BOTTOM, bottom.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
+        } else {
+            setViewPadding(id, pixels(left), pixels(top), pixels(right), pixels(bottom))
+        }
+    }
+
     private suspend fun posterTile(
         id: Int, kind: Kind, options: Options, bounds: Bounds, card: Card, index: Int, width: Int, available: Int
     ): RemoteViews {
@@ -165,8 +178,8 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
         return RemoteViews(app.packageName, R.layout.widget_poster).apply {
             setImageViewBitmap(R.id.widget_art, image)
             setViewPadding(R.id.widget_row, 0, pixels(layout.top), 0, pixels(layout.bottom))
-            setViewPadding(R.id.widget_body, pixels(10), 0, pixels(10), pixels(layout.captionPadding))
-            setTextViewText(R.id.widget_title, card.entry.title)
+            insets(R.id.widget_body, 10, 0, 10, layout.captionPadding)
+            setTextViewText(R.id.widget_title, card.entry.displayTitle)
             setTextViewText(R.id.widget_sub, info)
             setTextColor(R.id.widget_title, ink)
             setTextColor(R.id.widget_sub, ink)
@@ -183,7 +196,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
                     fitTime(face.time, width - 30f, 18f * textScale))
             }
             val season = card.watchSeasonTarget.takeIf { kind == Kind.Watch }
-            setContentDescription(R.id.widget_body, listOfNotNull(card.entry.title,
+            setContentDescription(R.id.widget_body, listOfNotNull(card.entry.displayTitle,
                 card.time.takeIf { kind == Kind.Next }, card.detail, card.watchStepLabel,
                 "打开分集列表".takeIf { season != null }).filter { it.isNotBlank() }.joinToString("，"))
             setOnClickPendingIntent(R.id.widget_body, app.openEntry(card, id, index, season))
@@ -194,7 +207,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
                 setTextColor(R.id.widget_action, palette.onPrimary.toArgb())
                 setTextViewText(R.id.widget_action, "+1")
                 val verb = if (card.fillsGap) "确认补看" else "标记已看"
-                setContentDescription(R.id.widget_action, "${card.entry.title}，$verb，第${card.next}集")
+                setContentDescription(R.id.widget_action, "${card.entry.displayTitle}，$verb，第${card.next}集")
                 setOnClickPendingIntent(R.id.widget_action, app.widgetAction(id, card, false))
             }
         }
@@ -328,7 +341,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
         }
         val views = RemoteViews(app.packageName, layout)
         views.setImageViewBitmap(R.id.widget_art, image)
-        val title = card.entry.title
+        val title = card.entry.displayTitle
         val episodeDetail = card.episodeLabel(compact = false)
         val detail = when {
             kind == Kind.Next && narrow -> card.time.replace('\n', ' ') + "\n" + episodeDetail
@@ -348,8 +361,8 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
             compactAction -> 33
             else -> 1
         }
-        views.setViewPadding(R.id.widget_body, pixels(if (card.swapGroup) 55 else padding + inset + coverWidth),
-            pixels(topPadding), pixels(right + trailing), pixels(bottomPadding))
+        views.insets(R.id.widget_body, if (card.swapGroup) 55 else padding + inset + coverWidth,
+            topPadding, right + trailing, bottomPadding)
         views.setTextViewText(R.id.widget_title, title)
         views.setTextViewText(R.id.widget_sub, detail)
         val space = height / bounds.scale
@@ -365,9 +378,9 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
             views.setInt(R.id.widget_synopsis, "setMaxLines", lines)
         }
         if (kind == Kind.Next) {
-            val lines = if (space >= 90) 3 else if (space >= 55) 2 else 1
+            val lines = if (space >= 94) 3 else if (space >= 68) 2 else 1
             views.setInt(R.id.widget_sub, "setMaxLines", lines)
-            views.setContentDescription(R.id.widget_body, "${card.entry.title}，${card.time}，$episodeDetail")
+            views.setContentDescription(R.id.widget_body, "${card.entry.displayTitle}，${card.time}，$episodeDetail")
         }
         val titleLines = if (space >= 145 && !compactAction && !timed && kind != Kind.Next) 2 else 1
         views.setInt(R.id.widget_title, "setMaxLines", titleLines)
@@ -406,7 +419,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
             views.setTextViewText(R.id.widget_sub, line)
             views.setTextViewTextSize(R.id.widget_sub, TypedValue.COMPLEX_UNIT_DIP,
                 fitTime(line, available, preferredSize))
-            views.setContentDescription(R.id.widget_body, listOfNotNull(card.entry.title, card.detail,
+            views.setContentDescription(R.id.widget_body, listOfNotNull(card.entry.displayTitle, card.detail,
                 card.watchStepLabel, if (season != null) "打开分集列表" else null).joinToString("，"))
         }
         if (split && !action) {
@@ -429,7 +442,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
             }
             views.setTextViewText(R.id.widget_action, if (split) "+1 集" else "+1")
             val verb = if (card.fillsGap) "确认补看" else "标记已看"
-            views.setContentDescription(R.id.widget_action, "${card.entry.title}，$verb，第${card.next}集")
+            views.setContentDescription(R.id.widget_action, "${card.entry.displayTitle}，$verb，第${card.next}集")
             views.setOnClickPendingIntent(R.id.widget_action, app.widgetAction(id, card, false))
         }
         return views
@@ -466,13 +479,13 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
         val factor = (diameter / 164f).coerceIn(.66f, 1.2f)
         val textScale = factor * bounds.scale.coerceIn(.9f, 1.15f)
         val innerWidth = diameter * .82f
-        val pad = pixels(((bounds.width - innerWidth) / 2f).roundToInt())
+        val pad = ((bounds.width - innerWidth) / 2f).roundToInt()
         val dx = pixels(((bounds.width - diameter) / 2).roundToInt())
         val dy = pixels(((bounds.height - diameter) / 2).roundToInt())
         setViewPadding(R.id.widget_page_anchor, dx, dy, dx, 0)
         showPage(id, card, chip, chipInk)
         val smallPage = card.page != null && diameter < 148
-        setViewPadding(R.id.widget_body, pad, if (smallPage) pixels(10) else 0, pad, 0)
+        insets(R.id.widget_body, pad, if (smallPage) 10 else 0, pad, 0)
         if (smallPage) {
             val side = pixels(4)
             setViewPadding(R.id.widget_badge, side, pixels(2), side, pixels(2))
@@ -502,7 +515,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
     ): RemoteViews = RemoteViews(app.packageName, R.layout.widget_feature).apply {
         val width = bounds.width
         val scale = bounds.scale.coerceAtLeast(1f)
-        val inset = if (footer > 0) 22 else if (width < 148) 8 else 12
+        val inset = if (footer > 0) 19 else if (width < 148) 8 else 12
         val available = (width - 2 * inset).coerceAtLeast(80)
         val compactHeader = available < 132 || scale > 1.2f
         val space = (bounds.height - footer - inset * 2) / scale
@@ -512,9 +525,13 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
         val summary = if (air || bounds.compact) null else card.synopsis()
         setImageViewBitmap(R.id.widget_art, image)
         setOnClickPendingIntent(R.id.widget_row, app.openEntry(card, id, 0))
+        // RemoteViews can be reapplied to the same layout after a resize.
+        setViewVisibility(R.id.widget_footer_text, View.GONE)
+        setViewVisibility(R.id.widget_synopsis, View.GONE)
+        setInt(R.id.widget_title, "setMaxLines", 1)
         if (soft) {
             val label = card.displayDay()
-            setViewPadding(R.id.widget_header, 0, pixels(2), pixels(8), 0)
+            insets(R.id.widget_header, 0, 6, 10, 0)
             setViewVisibility(R.id.widget_badge, View.GONE)
             setViewVisibility(R.id.widget_soft_date, View.VISIBLE)
             setTextViewText(R.id.widget_soft_date, label)
@@ -523,14 +540,12 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
             setTextViewText(R.id.widget_time, time)
             val short = bounds.height < 136
             val size = fitTime(time, width - 32f, if (short) 16f else minOf(25f, 22f * scale))
-            val dateTop = if (short) 33 else (size * 1.25f + 14).roundToInt().coerceAtLeast(32)
-            setViewPadding(R.id.widget_soft_date_slot, pixels(11), pixels(dateTop), 0, 0)
             setTextViewTextSize(R.id.widget_time, TypedValue.COMPLEX_UNIT_DIP, size)
             setTextViewTextSize(R.id.widget_soft_date, TypedValue.COMPLEX_UNIT_DIP, if (width < 145) 10f else 11f)
-            setContentDescription(R.id.widget_row, "${card.entry.title}，$label $time，${card.episodeLabel(false)}")
+            setContentDescription(R.id.widget_row, "${card.entry.displayTitle}，$label $time，${card.episodeLabel(false)}")
             showPage(id, card, chip, chipInk)
         } else if (air) {
-            setViewPadding(R.id.widget_header, pixels(inset), pixels(inset - 2), pixels(inset), 0)
+            insets(R.id.widget_header, inset, inset - 2, inset, 0)
             setTextViewText(R.id.widget_badge, day)
             val tight = compactHeader || time.length > 5
             if (tight) {
@@ -540,27 +555,28 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
             setInt(R.id.widget_chip_background, "setColorFilter", chip)
             setTextColor(R.id.widget_time, chipInk)
             setTextViewText(R.id.widget_time, time)
-            val pad = if (tight) 4 else 8
-            val labelWidth = (if (day.contains('/')) 33 else 24) + pad * 2
-            val size = fitTime(time, available - labelWidth - pad * 2 - 3f, minOf(25f, 22f * scale))
+            val labelWidth = (if (day.contains('/')) 33 else 24) + (if (tight) 8 else 16)
+            val size = fitTime(time, available - labelWidth - 19f, minOf(25f, 22f * scale))
             setTextViewTextSize(R.id.widget_time, TypedValue.COMPLEX_UNIT_DIP, size)
-            setViewPadding(R.id.widget_time, pixels(pad), pixels(4), pixels(pad), pixels(4))
-            setContentDescription(R.id.widget_row, "${card.entry.title}，$day $time，${card.episodeLabel(false)}")
+            setContentDescription(R.id.widget_row, "${card.entry.displayTitle}，$day $time，${card.episodeLabel(false)}")
         } else {
             setViewVisibility(R.id.widget_header, View.GONE)
             if (card.canSwapWork) showSwap(id, card, chip, chipInk)
             if (footer > 0) {
                 setViewVisibility(R.id.widget_footer_text, View.VISIBLE)
-                setViewPadding(R.id.widget_footer_text, pixels(16), 0, pixels(16), pixels(12))
+                if (Build.VERSION.SDK_INT >= 31) {
+                    setViewLayoutHeight(R.id.widget_footer_text, footer.toFloat(), TypedValue.COMPLEX_UNIT_DIP)
+                }
                 setTextViewText(R.id.widget_footer_text, summary)
                 setTextColor(R.id.widget_footer_text, surfaceInk)
-                setInt(R.id.widget_footer_text, "setMaxLines", ((footer - 18) / (19 * scale)).toInt().coerceIn(1, 5))
+                setInt(R.id.widget_footer_text, "setMaxLines", ((footer - 20) / (20 * scale)).toInt().coerceIn(1, 5))
             }
         }
         val paged = soft && card.page != null
-        setViewPadding(R.id.widget_body, pixels(inset + 1), 0, pixels(if (paged) 48 else inset + 1),
-            pixels(if (paged) 19 else if (footer > 0) footer + 12 else inset + 1))
-        setTextViewText(R.id.widget_title, card.entry.title)
+        insets(R.id.widget_body, inset + 1, 0, if (paged) 50 else inset + 1,
+            if (paged) 21 else if (footer > 0) 0 else inset + 1)
+        setTextViewText(R.id.widget_title, card.entry.displayTitle)
+        insets(R.id.widget_sub, 0, 4, 0, if (footer > 0) 12 else 0)
         setTextViewText(R.id.widget_sub, subtitle)
         setTextColor(R.id.widget_title, ink)
         setTextColor(R.id.widget_sub, ink)
@@ -571,7 +587,7 @@ internal class WidgetRenderer(private val app: AniShelfApp) {
             val textScale = scale.coerceAtMost(if (short) 1f else 1.15f)
             setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_DIP, titleDp * textScale)
             setTextViewTextSize(R.id.widget_sub, TypedValue.COMPLEX_UNIT_DIP, (if (short) 10f else 12f) * textScale)
-            if (paged && bounds.height >= 166 && scale <= 1.1f) setInt(R.id.widget_title, "setMaxLines", 2)
+            if (paged && bounds.height >= 170 && scale <= 1.1f) setInt(R.id.widget_title, "setMaxLines", 2)
         } else setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, titleSize)
         if (space >= (if (bounds.compact) 120 else 175) && !air && (summary == null || footer > 0 || space >= 225)) {
             setInt(R.id.widget_title, "setMaxLines", 2)

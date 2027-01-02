@@ -235,10 +235,12 @@ fun NotebookScreen(
     val episodeInfo = remember(episodes) { episodes.associateBy { NotePage(it.seasonNumber, it.number) } }
     val titles = remember(episodes) { episodes.associate { NotePage(it.seasonNumber, it.number) to it.title } }
     val declared = remember(entry?.seasonsJson) { entry?.let(MetadataCodec::seasons).orEmpty() }
-    val baseSeason = entry?.seasonNumber?.takeIf { it > 0 } ?: 1
-    val seasons = (declared.map { it.seasonNumber } + episodes.map { it.seasonNumber } +
-        saved.keys.filter { it.episode > 0 }.map { it.season } + listOfNotNull(baseSeason, initialSeason))
-        .filter { it >= 0 }.distinct().sorted()
+    val baseSeason = entry?.seasonNumber?.takeIf { it >= 0 } ?: 1
+    val ownedNotes = saved.keys.filter { it.episode > 0 }.map { it.season }
+    // Keep old out-of-scope notes reachable without exposing the entire TMDb catalog.
+    val catalog = if (entry?.animeType == "season") emptyList() else
+        declared.map { it.seasonNumber } + episodes.map { it.seasonNumber } + listOfNotNull(initialSeason)
+    val seasons = (catalog + ownedNotes + baseSeason).filter { it >= 0 }.distinct().sorted()
     val notedEpisodes = saved.keys.filter { it.episode > 0 }
         .groupBy({ it.season }, { it.episode }).mapValues { (_, numbers) -> numbers.toSet() }
     LaunchedEffect(entry?.tmdbId, season, episode, notedEpisodes) {
@@ -407,7 +409,7 @@ fun NotebookScreen(
     val pageHeader: @Composable () -> Unit = {
         if (entry != null) {
             if (!editing) Text(
-                entry.title,
+                entry.displayTitle,
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp).semantics { heading() },
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 2,
@@ -473,7 +475,7 @@ fun NotebookScreen(
                     Column {
                         Text(if (editing) "编辑笔记" else "笔记本")
                         if (editing && entry != null) {
-                            Text(entry.title, style = MaterialTheme.typography.bodySmall,
+                            Text(entry.displayTitle, style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
@@ -712,7 +714,7 @@ fun NotebookScreen(
                             val key = visiblePages[index]
                             val editedAt = if (key.episode == 0) entry.notesEditedAt else
                                 knownNotes.firstOrNull { it.seasonNumber == key.season && it.episodeNumber == key.episode }?.updatedAt
-                            val note = LibraryNote(entry.id, entry.title, key.season, key.episode,
+                            val note = LibraryNote(entry.id, entry.displayTitle, key.season, key.episode,
                                 saved.getValue(key), entry.posterPath, editedAt, entry.backdropPath)
                             EpisodeNoteCard(
                                 JournalNote(note, episodeInfo[key]),

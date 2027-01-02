@@ -63,7 +63,7 @@ internal data class SearchInput(
     fun matches(entry: EntryEntity): Boolean {
         val movie = entry.searchMediaType == "movie"
         if (type == SearchType.MOVIE && !movie || type == SearchType.SERIES && movie) return false
-        val matched = entry.title.contains(query, ignoreCase = true) ||
+        val matched = entry.title.contains(query, ignoreCase = true) || entry.displayTitle.contains(query, ignoreCase = true) ||
             entry.parentTitle?.contains(query, ignoreCase = true) == true ||
             entry.overview?.contains(query, ignoreCase = true) == true
         if (!matched) return false
@@ -232,6 +232,22 @@ class SearchHubViewModel(app: Application) : AndroidViewModel(app) {
     val addStates = repository.observeEntries()
         .map(::searchAddStates)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
+    internal fun correctDates(details: CollectionDetails, entries: List<EntryEntity>) {
+        if (!_adding.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                repository.correctSeasonDates(details.parent, entries)
+                _events.emit("首播日已校正")
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                _events.emit("资料已变化，请重新打开管理核对。")
+            } finally {
+                _adding.value = false
+            }
+        }
+    }
 
     internal fun remove(confirmed: List<EntryEntity>, parent: WorkIdentity? = null, season: Int? = null) {
         if (confirmed.isEmpty() || !_adding.compareAndSet(false, true)) return

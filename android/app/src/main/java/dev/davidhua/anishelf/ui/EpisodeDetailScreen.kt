@@ -241,7 +241,7 @@ private fun EpisodePage(
     ) {
         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 16.dp)) {
             Text(
-                text = "${entry?.title.orEmpty()}  ›  第 $season 季",
+                text = "${entry?.seriesTitle.orEmpty()}  ›  第 $season 季",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
             )

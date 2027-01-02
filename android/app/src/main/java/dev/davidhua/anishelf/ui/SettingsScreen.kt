@@ -178,6 +178,26 @@ fun SettingsScreen(
             result.data?.data?.let(vm::importLibrary)
         }
     }
+    val repairPlan by vm.repairPlan.collectAsStateWithLifecycle()
+    val canUndoRepair by vm.canUndoRepair.collectAsStateWithLifecycle()
+    var undoRepair by remember { mutableStateOf(false) }
+    val pickRepair = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(vm::previewRepair)
+    }
+    val pickProgress = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri?.let(vm::previewProgress)
+    }
+    repairPlan?.let { plan ->
+        RepairDialogs(vm, plan, busy != null)
+    }
+    if (undoRepair) {
+        ConfirmAction(
+            title = "撤销上次修复？",
+            message = "将还原上次修复前的进度和资料，并移除该次补回的条目。受影响条目如有新改动，撤销会停止。",
+            action = "撤销修复", enabled = busy == null,
+            onDismiss = { undoRepair = false }, onConfirm = vm::undoRepair,
+        )
+    }
     var exportFormat by rememberSaveable { mutableStateOf(LibraryExportFormat.JsonFile) }
     val exportLibrary = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == android.app.Activity.RESULT_OK) {
@@ -489,7 +509,7 @@ fun SettingsScreen(
                                         .minByOrNull { it.date }
                                     entry to next
                                 }.filter { (entry, next) -> entry.airReminder || next != null }
-                                .sortedWith(compareBy({ it.second?.date ?: LocalDate.MAX }, { it.first.title }))
+                                .sortedWith(compareBy({ it.second?.date ?: LocalDate.MAX }, { it.first.displayTitle }))
                                 .toList()
                         }
                         SettingsCard("提醒") {
@@ -502,7 +522,7 @@ fun SettingsScreen(
                                 if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(entry.title, style = MaterialTheme.typography.bodyLarge)
+                                        Text(entry.displayTitle, style = MaterialTheme.typography.bodyLarge)
                                         val date = next?.date
                                         val time = next?.atMillis?.let {
                                             Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault())
@@ -516,7 +536,7 @@ fun SettingsScreen(
                                         isSelected = { it == entry.airReminderLeadMinutes },
                                     ) { vm.setEntryReminderLead(entry.id, it) }
                                     IconButton(onClick = { removeReminder = entry }) {
-                                        Icon(Icons.Outlined.NotificationsOff, "移除 ${entry.title} 的提醒")
+                                        Icon(Icons.Outlined.NotificationsOff, "移除 ${entry.displayTitle} 的提醒")
                                     }
                                 }
                             }
@@ -612,6 +632,24 @@ fun SettingsScreen(
                     }
                     item {
                         SettingsCard("备份与恢复") {
+                            if (firstRunStep == null && entries.isNotEmpty()) {
+                                SettingAction("修复旧版单季", "选择原备份", enabled = busy == null) {
+                                    launchPicker(onFailure = { scope.launch { snackbar.showSnackbar("无法打开文件选择器") } }) {
+                                        pickRepair.launch(arrayOf("*/*"))
+                                    }
+                                }
+                                Hint("选用最初的 Apple .mallib 或 iOS JSON 预览缺失单季。仅修复勾选项，保留现有笔记、收藏和分类。优先使用 .mallib 核对进度和日期。")
+                                SettingAction("补回 iOS 分集进度", "选择原备份", enabled = busy == null) {
+                                    launchPicker(onFailure = { scope.launch { snackbar.showSnackbar("无法打开文件选择器") } }) {
+                                        pickProgress.launch(arrayOf("*/*"))
+                                    }
+                                }
+                                Hint("优先使用原始 Apple .mallib。只补回备份中明确记录的分集进度，保留当前逐集标记。旧版 iOS JSON 没有分集进度。")
+                                if (canUndoRepair) {
+                                    SettingAction("撤销上次修复", "撤销", enabled = busy == null) { undoRepair = true }
+                                }
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                            }
                             SettingAction("导入 Apple 的 .mallib 或 AniShelf JSON", "选择文件", enabled = busy == null) {
                                 haptics.tick()
                                 launchPicker(onFailure = { scope.launch { snackbar.showSnackbar("无法打开文件选择器") } }) {
@@ -695,7 +733,7 @@ fun SettingsScreen(
     }
 
     removeReminder?.let { entry ->
-        RemoveReminderDialog(entry.title, onDismiss = { removeReminder = null }) {
+        RemoveReminderDialog(entry.displayTitle, onDismiss = { removeReminder = null }) {
             vm.removeReminder(entry.id)
         }
     }

@@ -18,7 +18,7 @@ internal fun openShareChooser(context: Context, intent: Intent, title: String? =
 }
 
 internal fun shareTitle(context: Context, item: EntryEntity) {
-    val text = listOfNotNull(item.title, tmdbPageUrl(item)).joinToString("\n")
+    val text = listOfNotNull(item.displayTitle, tmdbPageUrl(item)).joinToString("\n")
     val intent = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
     try {
         openShareChooser(context, intent)

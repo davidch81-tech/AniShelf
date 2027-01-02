@@ -27,7 +27,7 @@ class NotebookSqlTest(unittest.TestCase):
             CREATE TABLE entries(id INTEGER PRIMARY KEY, notes TEXT, notesEditedAt INTEGER, updatedAt INTEGER,
                 score REAL, dateStarted TEXT, dateFinished TEXT, favorite INTEGER, tmdbId INTEGER, mediaType TEXT,
                 posterPath TEXT, matchConfidence REAL, metadataFetchedAt INTEGER, nextAirAtMillis INTEGER, notifiedAirDate TEXT);
-            INSERT INTO entries(id, notes, favorite) VALUES(1, '', 0);
+            INSERT INTO entries(id, notes, favorite, tmdbId) VALUES(1, '', 0, 42);
             CREATE TABLE episode_notes(entryId INTEGER, seasonNumber INTEGER, episodeNumber INTEGER,
                 text TEXT, updatedAt INTEGER, PRIMARY KEY(entryId, seasonNumber, episodeNumber));
             INSERT INTO episode_notes VALUES(1, 0, 2, 'note', 300);
@@ -40,8 +40,7 @@ class NotebookSqlTest(unittest.TestCase):
             "updateScore": dict(score=8),
             "updateDates": dict(started="2026-12-28", finished=None),
             "toggleFavorite": {},
-            "clearTmdbMatch": {},
-            "applyTmdbMatch": dict(tmdbId=42, mediaType="tv", posterPath=None, confidence=0.8),
+            # TMDb rematching now runs in a Room transaction covered by WorkIdentityTest.
             "markAiringNotified": dict(through=200),
             "markAirNotified": dict(airDate="2026-12-28"),
         }

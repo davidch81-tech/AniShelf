@@ -184,7 +184,7 @@ fun EntryDetailScreen(
                         }
                         item("attribution") { AttributionFooter() }
                     }
-                    DetailNavigationBar(item.title, scrollProgress, reduceMotion, onBack)
+                    DetailNavigationBar(item.displayTitle, scrollProgress, reduceMotion, onBack)
                 }
             }
         }
@@ -240,7 +240,7 @@ fun EntryDetailScreen(
 
         if (showDelete) {
             entry?.let { item ->
-                DeleteEntryDialog(item.title, onDismiss = { showDelete = false }) {
+                DeleteEntryDialog(item.displayTitle, onDismiss = { showDelete = false }) {
                     vm.delete(onBack)
                 }
             }
@@ -264,15 +264,15 @@ internal fun WorkTitle(item: EntryEntity, showLogo: Boolean, modifier: Modifier)
                 SubcomposeAsyncImage(
                     model = coil.request.ImageRequest.Builder(androidx.compose.ui.platform.LocalContext.current)
                         .data("https://image.tmdb.org/t/p/w500$logo").allowHardware(false).transformations(TrimTransparentTransformation()).build(),
-                    contentDescription = item.title,
+                    contentDescription = item.displayTitle,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp, max = maxLogoHeight).padding(8.dp),
                     contentScale = ContentScale.Fit,
                     onSuccess = { state -> paleLogo = logoUsesLightInk(state.result.drawable) },
-                    loading = { Text(item.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-                    error = { Text(item.title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    loading = { Text(item.displayTitle, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+                    error = { Text(item.displayTitle, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                 )
             }
-        } else Text(item.title, style = MaterialTheme.typography.titleLarge)
+        } else Text(item.displayTitle, style = MaterialTheme.typography.titleLarge)
     }
 }
 
@@ -465,7 +465,7 @@ private fun PersonWorksSheet(
                 }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(entry.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(entry.displayTitle, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
                         listOfNotNull(entry.year?.toString(), progressText(entry)).joinToString(" · "),
                         style = MaterialTheme.typography.labelSmall,

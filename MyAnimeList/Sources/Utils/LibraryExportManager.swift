@@ -74,6 +74,8 @@ struct LibraryExportRecord: Codable, Equatable {
     let score: Double?
     let favorite: Bool
     let notes: String
+    // Older JSON exports lack this field. Status alone cannot identify watched episodes.
+    let episodeProgress: [Int: Int]?
     let episodeNotes: [EpisodeNote]
     let bookmarkedEpisodes: [EpisodeNoteAnchor]
     let usingCustomPoster: Bool
@@ -116,6 +118,8 @@ struct LibraryExportRecord: Codable, Equatable {
         score = entry.entryScore?.value
         favorite = entry.favorite
         notes = entry.notes
+        let progress = entry.episodeProgressSummaries.map { ($0.seasonNumber, $0.watchedThroughEpisode) }
+        episodeProgress = progress.isEmpty ? nil : Dictionary(progress, uniquingKeysWith: max)
         episodeNotes = entry.episodeNotes.filter { !$0.isEmpty }
         bookmarkedEpisodes = entry.episodeBookmarks.filter(\.isBookmarked).map(\.anchor)
         usingCustomPoster = entry.usingCustomPoster

@@ -40,7 +40,7 @@ internal fun PosterImage(
     modifier: Modifier = Modifier,
     width: Int = 342,
     description: String? = null,
-) = PosterImage(entry.title, entry.posterPath, modifier, width, description)
+) = PosterImage(entry.displayTitle, entry.posterPath, modifier, width, description)
 
 @Composable
 internal fun PosterImage(
@@ -119,7 +119,7 @@ internal fun PosterCard(entry: EntryEntity, onClick: () -> Unit, onLongClick: ((
             PosterImage(entry)
         }
         Spacer(Modifier.height(6.dp))
-        Text(entry.title, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(entry.displayTitle, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Text(
             progressText(entry),
             style = MaterialTheme.typography.labelSmall,
