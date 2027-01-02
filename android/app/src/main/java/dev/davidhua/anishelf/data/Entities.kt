@@ -85,7 +85,12 @@ data class EntryEntity(
     val metadataLang: String? = null,
     val notifiedAirDate: String? = null,
     val metadataFetchedAt: Long? = null,
-)
+) {
+    val displayTitle: String
+        get() = if (animeType == "season") seasonDisplayTitle(title, parentTitle, seasonNumber) else title
+    val seriesTitle: String
+        get() = parentTitle?.takeIf { animeType == "season" && it.isNotBlank() } ?: title
+}
 
 @Serializable
 data class CreditCharacter(
@@ -162,7 +167,12 @@ data class LibraryNote(
     val posterPath: String? = null,
     val editedAt: Long? = null,
     val backdropPath: String? = null,
-)
+    val seriesName: String? = null,
+    val entrySeason: Int? = null,
+) {
+    val displayTitle: String
+        get() = seasonDisplayTitle(entryTitle, seriesName, entrySeason)
+}
 
 data class NotebookMetadata(val id: Long, val episodesJson: String?)
 
@@ -195,3 +205,21 @@ data class EpisodeCredits(
     val writers: List<EpisodeCreditPerson> = emptyList(),
     val directors: List<EpisodeCreditPerson> = emptyList(),
 )
+
+private val genericSeason = Regex("""(?:第\s*[零〇一二三四五六七八九十百两0-9]+\s*[季期]|(?:Season|S)\s*\d+|特别篇|Specials?)""", RegexOption.IGNORE_CASE)
+
+// Keep the original season name intact for backup, identity and matching.
+internal fun seasonDisplayTitle(raw: String, parent: String?, number: Int?): String {
+    val series = parent?.trim()?.takeIf { it.isNotEmpty() } ?: return raw
+    val name = raw.trim()
+    val label = when (number) {
+        null -> name
+        0 -> "特别篇"
+        else -> "第${number}季"
+    }
+    return when {
+        name.isEmpty() || name.equals(series, true) || genericSeason.matches(name) -> "$series $label".trim()
+        name.startsWith(series, true) -> name
+        else -> "$series · $name"
+    }
+}

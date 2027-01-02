@@ -52,8 +52,8 @@ internal fun EntryOpenPlatforms(
     onBack: (() -> Unit)? = null,
     onOpenUrl: (String) -> Unit,
 ) {
-    val searches = remember(entry.title) {
-        val query = Uri.encode(entry.title)
+    val searches = remember(entry.displayTitle) {
+        val query = Uri.encode(entry.displayTitle)
         listOf(
             "VidHub" to "vidhub://search?keyword=$query",
             "哔哩哔哩" to "bilibili://search?keyword=$query",
@@ -63,7 +63,7 @@ internal fun EntryOpenPlatforms(
     }
     EntrySheetHeading("打开", onBack)
     Text(
-        entry.title,
+        entry.displayTitle,
         modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -193,7 +193,7 @@ internal fun EntryMatchSheet(
             ) {
                 PosterImage(entry, Modifier.size(width = 64.dp, height = 96.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(entry.title, style = MaterialTheme.typography.titleMedium)
+                    Text(entry.displayTitle, style = MaterialTheme.typography.titleMedium)
                     Text(
                         entry.tmdbId?.let { "已匹配 TMDb · ID $it" } ?: "尚未匹配 TMDb",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

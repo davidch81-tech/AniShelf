@@ -242,7 +242,7 @@ private fun AniShelfApp.noteFooter(
     setInt(R.id.note_disc, "setColorFilter", accent.toArgb())
     setInt(R.id.note_pen, "setColorFilter", (if (latest) colors.onPrimary else colors.onSecondary).toArgb())
     setViewPadding(R.id.note_footer, px(16), footerPad, px(17), footerPad)
-    setTextViewText(R.id.note_title, note.entryTitle)
+    setTextViewText(R.id.note_title, note.displayTitle)
     val label = NotePage(note.seasonNumber, note.episodeNumber).label
     setTextViewText(R.id.note_page, if (slim) label.substringAfter(" · ") else label)
     val stamp = noteStamp(note.editedAt, ZonedDateTime.now(), container.clock.value.time)

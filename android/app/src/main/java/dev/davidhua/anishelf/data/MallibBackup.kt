@@ -118,6 +118,12 @@ internal object MallibBackup {
             }
         } else emptyMap()
 
+        val seasonParents = db.rawQuery(
+            "SELECT DISTINCT ZPARENTSERIESENTRY FROM ZANIMEENTRY WHERE ZONDISPLAY = 1 AND ZSEASONNUMBER IS NOT NULL",
+            null,
+        ).use { cursor ->
+            buildSet { while (cursor.moveToNext()) if (!cursor.isNull(0)) add(cursor.getLong(0)) }
+        }
         val entries = db.rawQuery("SELECT * FROM ZANIMEENTRY", null).use { cursor ->
             buildList {
                 while (cursor.moveToNext()) {
@@ -125,7 +131,10 @@ internal object MallibBackup {
                     if (title.isEmpty() || cursor.integer("ZONDISPLAY") == 0L) continue
                     val id = cursor.getLong(cursor.getColumnIndexOrThrow("Z_PK"))
                     val season = cursor.integer("ZSEASONNUMBER")?.toInt()
-                    val date = cursor.appleDate("ZONAIRDATE")?.take(10)
+                    val airTime = cursor.appleDate("ZONAIRDATE")
+                    val date = if (season != null || id in seasonParents) {
+                        airTime?.let { applePremiereDay(Instant.parse(it)) }
+                    } else airTime?.take(10)
                     val score = cursor.integer("ZSCORE")?.let {
                         it.toDouble() + if (cursor.integer("ZSCOREHASHALF") == 1L) 0.5 else 0.0
                     }
@@ -139,6 +148,7 @@ internal object MallibBackup {
                             else -> "series"
                         },
                         releaseDate = date,
+                        originalUtcDay = airTime?.take(10)?.takeUnless { it == date },
                         releaseYear = date?.take(4)?.toIntOrNull(),
                         tmdbId = cursor.integer(if (season == null) "ZTMDBID" else "ZPARENTSERIESID")
                             ?.toInt()?.takeIf { it > 0 },
@@ -200,4 +210,12 @@ private fun Cursor.integer(name: String): Long? = field(name)?.let(::getLong)
 private fun Cursor.blob(name: String): ByteArray? = field(name)?.let(::getBlob)
 private fun Cursor.appleDate(name: String): String? = field(name)?.let(::getDouble)?.let {
     Instant.ofEpochMilli((it * 1000).toLong() + AppleEpoch * 1000).toString()
+}
+
+// Apple stores a calendar premiere as local midnight. UTC midnight is already
+// canonical. Only roll forward an unambiguous east-of-UTC midnight, never a viewing timestamp.
+internal fun applePremiereDay(instant: Instant): String {
+    val utc = instant.atOffset(java.time.ZoneOffset.UTC)
+    val midnight = utc.hour > 12 && utc.minute == 0 && utc.second == 0 && utc.nano == 0
+    return utc.toLocalDate().plusDays(if (midnight) 1 else 0).toString()
 }

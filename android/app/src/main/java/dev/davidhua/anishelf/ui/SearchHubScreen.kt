@@ -53,6 +53,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.davidhua.anishelf.ui.theme.GroupedItemSpacing
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.davidhua.anishelf.data.correctedSeasonGroup
 import dev.davidhua.anishelf.data.EntryEntity
 import dev.davidhua.anishelf.data.SearchHit
 
@@ -197,7 +198,7 @@ fun SearchHubScreen(
                         LibraryResults(result.entries, { openEntry(it.id) }) { entry ->
                             val mediaType = entry.searchMediaType
                             val related = addStates[mediaType to entry.tmdbId]?.entries.orEmpty()
-                            val title = entry.parentTitle ?: entry.title
+                            val title = entry.seriesTitle
                             collection = SearchCollection(title, related.ifEmpty { listOf(entry) }, entry.collectionHit())
                         }
                     result is SearchResult.Remote && result.hits.isNotEmpty() -> TmdbResults(
@@ -239,6 +240,7 @@ fun SearchHubScreen(
                     adding = adding,
                     load = hit?.let { remote -> suspend { vm.collectionDetails(remote) } },
                     onDismiss = { collection = null },
+                    onCorrectDates = vm::correctDates,
                     onRemoveWhole = { details ->
                         val entries = state.entries
                         val label = if (state.movie) "取消加入电影" else "取消加入整部"
@@ -294,6 +296,7 @@ private fun CollectionSheet(
     adding: Boolean,
     load: (suspend () -> CollectionDetails)?,
     onDismiss: () -> Unit,
+    onCorrectDates: (CollectionDetails, List<EntryEntity>) -> Unit,
     onRemoveWhole: (CollectionDetails?) -> Unit,
     onRemoveSeason: (Int?, CollectionDetails?) -> Unit,
     onAdd: (SearchHit?, SeasonSummary?, () -> Unit) -> Unit,
@@ -324,6 +327,22 @@ private fun CollectionSheet(
     val verified = remember(details, state.entries, load == null) {
         if (load == null) state.entries.size == 1 else details?.verifiedFor(state.entries) == true
     }
+    val correction = remember(details, state.entries) {
+        details?.parent?.correctedSeasonGroup(state.entries)
+    }
+    var confirmDates by remember(details, state.entries) { mutableStateOf(false) }
+    if (confirmDates && correction != null) {
+        val changes = correction.filterNot { it in state.entries }.joinToString("\n") { updated ->
+            val old = state.entries.first { it.id == updated.id }
+            "第 ${updated.seasonNumber} 季 · ${old.releaseDate} → ${updated.releaseDate}（含缓存）"
+        }
+        ConfirmAction(
+            title = "按 TMDb 校正首播日？",
+            message = "$changes\n只修正日期和年份，不改变观看记录。",
+            action = "校正日期", enabled = !adding, onDismiss = { confirmDates = false },
+            onConfirm = { details?.let { onCorrectDates(it, state.entries) } },
+        )
+    }
     val choices = details?.choices.orEmpty().takeIf { state.canManageSeasons }.orEmpty()
     val saved = state.entries.filter { state.canManageSeasons && it.animeType == "season" }
         .groupBy { it.seasonNumber }
@@ -343,7 +362,10 @@ private fun CollectionSheet(
             }
             if (addFailed) item("failure") { SheetError("添加失败，请重试。") }
             if (conflicting || !verified && (details != null || load == null)) item("identity") {
-                SheetError("无法核对首播日期或季度资料，已暂停管理。请检查 TMDb 匹配。")
+                if (correction != null) {
+                    Text("作品和季 ID 一致，旧首播日与 TMDb 相差一天。")
+                    TextButton(enabled = !adding, onClick = { confirmDates = true }) { Text("核对并校正首播日") }
+                } else SheetError("无法核对首播日期或季度资料，已暂停管理。请检查 TMDb 匹配。")
             }
             if (state.entries.isNotEmpty() || load != null) {
                 item("series") {
@@ -677,7 +699,7 @@ private fun LibraryRow(
                     .align(if (overview == null) Alignment.CenterVertically else Alignment.Top),
             ) {
                 Text(
-                    text = entry.title,
+                    text = entry.displayTitle,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,

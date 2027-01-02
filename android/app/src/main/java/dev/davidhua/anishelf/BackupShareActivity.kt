@@ -23,6 +23,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.davidhua.anishelf.ui.LibraryViewModel
+import dev.davidhua.anishelf.ui.RepairDialogs
 import dev.davidhua.anishelf.ui.theme.AniShelfTheme
 
 /** Receives a backup from a file manager whose files may be missing from the system picker. */
@@ -44,11 +45,14 @@ class BackupShareActivity : ComponentActivity() {
             val accent by container.theme.accent.collectAsStateWithLifecycle()
             val busy by library.busy.collectAsStateWithLifecycle()
             val result by library.importResult.collectAsStateWithLifecycle()
+            val plan by library.repairPlan.collectAsStateWithLifecycle()
             val importing = result == null && busy != null
 
             AniShelfTheme(mode = mode, accentIndex = accent) {
                 Surface(Modifier.fillMaxSize()) {
-                    AlertDialog(
+                    val preview = plan
+                    if (preview != null) RepairDialogs(library, preview, importing)
+                    else AlertDialog(
                         onDismissRequest = { if (!importing) finish() },
                         title = { Text(stringResource(R.string.share_backup_title)) },
                         text = {

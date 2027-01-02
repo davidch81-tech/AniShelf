@@ -112,7 +112,7 @@ private enum class CaptionPosition(val label: String, val icon: ImageVector, val
 }
 
 internal fun shareCaption(entry: EntryEntity, fields: Set<ShareCaptionField>): List<String> = buildList {
-    add(entry.title)
+    add(entry.displayTitle)
     if (ShareCaptionField.Status in fields) add("观看状态 · ${WatchStatus.from(entry.watchStatus).label}")
     if (ShareCaptionField.Date in fields) {
         val dates = listOfNotNull(entry.dateStarted, entry.dateFinished)
@@ -190,7 +190,7 @@ internal fun EntryShareSheet(entry: EntryEntity, onDismiss: () -> Unit) {
                         file.outputStream().use { check(image.compress(Bitmap.CompressFormat.PNG, 100, it)) }
                     }
                     if (share) {
-                        sharePngImage(context, entry.title, file, "分享作品图片")
+                        sharePngImage(context, entry.displayTitle, file, "分享作品图片")
                     } else {
                         val fileName = "AniShelf-${UUID.randomUUID().toString().take(8)}.png"
                         saveShareImageToGallery(context, file, fileName)

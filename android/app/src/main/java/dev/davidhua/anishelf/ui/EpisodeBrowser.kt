@@ -57,7 +57,10 @@ internal fun episodeSeasons(
     val cached = episodes.map { it.seasonNumber }.distinct()
     val base = item.seasonNumber ?: 1
     val known = stored.map { it.seasonNumber } + cached + listOfNotNull(item.seasonNumber)
-    val numbers = (known.ifEmpty { listOf(base) } + listOfNotNull(initialSeason)).distinct()
+    // A standalone season owns its own progress and notes. TMDb's full directory is
+    // also cached for matching, and does not imply that its siblings were joined.
+    val numbers = if (item.animeType == "season") listOf(base)
+        else (known.ifEmpty { listOf(base) } + listOfNotNull(initialSeason)).distinct()
     return numbers.sorted().map { season ->
         val summary = stored.find { it.seasonNumber == season }
         val fallback = if (season == 0) "特别篇" else "第 ${season} 季"

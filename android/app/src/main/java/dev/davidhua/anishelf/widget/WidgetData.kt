@@ -167,7 +167,7 @@ internal fun List<Card>.airingPage(cursor: String?): Card? {
 internal data class AiringFace(val day: String, val time: String, val title: String, val episode: String)
 
 internal fun Card.airingFace() = AiringFace(
-    time.substringBefore('\n'), time.substringAfter('\n', "待定"), entry.title,
+    time.substringBefore('\n'), time.substringAfter('\n', "待定"), entry.displayTitle,
     episode?.let { "第${it}集" } ?: detail
 )
 
@@ -176,8 +176,10 @@ internal fun Card.episodeLabel(compact: Boolean): String {
     return listOfNotNull(number, episodeName?.takeIf(String::isNotBlank)).joinToString(" · ")
 }
 
+private val paragraphBreak = Regex("""[\r\n]+\s*""")
+
 internal fun Card.synopsis(): String? =
-    sequenceOf(entry.overview, entry.tagline).filterNotNull().map { it.trim() }.firstOrNull { it.isNotEmpty() }
+    sequenceOf(entry.overview, entry.tagline).filterNotNull().map { it.trim().replace(paragraphBreak, " ") }.firstOrNull { it.isNotEmpty() }
 
 private val dateLabel = DateTimeFormatter.ofPattern("M/d")
 

@@ -177,7 +177,7 @@ class LibraryRepository(
         val all = entries.getAllOnce()
         var matched = 0
         all.forEach { entry ->
-            val name = normalize(entry.title)
+            val name = normalize(entry.displayTitle)
             val hit = wanted.any { w -> name == w || (name.isNotEmpty() && (name.contains(w) || w.contains(name))) }
             if (hit) {
                 categories.addRef(EntryCategoryCrossRef(entry.id, categoryId))
@@ -588,7 +588,27 @@ class LibraryRepository(
 
     // ---------------------------------------------------------------- 导入
 
-    suspend fun importExport(text: String, onProgress: suspend (String) -> Unit = {}): ImportSummary {
+    private val repair = SeasonRepair(db)
+    internal val canUndoSeasonRepair = repair.canUndo
+    internal suspend fun previewAppleProgress(backup: AniShelfExport) = repair.previewProgress(backup)
+    internal suspend fun previewSeasonRepair(backup: AniShelfExport) = repair.preview(backup)
+    internal suspend fun applySeasonRepair(plan: SeasonRepairPlan, selection: Set<Int>) = withNotebookLock {
+        repair.apply(plan, selection) { additions ->
+            mergeBackup(additions, {}, insertOnly = true)
+        }
+    }
+    internal suspend fun undoSeasonRepair() = withNotebookLock { repair.undo() }
+
+    internal suspend fun correctSeasonDates(parent: WorkIdentity, confirmed: List<EntryEntity>) = db.withTransaction {
+        val saved = entries.tmdbEntries(requireNotNull(parent.tmdbId), "tv")
+        if (saved.associate { it.id to it.workIdentity() } != confirmed.associate { it.id to it.workIdentity() }) {
+            throw SeasonIdentityConflict()
+        }
+        val changes = parent.correctedSeasonGroup(saved) ?: throw SeasonIdentityConflict()
+        changes.filterNot { it in saved }.forEach { entries.update(it) }
+    }
+
+    internal fun parseLibraryJson(text: String): AniShelfExport {
         val root = json.parseToJsonElement(text) as? kotlinx.serialization.json.JsonObject
             ?: error("文件中没有 AniShelf 资料库")
         require(root["entries"] is kotlinx.serialization.json.JsonArray) { "文件中没有 AniShelf 资料库" }
@@ -596,9 +616,13 @@ class LibraryRepository(
         require(parsed.app == "AniShelf" && parsed.formatVersion == 1 &&
             (parsed.entryCount == null || parsed.entryCount == parsed.entries.size)
         ) { "这不是支持的 AniShelf 资料库导出文件" }
-        val scoreScale = parsed.scoreScale ?: if (root.containsKey("androidNotebookImages") ||
-            parsed.entries.any { (it.score ?: 0.0) > 5 }) 10 else 5
-        return importLibrary(parsed.copy(scoreScale = scoreScale), onProgress)
+        return if (parsed.scoreScale == null && (root.containsKey("androidNotebookImages") ||
+            parsed.entries.any { (it.score ?: 0.0) > 5 })) parsed.copy(scoreScale = 10) else parsed
+    }
+
+    suspend fun importExport(text: String, onProgress: suspend (String) -> Unit = {}): ImportSummary {
+        val parsed = parseLibraryJson(text)
+        return importLibrary(parsed.copy(scoreScale = parsed.scoreScale ?: 5), onProgress)
     }
 
     internal suspend fun importLibrary(
@@ -622,6 +646,7 @@ class LibraryRepository(
     private suspend fun mergeBackup(
         payload: AniShelfExport,
         onProgress: suspend (String) -> Unit,
+        insertOnly: Boolean = false,
     ): ImportSummary {
         val list = payload.entries
         require(list.all { it.title.isNotBlank() && it.animeType in setOf("movie", "series", "season") }) {
@@ -632,7 +657,7 @@ class LibraryRepository(
         // A batch with competing claims has no authoritative owner, regardless of its order.
         val ambiguous = identities.filter { it.valid }.groupBy { it.mediaType to it.tmdbId }
             .filterValues { !it.isConsistentGroup() }.keys
-        val skippedImages = notebookImages?.restore(payload) ?: 0
+        val skippedImages = if (insertOnly) 0 else notebookImages?.restore(payload) ?: 0
         db.withTransaction {
             val categoryIds = categories.getAll().associate { it.name to it.id }.toMutableMap()
             val categorySpecs = payload.categories.associateBy { it.name }
@@ -661,10 +686,24 @@ class LibraryRepository(
                 val group = identity.scopeKey?.let { entries.tmdbEntries(it.tmdbId, it.mediaType) }.orEmpty()
                 val owner = if ((mediaType to identity.tmdbId) in ambiguous) WorkOwner.Conflict
                     else identity.resolveOwner(group)
+                // An older reader used the UTC day for a local-midnight premiere. A replay of
+                // that exact Apple row must not create a second, unlinked copy or edit its owner.
+                if (!insertOnly && payload.appleWatchProjection && owner == WorkOwner.Conflict &&
+                    item.originalUtcDay != null && item.dateSaved != null
+                ) {
+                    val legacy = identity.copy(releaseDate = item.originalUtcDay, year = item.originalUtcDay.take(4).toIntOrNull())
+                    val previous = (legacy.resolveOwner(group) as? WorkOwner.Existing)?.entry
+                    if (previous != null && previous.dateSaved == item.dateSaved &&
+                        previous.releaseDate == item.originalUtcDay && previous.tmdbSeasonId == item.tmdbSeasonId
+                    ) return@forEachIndexed
+                }
                 val saved = (owner as? WorkOwner.Existing)?.entry
                 // A historical cross-type rematch may have a different local progress layout.
                 val linked = owner != WorkOwner.Conflict && (saved == null ||
                     saved.animeType == item.animeType && saved.seasonNumber == item.seasonNumber)
+                if (insertOnly && (saved != null || identity.tmdbId != null && !linked)) {
+                    error("作品身份已变化，未覆盖已有条目")
+                }
                 val existing = saved.takeIf { linked }
                 val tmdbId = identity.tmdbId.takeIf { linked }
                 val key = if (linked) dedupeKey(item.title, item.animeType, item.seasonNumber) else {
@@ -1004,6 +1043,7 @@ class LibraryRepository(
             notes.deleteAll()
             entries.deleteAll()
         }
+        repair.forget()
         notebookImages?.clearLibraryFiles() ?: true
     }
 

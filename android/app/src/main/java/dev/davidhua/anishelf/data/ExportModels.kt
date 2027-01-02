@@ -47,6 +47,8 @@ data class ExportEntry(
     val episodeNotes: List<ExportEpisodeNote> = emptyList(),
     val androidDeletedEpisodeNotes: List<DeletedEpisodeNote> = emptyList(),
     val androidCurrentEpisode: Int? = null,
+    @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
+    @kotlinx.serialization.json.JsonNames("episodeProgress")
     val androidSeasonProgress: Map<Int, Int>? = null,
     val androidEpisodeWatch: List<ExportWatch> = emptyList(),
     // Presence identifies backups whose legacy fields are projections, rather than the override baseline.
@@ -64,6 +66,7 @@ data class ExportEntry(
     val usingCustomPoster: Boolean = false,
     val isRewatching: Boolean = false,
     val rewatchCount: Int = 0,
+    @Transient val originalUtcDay: String? = null,
 )
 
 @Serializable

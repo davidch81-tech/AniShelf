@@ -290,7 +290,7 @@ class DetailViewModel(app: Application, state: SavedStateHandle) : AndroidViewMo
             runCatching {
                 ai.complete(
                     system = "你是动画资料助手。用简体中文回答，最多 3 条要点，每条一行，不要客套话。",
-                    user = "动画《${item.title}》（${item.year ?: "年份未知"}）简介：" +
+                    user = "动画《${item.displayTitle}》（${item.year ?: "年份未知"}）简介：" +
                         "${item.overview ?: "暂无简介"}。请总结：1) 讲什么 2) 风格和看点 3) 适合谁看。",
                 )
             }.onSuccess { _aiSummary.value = it }

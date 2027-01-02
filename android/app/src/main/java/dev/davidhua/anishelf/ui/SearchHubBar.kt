@@ -238,7 +238,7 @@ internal fun SearchSuggestions(
                 }
                 is SearchResult.Local -> {
                     items(result.entries.take(6)) { entry ->
-                        SuggestionRow(entry.title, Icons.Outlined.VideoLibrary, entry.suggestionKind, entry.year) { onOpenEntry(entry) }
+                        SuggestionRow(entry.displayTitle, Icons.Outlined.VideoLibrary, entry.suggestionKind, entry.year) { onOpenEntry(entry) }
                     }
                 }
                 else -> Unit

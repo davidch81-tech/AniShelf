@@ -78,10 +78,12 @@ interface EntryDao {
 }
 
 private const val LIBRARY_NOTES = """
-        SELECT id AS entryId, title AS entryTitle, 0 AS seasonNumber, 0 AS episodeNumber, notes AS text, posterPath, notesEditedAt AS editedAt, backdropPath
+        SELECT id AS entryId, title AS entryTitle, 0 AS seasonNumber, 0 AS episodeNumber, notes AS text, posterPath, notesEditedAt AS editedAt, backdropPath,
+            CASE WHEN animeType = 'season' THEN parentTitle END AS seriesName, seasonNumber AS entrySeason
         FROM entries WHERE notes != ''
         UNION ALL
-        SELECT entries.id, entries.title, episode_notes.seasonNumber, episode_notes.episodeNumber, episode_notes.text, entries.posterPath, episode_notes.updatedAt, entries.backdropPath
+        SELECT entries.id, entries.title, episode_notes.seasonNumber, episode_notes.episodeNumber, episode_notes.text, entries.posterPath, episode_notes.updatedAt, entries.backdropPath,
+            CASE WHEN entries.animeType = 'season' THEN entries.parentTitle END, entries.seasonNumber
         FROM episode_notes JOIN entries ON entries.id = episode_notes.entryId
         WHERE episode_notes.text != '' AND episode_notes.episodeNumber > 0
 """

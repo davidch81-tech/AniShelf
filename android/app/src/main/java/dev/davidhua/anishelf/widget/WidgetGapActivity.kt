@@ -48,7 +48,7 @@ class WidgetGapActivity : ComponentActivity() {
                     when (step) {
                         Step.GAP -> {
                             title = withContext(Dispatchers.IO) {
-                                app.container.widgetStep(entry, season, episode, confirmedGap = true)?.entry?.title
+                                app.container.widgetStep(entry, season, episode, confirmedGap = true)?.entry?.displayTitle
                             }
                             if (title == null) close(stale)
                         }

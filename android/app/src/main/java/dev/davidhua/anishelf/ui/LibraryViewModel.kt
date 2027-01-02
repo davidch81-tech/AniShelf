@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.davidhua.anishelf.AniShelfApp
+import dev.davidhua.anishelf.data.AniShelfExport
+import dev.davidhua.anishelf.data.SeasonRepairPlan
 import dev.davidhua.anishelf.data.CategoryEntity
 import dev.davidhua.anishelf.data.EntryCategoryCrossRef
 import dev.davidhua.anishelf.data.EntryEntity
@@ -53,7 +55,7 @@ enum class LibrarySort(val key: String, val label: String) {
         fun from(key: String?): LibrarySort = entries.firstOrNull { it.key == key } ?: TITLE
 
         fun comparator(sort: LibrarySort): Comparator<EntryEntity> = when (sort) {
-            TITLE -> compareBy { it.title.lowercase() }
+            TITLE -> compareBy { it.displayTitle.lowercase() }
             DATE_ADDED -> compareByDescending { it.dateSaved ?: "" }
             SCORE -> compareByDescending { it.score ?: -1.0 }
             WATCHED -> compareByDescending { it.dateFinished ?: it.dateStarted ?: it.dateSaved ?: "" }
@@ -202,7 +204,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
             val byType = types.isEmpty() || types.contains(entry.animeType)
             val byQuery = keyword.isEmpty() ||
-                entry.title.contains(keyword, ignoreCase = true) ||
+                entry.title.contains(keyword, ignoreCase = true) || entry.displayTitle.contains(keyword, ignoreCase = true) ||
                 (entry.parentTitle?.contains(keyword, ignoreCase = true) == true)
             inCategory && notDropped && byStatus && byType && byQuery
         }
@@ -558,7 +560,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
             _busy.value = "AI 正在整理分类…"
             try {
-                val titles = entries.value.map { it.title }.joinToString("\n")
+                val titles = entries.value.map { it.displayTitle }.joinToString("\n")
                 val raw = container.ai.complete(
                     system = "你是动漫资料库整理助手。只输出 JSON，不要解释，不要 Markdown 代码块。",
                     user = "用户想把动画按这个想法组织成分类：$description。\n" +
@@ -590,7 +592,7 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
             }
             _busy.value = "AI 正在重新匹配「${category.name}」…"
             try {
-                val titles = entries.value.map { it.title }.joinToString("\n")
+                val titles = entries.value.map { it.displayTitle }.joinToString("\n")
                 val raw = container.ai.complete(
                     system = "你是动漫资料库整理助手。只输出 JSON，不要解释，不要 Markdown 代码块。",
                     user = "把这些动画按分类规则挑选出来：${category.rule}。\n" +
@@ -717,38 +719,116 @@ class LibraryViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun importLibrary(uri: Uri) {
+    private suspend fun readBackup(uri: Uri): AniShelfExport = withContext(Dispatchers.IO) {
+        val context = getApplication<Application>()
+        val source = context.contentResolver.openInputStream(uri)?.buffered() ?: error("无法读取这个文件")
+        source.use { input ->
+            input.mark(4)
+            val zip = input.read() == 0x50 && input.read() == 0x4b
+            input.reset()
+            if (zip) return@withContext MallibBackup.read(input, context.cacheDir)
+            val bytes = java.io.ByteArrayOutputStream()
+            val buffer = ByteArray(32 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                require(bytes.size() + count <= 64 * 1024 * 1024) { "JSON 备份文件过大" }
+                bytes.write(buffer, 0, count)
+            }
+            repository.parseLibraryJson(bytes.toString("UTF-8").removePrefix("\uFEFF"))
+        }
+    }
+
+    private val _repairPlan = MutableStateFlow<SeasonRepairPlan?>(null)
+    internal val repairPlan = _repairPlan.asStateFlow()
+    internal val canUndoRepair = repository.canUndoSeasonRepair
+
+    private val _pendingImport = MutableStateFlow<AniShelfExport?>(null)
+    internal val pendingImport = _pendingImport.asStateFlow()
+
+    internal fun dismissRepair() {
+        _pendingImport.value = null
+        _repairPlan.value = null
+    }
+
+    internal fun chooseRepair() { _pendingImport.value = null }
+
+    internal fun confirmFullImport() {
+        val payload = _pendingImport.value ?: return
+        dismissRepair()
+        startImport(checkLegacy = false) { payload }
+    }
+
+    private fun repairTask(label: String, block: suspend () -> Unit) {
+        if (!_busy.compareAndSet(null, label)) return
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                dismissRepair()
+                val message = if (error is IllegalStateException || error is IllegalArgumentException)
+                    error.message?.take(120) ?: "修复失败，资料库未改变" else "无法处理备份，资料库未改变"
+                _importResult.value = message
+                _events.emit(message)
+            } finally {
+                _busy.value = null
+            }
+        }
+    }
+
+    internal fun previewRepair(uri: Uri) = repairTask("正在核对旧版单季…") {
+        _repairPlan.value = repository.previewSeasonRepair(readBackup(uri))
+    }
+
+    internal fun previewProgress(uri: Uri) = repairTask("正在核对分集进度…") {
+        _repairPlan.value = repository.previewAppleProgress(readBackup(uri))
+    }
+
+    internal fun applyRepair(plan: SeasonRepairPlan, selected: Set<Int>) = repairTask("正在应用修复…") {
+        repository.applySeasonRepair(plan, selected)
+        dismissRepair()
+        val count = selected.count { plan.choices[it].insertion }
+        val message = if (plan.progressOnly) "已补回 ${selected.size} 部作品的分集进度。可在本次运行期间撤销。"
+            else "已补回 $count 季，校正 ${selected.size - count} 项。可在本次运行期间撤销。"
+        _importResult.value = message
+        _events.emit(message)
+    }
+
+    internal fun undoRepair() = repairTask("正在撤销修复…") {
+        repository.undoSeasonRepair()
+        _events.emit("已撤销上次修复")
+    }
+
+    fun importLibrary(uri: Uri) = startImport(checkLegacy = true) { readBackup(uri) }
+
+    private fun startImport(checkLegacy: Boolean, load: suspend () -> AniShelfExport) {
         if (_busy.value != null) return
         _importResult.value = null
         _busy.value = "读取导出文件…"
         viewModelScope.launch {
             try {
-                val context = getApplication<Application>()
-                val summary = withContext(Dispatchers.IO) {
-                    val source = context.contentResolver.openInputStream(uri)?.buffered()
-                        ?: error("无法读取这个文件")
-                    source.use { input ->
-                        input.mark(4)
-                        val zip = input.read() == 0x50 && input.read() == 0x4b
-                        input.reset()
-                        val onProgress: suspend (String) -> Unit = { _busy.value = it }
-                        if (zip) {
-                            repository.importLibrary(MallibBackup.read(input, context.cacheDir), onProgress)
-                        } else {
-                            val bytes = java.io.ByteArrayOutputStream()
-                            val buffer = ByteArray(32 * 1024)
-                            while (true) {
-                                val count = input.read(buffer)
-                                if (count < 0) break
-                                require(bytes.size() + count <= 64 * 1024 * 1024) { "JSON 备份文件过大" }
-                                bytes.write(buffer, 0, count)
-                            }
-                            repository.importExport(bytes.toString("UTF-8").removePrefix("\uFEFF"), onProgress)
-                        }
+                val payload = load()
+                if (checkLegacy && (payload.appleWatchProjection || payload.scoreScale == null) &&
+                    repository.count() > 0
+                ) {
+                    val seasons = repository.previewSeasonRepair(payload)
+                    val plan = if (seasons.choices.isNotEmpty()) seasons else repository.previewAppleProgress(payload)
+                    if (plan.choices.isNotEmpty()) {
+                        _pendingImport.value = payload
+                        _repairPlan.value = plan
+                        return@launch
                     }
+                }
+                val summary = repository.importLibrary(payload.copy(scoreScale = payload.scoreScale ?: 5)) {
+                    _busy.value = it
                 }
                 val message = buildString {
                     append("已导入 ${summary.imported} 条")
+                    if (payload.scoreScale == null && payload.entries.any { it.animeType != "movie" } &&
+                        payload.entries.none { it.androidSeasonProgress != null || it.androidCurrentEpisode != null }
+                    ) append("。文件不含分集进度，可在备份与恢复中选择原始 Apple .mallib 补回。")
                     if (summary.skippedImages > 0) append("，跳过 ${summary.skippedImages} 张无法恢复的笔记插图")
                     if (summary.reviewConflicts > 0) {
                         append("，${summary.reviewConflicts} 条总评无法判断新旧，已保留本地内容")

@@ -1,6 +1,10 @@
 package dev.davidhua.anishelf.widget
 
 import android.app.job.JobScheduler
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.TextView
+import dev.davidhua.anishelf.R
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.drawable.BitmapDrawable
@@ -39,6 +43,37 @@ import org.robolectric.annotation.Config
 @Config(sdk = [35])
 class WidgetRegressionTest {
     private val app get() = RuntimeEnvironment.getApplication() as AniShelfApp
+
+    @Test fun favoriteFeatureKeepsStatusAboveMultilineSynopsisAcrossSizes() = runBlocking {
+        val db = app.container.db
+        val entry = EntryEntity(dedupeKey = "feature", title = "第一季", parentTitle = "Long title ".repeat(8),
+            seasonNumber = 1, animeType = "season", year = 2025, favorite = true, overview = "First line\n\n" + "Long text ".repeat(20))
+        val id = db.entryDao().insert(entry)
+        try {
+            val renderer = WidgetRenderer(app)
+            val options = Options(shelfScope = ShelfScope.FAVORITES, images = false)
+            for (bounds in listOf(Bounds(240, 220), Bounds(354, 290), Bounds(320, 320, 1.5f), Bounds(380, 430, 2f))) {
+                val remote = renderer.render(42, Kind.Shelf, options, bounds)
+                val root = remote.apply(app, FrameLayout(app))
+                fun exact(dp: Int) = View.MeasureSpec.makeMeasureSpec((dp * app.resources.displayMetrics.density).toInt(),
+                    View.MeasureSpec.EXACTLY)
+                root.measure(exact(bounds.width), exact(bounds.height))
+                root.layout(0, 0, root.measuredWidth, root.measuredHeight)
+                val title = root.findViewById<TextView>(R.id.widget_title)
+                val status = root.findViewById<TextView>(R.id.widget_sub)
+                val footer = root.findViewById<TextView>(R.id.widget_footer_text)
+                assertTrue(title.text.startsWith("Long title"))
+                assertTrue(status.text.endsWith(" · 2025"))
+                assertEquals(View.VISIBLE, footer.visibility)
+                assertTrue(footer.text.startsWith("First line Long text"))
+                assertSame(status.parent, footer.parent)
+                assertTrue(title.bottom <= status.top && status.bottom <= footer.top)
+                assertTrue(footer.height > 0 && status.height > 0)
+            }
+        } finally {
+            app.container.repository.deleteEntry(id)
+        }
+    }
 
     @Test fun lastWidgetStepOffersCompletionWithoutChangingStatusUntilConfirmed() = runBlocking {
         val container = app.container
@@ -263,5 +298,75 @@ class WidgetRegressionTest {
         assertEquals("library", nav.currentDestination?.route)
         assertSame(library, nav.currentBackStackEntry)
         assertNull(nav.previousBackStackEntry)
+    }
+
+    @Test
+    @Config(sdk = [35], qualifiers = "xxhdpi")
+    fun savingSoftTimeAndRefreshingRowsPreservesHostInsets() = runBlocking {
+        val db = app.container.db
+        val tomorrow = java.time.LocalDate.now().plusDays(1).toString()
+        val ids = (1..4).map { n ->
+            db.entryDao().insert(EntryEntity(dedupeKey = "air$n", title = "一部标题很长的作品".repeat(3),
+                watchStatus = "watching", totalEpisodes = 12, nextAirDate = tomorrow, nextAirSeason = 1,
+                nextAirEpisode = n, nextAirTitle = "播出标题".repeat(4)))
+        }
+        try {
+            // The provider can run under a different density from the launcher.
+            RuntimeEnvironment.setQualifiers("+mdpi")
+            val renderer = WidgetRenderer(app)
+            RuntimeEnvironment.setQualifiers("+xxhdpi")
+            val density = app.resources.displayMetrics.density
+            assertEquals(3f, density, 0.01f)
+            fun dp(value: Int) = (value * density).toInt()
+            fun measure(view: View, bounds: Bounds) {
+                view.measure(View.MeasureSpec.makeMeasureSpec(dp(bounds.width), View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(dp(bounds.height), View.MeasureSpec.EXACTLY))
+                view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+            }
+            fun rect(root: View, id: Int): android.graphics.Rect {
+                val child = root.findViewById<View>(id)
+                return android.graphics.Rect(0, 0, child.width, child.height).also {
+                    (root as android.view.ViewGroup).offsetDescendantRectToMyCoords(child, it)
+                }
+            }
+            for (bounds in listOf(Bounds(158, 164), Bounds(180, 178), Bounds(170, 146, 1.6f))) {
+                val options = Options(compactStyle = 0, images = false)
+                val root = renderer.render(43, Kind.Next, options, bounds, preview = true).apply(app, FrameLayout(app))
+                var previous: List<android.graphics.Rect>? = null
+                repeat(3) {
+                    if (it > 0) renderer.render(43, Kind.Next, options, bounds).reapply(app, root)
+                    measure(root, bounds)
+                    val clock = rect(root, R.id.widget_time)
+                    val date = rect(root, R.id.widget_soft_date)
+                    val title = rect(root, R.id.widget_title)
+                    val sub = rect(root, R.id.widget_sub)
+                    val positions = listOf(clock, date, title, sub)
+                    assertTrue(positions.toString(), positions.all { box -> box.width() > 0 && box.height() > 0 &&
+                        box.left >= dp(8) && box.right <= root.width - dp(8) && box.bottom <= root.height - dp(8) })
+                    assertTrue(positions.toString(), clock.bottom <= date.top && date.bottom <= title.top && title.bottom <= sub.top)
+                    assertTrue(title.right <= root.width - dp(48))
+                    previous?.let { saved -> assertEquals(saved, positions) }
+                    previous = positions
+                }
+            }
+            for (kind in listOf(Kind.Next, Kind.Watch)) {
+                val bounds = Bounds(300, 262)
+                val remote = renderer.render(44, kind, Options(images = false), bounds)
+                val root = remote.apply(app, FrameLayout(app)) as android.view.ViewGroup
+                remote.reapply(app, root)
+                measure(root, bounds)
+                assertTrue(root.childCount >= 3)
+                for (i in 1 until root.childCount) {
+                    val row = root.getChildAt(i)
+                    val body = rect(row, R.id.widget_body)
+                    val title = rect(row, R.id.widget_title)
+                    val detail = rect(row, R.id.widget_sub)
+                    assertTrue(body.toString(), body.left >= dp(12) && body.right <= row.width - dp(12))
+                    assertTrue(title.top > 0 && title.bottom <= detail.top && detail.bottom < row.height)
+                }
+            }
+        } finally {
+            ids.forEach { app.container.repository.deleteEntry(it) }
+        }
     }
 }

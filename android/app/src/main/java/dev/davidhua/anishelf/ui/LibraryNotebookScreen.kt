@@ -136,11 +136,11 @@ internal data class JournalNote(val note: LibraryNote, val episode: EpisodeInfo?
     }
 
     fun matches(query: String): Boolean = query.isBlank() ||
-        listOfNotNull(note.entryTitle, episode?.title, page.label, excerpt).any { it.contains(query, ignoreCase = true) }
+        listOfNotNull(note.displayTitle, episode?.title, page.label, excerpt).any { it.contains(query, ignoreCase = true) }
 }
 
 internal fun journalOrder(recentFirst: Boolean): Comparator<JournalNote> {
-    val titleOrder = compareBy<JournalNote>({ it.note.entryTitle }, { it.note.entryId },
+    val titleOrder = compareBy<JournalNote>({ it.note.displayTitle }, { it.note.entryId },
         { it.page.season }, { it.page.episode })
     return if (recentFirst) compareByDescending<JournalNote> { it.note.editedAt ?: 0L }.then(titleOrder)
         else titleOrder
@@ -187,12 +187,12 @@ class LibraryNotebookEntryViewModel(app: Application, state: SavedStateHandle) :
             .distinct().joinToString(" 至 ").ifBlank { null }
         val notes = buildList {
             if (entry.notes.isNotBlank()) {
-                add(JournalNote(LibraryNote(entry.id, entry.title, 0, 0, entry.notes, entry.posterPath,
+                add(JournalNote(LibraryNote(entry.id, entry.displayTitle, 0, 0, entry.notes, entry.posterPath,
                     entry.notesEditedAt, entry.backdropPath), null, workWatch))
             }
             episodeNotes.filter { it.episodeNumber > 0 && it.text.isNotBlank() }.forEach { note ->
                 val page = NotePage(note.seasonNumber, note.episodeNumber)
-                add(JournalNote(LibraryNote(entryId, entry.title, page.season, page.episode, note.text,
+                add(JournalNote(LibraryNote(entryId, entry.displayTitle, page.season, page.episode, note.text,
                     entry.posterPath, note.updatedAt, entry.backdropPath), episodes[page],
                     watched[page]?.let { "标记已看 ${notebookExportDate(it.updatedAt, clock.full)}" }))
             }
@@ -321,7 +321,7 @@ fun LibraryNotebookScreen(
                         }
                         item("works") { Text("作品笔记", style = MaterialTheme.typography.titleMedium) }
                         items(groups, key = { "entry/${it.first.note.entryId}" }) { (first, count) ->
-                            NotebookEntrySummaryRow(first.note.entryTitle, first.note.posterPath, count,
+                            NotebookEntrySummaryRow(first.note.displayTitle, first.note.posterPath, count,
                                 first.note.text, onClick = { onOpenEntry(first.note.entryId) })
                         }
                     } else {
@@ -664,7 +664,7 @@ internal fun EpisodeNoteCard(
                 }
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(if (compact) item.note.entryTitle else label, Modifier.weight(1f), color = colors.primary,
+                        Text(if (compact) item.note.displayTitle else label, Modifier.weight(1f), color = colors.primary,
                             style = if (compact) MaterialTheme.typography.labelMedium else MaterialTheme.typography.labelLarge,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                         item.date?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
@@ -736,7 +736,7 @@ private fun NotebookShareAction(
             }
         }
     }
-    val title = item.note.entryTitle
+    val title = item.note.displayTitle
     val subtitle = notebookEpisodeSubtitle(item)
     val episodeTitle = notebookEpisodeTitle(item)
     val note = item.note.text
@@ -893,7 +893,7 @@ private fun NotebookShareAction(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("删除这条笔记？") },
-            text = { Text("「${item.note.entryTitle}」的${item.page.label}将被删除。") },
+            text = { Text("「${item.note.displayTitle}」的${item.page.label}将被删除。") },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("取消") } },
             confirmButton = {
                 TextButton(onClick = {
@@ -1106,14 +1106,14 @@ private fun FlatLibraryNoteRow(
                     .width(44.dp)
                     .aspectRatio(2f / 3f),
             ) {
-                PosterImage(title = note.entryTitle, posterPath = note.posterPath)
+                PosterImage(title = note.displayTitle, posterPath = note.posterPath)
             }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(note.entryTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
+                    Text(note.displayTitle, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall,
                         color = colors.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     item.date?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
                 }

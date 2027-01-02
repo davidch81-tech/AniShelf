@@ -329,7 +329,7 @@ internal fun ScheduleScreen(
                 translating = selected.key() in translatingKeys,
                 onTranslate = {
                     val resolved = episodeDetails[selected.key()] ?: selected.info
-                    vm.translateEpisode(selected.key(), selected.entry.title, resolved?.overview.orEmpty())
+                    vm.translateEpisode(selected.key(), selected.entry.displayTitle, resolved?.overview.orEmpty())
                 },
                 onOpenEntry = {
                     onSelectEpisode(null)
@@ -480,7 +480,7 @@ private fun ScheduleRow(
             Spacer(modifier = Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = entry.title,
+                    text = entry.displayTitle,
                     style = MaterialTheme.typography.bodyMedium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -599,7 +599,7 @@ private fun EpisodeScheduleDetail(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = "${entry.title} · 第${selected.season}季第${selected.number}集",
+                text = "${entry.seriesTitle} · 第${selected.season}季第${selected.number}集",
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,

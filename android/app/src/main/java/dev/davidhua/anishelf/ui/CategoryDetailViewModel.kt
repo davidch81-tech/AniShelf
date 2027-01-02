@@ -23,7 +23,7 @@ class CategoryDetailViewModel(app: Application, state: SavedStateHandle) : Andro
 
     val contents = combine(repository.observeEntries(), repository.observeCategoryRefs()) { all, refs ->
         val ids = refs.filter { it.categoryId == categoryId }.map { it.entryId }.toSet()
-        val (members, available) = all.sortedBy { it.title.lowercase() }.partition { it.id in ids }
+        val (members, available) = all.sortedBy { it.displayTitle.lowercase() }.partition { it.id in ids }
         CategoryContents(members, available)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 

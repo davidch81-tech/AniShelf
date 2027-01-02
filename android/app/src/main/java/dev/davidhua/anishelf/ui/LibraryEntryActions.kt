@@ -60,13 +60,13 @@ internal fun LibraryEntryActions(
     snackbar: SnackbarHostState,
     onOpenUrl: (String) -> Unit,
 ) {
-    var showProviders by rememberSaveable(entry?.id) { mutableStateOf(false) }
+    var showProviders by remember(entry?.id) { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var pendingPoster by rememberSaveable { mutableStateOf<String?>(null) }
-    var categoryEntryId by rememberSaveable { mutableStateOf<Long?>(null) }
-    var deleteTitle by rememberSaveable { mutableStateOf("") }
-    var deleteId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var categoryEntryId by remember { mutableStateOf<Long?>(null) }
+    var deleteTitle by remember { mutableStateOf("") }
+    var deleteId by remember { mutableStateOf<Long?>(null) }
     val savePoster = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/jpeg")) { uri ->
         val url = pendingPoster
         pendingPoster = null
@@ -111,7 +111,7 @@ internal fun LibraryEntryActions(
                     )
                 } else {
                     Text(
-                        text = entry.title,
+                        text = entry.displayTitle,
                         style = MaterialTheme.typography.titleLarge,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
@@ -136,7 +136,7 @@ internal fun LibraryEntryActions(
                                     EntryAction.Categories -> categoryEntryId = entry.id
                                     EntryAction.Poster -> {
                                         pendingPoster = poster
-                                        val name = entry.title.map { char ->
+                                        val name = entry.displayTitle.map { char ->
                                             if (char.isISOControl() || char in "\\/:*?\"<>|") '_' else char
                                         }.joinToString("").trim().take(100).ifBlank { "AniShelf" }
                                         launchPicker(onFailure = {
@@ -145,7 +145,7 @@ internal fun LibraryEntryActions(
                                         }) { savePoster.launch("$name.jpg") }
                                     }
                                     EntryAction.Delete -> {
-                                        deleteTitle = entry.title
+                                        deleteTitle = entry.displayTitle
                                         deleteId = entry.id
                                     }
                                     EntryAction.Refresh -> vm.refreshEntryMetadata(entry.id)
