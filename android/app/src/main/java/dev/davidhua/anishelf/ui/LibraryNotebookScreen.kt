@@ -95,7 +95,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
@@ -240,7 +239,7 @@ fun LibraryNotebookScreen(
         modifier = Modifier.nestedScroll(behavior.nestedScrollConnection),
         topBar = {
             LargeTopAppBar(
-                title = { Text("笔记本", fontWeight = FontWeight.SemiBold) },
+                title = { Text("笔记本") },
                 navigationIcon = {
                     PageBackButton(onClick = onBack)
                 },
@@ -278,21 +277,13 @@ fun LibraryNotebookScreen(
                 ) {
                     if (!searching) {
                         item("stats") {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                val stats = listOf(currentNotes.size to "条笔记", groups.size to "部作品",
-                                    currentNotes.count { it.page.episode > 0 } to "条分集记录")
-                                stats.forEach { (count, label) ->
-                                    Surface(Modifier.weight(1f), shape = RoundedCornerShape(18.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerHigh) {
-                                        Column(Modifier.padding(12.dp)) {
-                                            Text(count.toString(), style = MaterialTheme.typography.headlineMedium,
-                                                color = MaterialTheme.colorScheme.primary)
-                                            Text(label, style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        }
-                                    }
-                                }
-                            }
+                            val episodes = currentNotes.count { it.page.episode > 0 }
+                            Text(
+                                "${currentNotes.size} 条笔记  ·  ${groups.size} 部作品  ·  $episodes 条分集记录",
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                     item("mode") {

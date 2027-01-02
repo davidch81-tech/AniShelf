@@ -348,6 +348,7 @@ private fun AppRoot(
                 LibraryScreen(
                     vm = vm,
                     onOpenEntry = openLibraryEntry,
+                    onOpenOverview = { nav.navigate("settings/overview") },
                     onOpenSettings = { nav.navigate("settings") },
                     onScroll = { visible -> barVisible = visible },
                     onOpenNotebook = { nav.navigate("library-notebook") },

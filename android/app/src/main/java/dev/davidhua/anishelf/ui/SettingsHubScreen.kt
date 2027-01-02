@@ -11,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import dev.davidhua.anishelf.ui.theme.PagePadding
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.ColorLens
@@ -34,13 +33,13 @@ data class SettingsCategory(
 val settingsCategories = listOf(
     SettingsCategory("language", "语言", "简介、集名与海报", Icons.Outlined.Language),
     SettingsCategory("library", "资料库与追踪", "默认观看状态、筛选与防剧透", Icons.Outlined.Tune),
-    SettingsCategory("overview", "概况", "动画数量、观看状态与收藏", Icons.Outlined.Insights),
+    SettingsCategory("overview", "概况", "观看进度、完看趋势与个人偏好", Icons.Outlined.Insights),
     SettingsCategory("appearance", "外观与交互", "主题、剧照配色、动效与搜索", Icons.Outlined.ColorLens),
     SettingsCategory("playback", "播出与提醒", "新集通知与提前时间", Icons.Outlined.NotificationsNone),
     SettingsCategory("metadata", "元数据与图片", "TMDB、观看地区、图片缓存与自动刷新", Icons.Outlined.Image),
     SettingsCategory("smart", "智能功能", "AI 服务与模型", Icons.Outlined.AutoAwesome),
     SettingsCategory("sync", "同步与数据", "导入、补全资料与备份", Icons.Outlined.Sync),
-    SettingsCategory("about", "关于", "版本、许可与本机数据", Icons.Outlined.Info),
+    SettingsCategory("about", "关于", "版本、开发者与开源许可", Icons.Outlined.Info),
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -55,7 +54,7 @@ fun SettingsHubScreen(
         modifier = Modifier.nestedScroll(behavior.nestedScrollConnection),
         topBar = {
             LargeTopAppBar(
-                title = { Text("设置", fontWeight = FontWeight.SemiBold) },
+                title = { Text("设置") },
                 navigationIcon = {
                     PageBackButton(onClick = onBack)
                 },

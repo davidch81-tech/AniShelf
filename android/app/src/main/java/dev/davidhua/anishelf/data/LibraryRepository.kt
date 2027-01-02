@@ -140,7 +140,10 @@ class LibraryRepository(
 
     fun observeNotes(id: Long): Flow<List<EpisodeNoteEntity>> = notes.observeFor(id)
 
-    fun observeEntriesWithEpisodeNotes(): Flow<Int> = notes.observeEntryCountWithNotes()
+    // Library cards project the active season into currentEpisode. Statistics need the raw baseline.
+    internal fun observeStats() = combine(
+        entries.observeAll(), watch.observeAll(), notes.observeLibraryNotes(), ::libraryStats,
+    ).flowOn(Dispatchers.Default)
 
     // ---------------------------------------------------------------- 分集收藏
     fun observeEpisodeFavorites(entryId: Long): Flow<List<EpisodeFavoriteEntity>> =

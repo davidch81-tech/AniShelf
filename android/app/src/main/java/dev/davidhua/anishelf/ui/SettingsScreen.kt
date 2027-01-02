@@ -108,6 +108,10 @@ fun SettingsScreen(
     aboutTools: @Composable () -> Unit = {},
 ) {
     val activeSection = firstRunStep?.section ?: section
+    if (activeSection == "about") {
+        AboutScreen(onBack, aboutTools)
+        return
+    }
     val show = { key: String -> activeSection == null || activeSection == key }
     val apiKey by vm.apiKey.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
@@ -696,17 +700,6 @@ fun SettingsScreen(
                                     Text("删除所有已保存动画", color = MaterialTheme.colorScheme.error)
                                 }
                             }
-                        }
-                    }
-                }
-                if (show("about")) {
-                    item {
-                        val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
-                        SettingsCard("AniShelf  $version") {
-                            Hint("原项目 © Samuel He，采用 Apache License 2.0。本应用为个人自用的非官方安卓移植，与原作者无关。对外分发请改名并保留许可证与版权声明。")
-                            Hint("This product uses the TMDB API but is not endorsed or certified by TMDB.")
-                            Hint("评分、进度与笔记保存在本机。卸载会删除数据，请提前导出备份。")
-                            aboutTools()
                         }
                     }
                 }
