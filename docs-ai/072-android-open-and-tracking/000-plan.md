@@ -26,3 +26,4 @@ Check provider identity/URL handling, unavailable apps, clipboard behavior, conc
 ## Amendments
 
 - Updated 2027-01-02: Unwrap Crunchyroll affiliate redirects, stop treating DVD and MX Player as Prime Video, and match direct links by service when provider names differ — see [002-direct-link-corrections.md](002-direct-link-corrections.md)
+- Updated 2027-01-02: Keep Amazon Channel and Apple TV Store links distinct when a service-name fallback runs — see [003-distinct-channel-links.md](003-distinct-channel-links.md)

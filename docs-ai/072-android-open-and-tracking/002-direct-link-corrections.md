@@ -6,7 +6,7 @@ A private review of the opening-sheet work found that live JustWatch offers do n
 
 ## Decision
 
-Unwrap a known affiliate redirect only when its destination is an official HTTPS provider URL, then apply the existing host check. Map Prime Video from Prime, Amazon Video, and Amazon Channel names, and leave physical media and MX Player unmapped. Resolve a direct link by canonical service when the display names differ. Unmapped providers keep the TMDB watch-page fallback instead of opening an unchecked JustWatch URL. Official homepages must be HTTPS. Episode detail observes the spoiler-protection preference so a settings change applies when the page is still alive.
+Unwrap a known affiliate redirect only when its destination is an official HTTPS provider URL, then apply the existing host check. Map Prime Video from Prime, Amazon Video, and Amazon Channel names, and leave physical media and MX Player unmapped. Resolve a direct link by canonical service when the display names differ. [003](003-distinct-channel-links.md) later kept Amazon Channel offers and Apple TV Store distinct inside that fallback. Unmapped providers keep the TMDB watch-page fallback instead of opening an unchecked JustWatch URL. Official homepages must be HTTPS. Episode detail observes the spoiler-protection preference so a settings change applies when the page is still alive.
 
 ## Evidence
 

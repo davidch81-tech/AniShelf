@@ -82,6 +82,11 @@ class StreamingLinksTest {
             streamingOpenUrl("Amazon Prime Video", "Title", "NL", "https://watch.amazon.nl/detail?gti=fixture"),
         )))
         assertEquals("watch.amazon.nl", Uri.parse(amazon.webUrl).host)
+        val appPrime = requireNotNull(streamingTarget(Uri.parse(
+            streamingOpenUrl("Amazon Prime Video", "Title", "NL", "https://app.primevideo.com/detail?gti=fixture"),
+        )))
+        assertTrue(appPrime.exactTitle)
+        assertEquals("app.primevideo.com", Uri.parse(appPrime.webUrl).host)
         val hijacked = requireNotNull(streamingTarget(Uri.parse(
             streamingOpenUrl(
                 "Crunchyroll", "Title", "US",
@@ -101,6 +106,38 @@ class StreamingLinksTest {
                     "apple tv" to "https://tv.apple.com/us/show/fixture",
                 ),
                 "Apple TV Plus",
+            ),
+        )
+        val channel = "https://watch.amazon.com/detail?gti=channel"
+        val amazonVideo = "https://watch.amazon.com/detail?gti=amazon"
+        val mixedPrime = linkedMapOf(
+            "crunchyroll amazon channel" to channel,
+            "amazon video" to amazonVideo,
+        )
+        assertEquals(amazonVideo, directProviderLink(mixedPrime, "Amazon Prime Video"))
+        assertEquals(amazonVideo, directProviderLink(mixedPrime, "Prime Video"))
+        assertNull(directProviderLink(mapOf("crunchyroll amazon channel" to channel), "Amazon Prime Video"))
+        assertNull(directProviderLink(mixedPrime, "HBO Max Amazon Channel"))
+        assertEquals(
+            channel,
+            directProviderLink(
+                linkedMapOf(
+                    "apple tv amazon channel" to channel,
+                    "amazon video" to amazonVideo,
+                ),
+                "Apple TV Plus Amazon Channel",
+            ),
+        )
+        assertNull(
+            directProviderLink(
+                mapOf("apple tv" to "https://tv.apple.com/us/show/fixture"),
+                "Apple TV Store",
+            ),
+        )
+        assertNull(
+            directProviderLink(
+                mapOf("apple tv store" to "https://tv.apple.com/us/show/store"),
+                "Apple TV",
             ),
         )
     }

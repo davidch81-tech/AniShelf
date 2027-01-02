@@ -60,12 +60,50 @@ internal fun officialProviderUrl(raw: String): String? {
 
 internal fun directProviderLink(links: Map<String, String>, provider: String): String? {
     val name = provider.trim().lowercase(Locale.ROOT)
+    if (name.isEmpty()) return null
     links[name]?.let { return it }
+    val requested = normalizedProviderAlias(name)
+    if (requested != name) {
+        links[requested]?.let { return it }
+        links.entries.firstOrNull { normalizedProviderAlias(it.key) == requested }?.value?.let { return it }
+    }
     val service = streamingService(provider) ?: return null
-    return links.entries
-        .filter { streamingService(it.key) == service }
-        .minByOrNull { if ("store" in it.key) 1 else 0 }
-        ?.value
+    val candidates = links.entries.filter { streamingService(it.key) == service }
+    return when (service) {
+        "prime" -> primeFallbackLink(candidates, requested)
+        "apple" -> appleFallbackLink(candidates, requested)
+        else -> candidates.minByOrNull { if ("store" in it.key) 1 else 0 }?.value
+    }
+}
+
+private fun normalizedProviderAlias(name: String): String =
+    name.replace("apple tv+", "apple tv").replace("apple tv plus", "apple tv")
+
+private fun primeFallbackLink(
+    candidates: List<Map.Entry<String, String>>,
+    requested: String,
+): String? {
+    if ("amazon channel" in requested) return null
+    val generic = candidates.filter { "amazon channel" !in it.key }
+    if (generic.isEmpty()) return null
+    val wantsAds = "ads" in requested
+    return generic.minByOrNull { entry ->
+        val adsPenalty = if (("ads" in entry.key) == wantsAds) 0 else 1
+        val kind = when {
+            entry.key.startsWith("amazon prime") || entry.key.startsWith("prime video") -> 0
+            entry.key == "amazon video" -> 1
+            else -> 2
+        }
+        adsPenalty * 10 + kind
+    }?.value
+}
+
+private fun appleFallbackLink(
+    candidates: List<Map.Entry<String, String>>,
+    requested: String,
+): String? {
+    val wantsStore = "store" in requested
+    return candidates.firstOrNull { ("store" in it.key) == wantsStore }?.value
 }
 
 private fun unwrapAffiliateUrl(url: HttpUrl): HttpUrl? {
