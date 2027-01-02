@@ -38,6 +38,9 @@ interface EpisodeWatchDao {
     suspend fun forStatus(status: String): List<EpisodeWatch>
 
 
+    @Query("SELECT * FROM episode_watch")
+    fun observeAll(): Flow<List<EpisodeWatch>>
+
     @Query("SELECT * FROM episode_watch WHERE entryId = :id")
     fun observe(id: Long): Flow<List<EpisodeWatch>>
 

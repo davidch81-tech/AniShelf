@@ -86,6 +86,9 @@ data class EntryEntity(
     val notifiedAirDate: String? = null,
     val metadataFetchedAt: Long? = null,
 ) {
+    @androidx.room.Ignore var progressSeason: Int? = null
+    @androidx.room.Ignore var progressTotal: Int? = null
+
     val displayTitle: String
         get() = if (animeType == "season") seasonDisplayTitle(title, parentTitle, seasonNumber) else title
     val seriesTitle: String
